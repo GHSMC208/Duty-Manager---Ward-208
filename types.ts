@@ -102,6 +102,7 @@ export interface UserAccount {
   isAuthorizedDutyApprover?: boolean;
   photoUrl?: string;
   jobTitle?: string;
+  isDisabled?: boolean;
 }
 
 export interface StaffMember {
@@ -277,6 +278,6 @@ export interface AppNotification {
   createdAt: string;
 }
 
-export type TabType = 'Wards' | 'Staff' | 'Rules' | 'Manual' | 'Generate' | 'Calendar' | 'StaffPortal' | 'Hierarchy' | 'OnCall';
+export type TabType = 'Wards' | 'Staff' | 'Rules' | 'Manual' | 'Generate' | 'Calendar' | 'StaffPortal' | 'Hierarchy' | 'OnCall' | 'Users';
 export type ThemeType = 'Professional' | 'Colorful' | 'Attractive' | 'Day' | 'Night';
 

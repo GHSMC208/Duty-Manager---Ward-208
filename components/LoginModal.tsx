@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { UserAccount, WardInfo, StaffMember } from '../types';
 import {
+  Shield,
   ShieldCheck,
   UserCheck,
   Mail,
@@ -40,7 +41,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 }) => {
   const [inputEmail, setInputEmail] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [activeFilter, setActiveFilter] = useState<'all' | 'nurse_supervisor' | 'head_nurse' | 'staff'>('all');
+  const [activeFilter, setActiveFilter] = useState<'all' | 'admin' | 'nurse_supervisor' | 'head_nurse' | 'staff'>('all');
   const [modalSearch, setModalSearch] = useState('');
   const [pendingAuthUser, setPendingAuthUser] = useState<PendingAuthUser | null>(null);
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
@@ -52,6 +53,10 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     const clean = email.trim().toLowerCase();
     const matchedUser = users.find(u => u.email.trim().toLowerCase() === clean);
     if (matchedUser) {
+      if (matchedUser.isDisabled) {
+        setErrorMsg(`Account for ${matchedUser.name} is suspended by System Admin.`);
+        return;
+      }
       setPendingAuthUser({
         id: matchedUser.id,
         name: matchedUser.name,
@@ -74,6 +79,15 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         s.id.toLowerCase() === clean
     );
     if (matchedStaff) {
+      const linkedUser = users.find(
+        u =>
+          (u.staffMemberId && u.staffMemberId.toLowerCase() === matchedStaff.id.toLowerCase()) ||
+          (matchedStaff.email && u.email.trim().toLowerCase() === matchedStaff.email.trim().toLowerCase())
+      );
+      if (linkedUser?.isDisabled) {
+        setErrorMsg(`Account for ${linkedUser.name} is suspended by System Admin.`);
+        return;
+      }
       setPendingAuthUser({
         id: matchedStaff.id,
         name: matchedStaff.name,
@@ -145,21 +159,33 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   const registeredAccounts: Array<{
     name: string;
     email: string;
-    role: 'nurse_supervisor' | 'head_nurse' | 'staff';
+    role: 'admin' | 'nurse_supervisor' | 'head_nurse' | 'staff';
     detail: string;
     badge: string;
     color: string;
+    isDisabled?: boolean;
   }> = [];
 
   users.forEach(u => {
-    if (u.role === 'nurse_supervisor' || u.nurseDesignation === 'NS') {
+    if (u.role === 'admin') {
+      registeredAccounts.push({
+        name: u.name,
+        email: u.email,
+        role: 'admin',
+        detail: `System Admin • All Users & ${ward.code} Control`,
+        badge: 'System Admin',
+        color: 'bg-violet-100 text-violet-800 border-violet-300',
+        isDisabled: u.isDisabled
+      });
+    } else if (u.role === 'nurse_supervisor' || u.nurseDesignation === 'NS') {
       registeredAccounts.push({
         name: u.name,
         email: u.email,
         role: 'nurse_supervisor',
         detail: `Nurse Supervisor (NS) • ${ward.code} Roster Editor`,
         badge: 'Nurse Supervisor (NS)',
-        color: 'bg-cyan-100 text-cyan-800 border-cyan-200'
+        color: 'bg-cyan-100 text-cyan-800 border-cyan-200',
+        isDisabled: u.isDisabled
       });
     } else if (u.role === 'head_nurse' || u.role === 'ward_supervisor' || u.nurseDesignation === 'HN') {
       registeredAccounts.push({
@@ -168,7 +194,19 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         role: 'head_nurse',
         detail: `Head Nurse (HN) • ${ward.code} View Ward & Manage NS`,
         badge: 'Head Nurse (HN)',
-        color: 'bg-amber-100 text-amber-800 border-amber-200'
+        color: 'bg-amber-100 text-amber-800 border-amber-200',
+        isDisabled: u.isDisabled
+      });
+    } else if (u.role === 'staff') {
+      const isMsa = u.nurseDesignation === 'MSA' || u.nurseDesignation === 'HA';
+      registeredAccounts.push({
+        name: u.name,
+        email: u.email,
+        role: 'staff',
+        detail: `${u.jobTitle || (isMsa ? 'Medical Service Aid (MSA)' : 'Staff Nurse')}${u.staffMemberId ? ` (${u.staffMemberId})` : ''}`,
+        badge: isMsa ? 'MSA' : 'Staff Nurse (SN)',
+        color: isMsa ? 'bg-purple-100 text-purple-800 border-purple-200' : 'bg-emerald-100 text-emerald-800 border-emerald-200',
+        isDisabled: u.isDisabled
       });
     }
   });
@@ -237,7 +275,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   setInputEmail(e.target.value);
                   setErrorMsg(null);
                 }}
-                placeholder="e.g. rachel.ns.ccu1@hospital.org, david.hn.ccu@hospital.org"
+                placeholder="e.g. admin@hospital.org, rachel.ns.ccu1@hospital.org"
                 className="w-full pl-9 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:ring-2 focus:ring-indigo-600 outline-none shadow-sm placeholder:text-slate-400 placeholder:font-normal"
               />
               <Mail size={14} className="absolute left-3 top-3 text-slate-400" />
@@ -289,8 +327,16 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               All ({registeredAccounts.length})
             </button>
             <button
+              onClick={() => setActiveFilter('admin')}
+              className={`flex-1 min-w-[60px] py-1 px-2 rounded-lg transition text-center cursor-pointer ${
+                activeFilter === 'admin' ? 'bg-violet-600 text-white shadow-sm' : 'hover:text-slate-900'
+              }`}
+            >
+              Admin
+            </button>
+            <button
               onClick={() => setActiveFilter('nurse_supervisor')}
-              className={`flex-1 min-w-[70px] py-1 px-2 rounded-lg transition text-center cursor-pointer ${
+              className={`flex-1 min-w-[55px] py-1 px-2 rounded-lg transition text-center cursor-pointer ${
                 activeFilter === 'nurse_supervisor' ? 'bg-cyan-600 text-white shadow-sm' : 'hover:text-slate-900'
               }`}
             >
@@ -298,7 +344,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
             </button>
             <button
               onClick={() => setActiveFilter('head_nurse')}
-              className={`flex-1 min-w-[70px] py-1 px-2 rounded-lg transition text-center cursor-pointer ${
+              className={`flex-1 min-w-[55px] py-1 px-2 rounded-lg transition text-center cursor-pointer ${
                 activeFilter === 'head_nurse' ? 'bg-amber-600 text-white shadow-sm' : 'hover:text-slate-900'
               }`}
             >
@@ -306,7 +352,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
             </button>
             <button
               onClick={() => setActiveFilter('staff')}
-              className={`flex-1 min-w-[75px] py-1 px-2 rounded-lg transition text-center cursor-pointer ${
+              className={`flex-1 min-w-[70px] py-1 px-2 rounded-lg transition text-center cursor-pointer ${
                 activeFilter === 'staff' ? 'bg-emerald-600 text-white shadow-sm' : 'hover:text-slate-900'
               }`}
             >
@@ -324,31 +370,41 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   className={`w-full p-2.5 border rounded-xl text-left transition flex items-center justify-between group cursor-pointer ${
                     isCurrent
                       ? 'bg-indigo-50/80 border-indigo-300'
+                      : account.isDisabled
+                      ? 'bg-rose-50/40 border-rose-200/70 opacity-75'
                       : 'bg-slate-50 hover:bg-indigo-50/60 border-slate-200/70 hover:border-indigo-300'
                   }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <div
                       className={`w-8 h-8 rounded-lg flex items-center justify-center font-black text-xs shrink-0 ${
-                        account.role === 'nurse_supervisor'
+                        account.role === 'admin'
+                          ? 'bg-violet-600 text-white'
+                          : account.role === 'nurse_supervisor'
                           ? 'bg-cyan-500 text-slate-950'
                           : account.role === 'head_nurse'
                           ? 'bg-amber-500 text-slate-950'
                           : 'bg-emerald-500 text-slate-950'
                       }`}
                     >
+                      {account.role === 'admin' && <Shield size={14} />}
                       {account.role === 'nurse_supervisor' && <Activity size={14} />}
                       {account.role === 'head_nurse' && <ShieldCheck size={14} />}
                       {account.role === 'staff' && <UserCheck size={14} />}
                     </div>
                     <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="font-extrabold text-xs text-slate-900 truncate group-hover:text-indigo-600">
                           {account.name}
                         </span>
                         <span className={`px-1.5 py-0.2 text-[8px] font-black uppercase rounded border ${account.color}`}>
                           {account.badge}
                         </span>
+                        {account.isDisabled && (
+                          <span className="px-1.5 py-0.2 text-[8px] font-black uppercase rounded bg-rose-600 text-white">
+                            Suspended
+                          </span>
+                        )}
                         {isCurrent && (
                           <span className="px-1.5 py-0.2 text-[8px] font-black uppercase rounded bg-indigo-600 text-white">
                             Active
@@ -362,7 +418,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   </div>
 
                   <div className="flex items-center gap-1 text-[11px] font-bold text-indigo-600 opacity-0 group-hover:opacity-100 transition shrink-0">
-                    <span>Switch</span>
+                    <span>{account.isDisabled ? 'Locked' : 'Switch'}</span>
                     <CheckCircle2 size={13} />
                   </div>
                 </button>

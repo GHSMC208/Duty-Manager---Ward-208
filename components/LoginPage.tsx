@@ -12,7 +12,8 @@ import {
   Search,
   Hospital,
   ChevronRight,
-  Activity
+  Activity,
+  Crown
 } from 'lucide-react';
 import { PasswordAuthModal, PendingAuthUser } from './PasswordAuthModal';
 
@@ -33,13 +34,18 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   onLoginStaffByEmail,
   onLoginStaffById
 }) => {
-  const [selectedRoleTab, setSelectedRoleTab] = useState<'nurse_supervisor' | 'head_nurse' | 'staff'>('nurse_supervisor');
+  const [selectedRoleTab, setSelectedRoleTab] = useState<'admin' | 'nurse_supervisor' | 'head_nurse' | 'staff'>('admin');
   const [emailInput, setEmailInput] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [staffRoleFilter, setStaffRoleFilter] = useState<'all' | 'sn' | 'ha'>('all');
   const [pendingAuthUser, setPendingAuthUser] = useState<PendingAuthUser | null>(null);
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
+
+  const adminUsers = useMemo(
+    () => users.filter(u => u.role === 'admin'),
+    [users]
+  );
 
   const nurseSupervisorUsers = useMemo(
     () => users.filter(u => u.role === 'nurse_supervisor' || u.nurseDesignation === 'NS'),
@@ -108,6 +114,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
   const handleQuickAccountLogin = (accountUser: UserAccount) => {
     setErrorMessage(null);
+    if (accountUser.isDisabled) {
+      setErrorMessage(`The account for ${accountUser.name} (${accountUser.email}) has been suspended by the System Administrator.`);
+      return;
+    }
     setPendingAuthUser({
       id: accountUser.id,
       name: accountUser.name,
@@ -130,6 +140,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         (staffMember.email && u.email.trim().toLowerCase() === staffMember.email.trim().toLowerCase()) ||
         (u.staffMemberId && u.staffMemberId.toLowerCase() === staffMember.id.toLowerCase())
     );
+    if (matchedUser?.isDisabled) {
+      setErrorMessage(`The account for ${staffMember.name} has been suspended by the System Administrator.`);
+      return;
+    }
     const cleanEmail = staffMember.email || (matchedUser ? matchedUser.email : `${staffMember.id.toLowerCase()}@hospital.org`);
     setPendingAuthUser({
       id: matchedUser ? matchedUser.id : staffMember.id,
@@ -212,12 +226,51 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             Select Your Ward Role to Sign In
           </h1>
           <p className="text-xs sm:text-sm text-slate-300">
-            Sign in as a Nurse Supervisor (NS), Head Nurse (HN), or Ward Staff Nurse (SN) / Medical Service Aid (MSA).
+            Sign in as System Admin, Nurse Supervisor (NS), Head Nurse (HN), or Ward Staff Nurse (SN) / Medical Service Aid (MSA).
           </p>
         </div>
 
-        {/* 3 Single-Ward Role Tabs */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {/* 4 Single-Ward Role Tabs */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {/* 0. System Admin */}
+          <button
+            id="role-tab-admin"
+            type="button"
+            onClick={() => {
+              setSelectedRoleTab('admin');
+              setErrorMessage(null);
+            }}
+            className={`p-5 rounded-3xl text-left transition-all duration-200 border relative overflow-hidden flex flex-col justify-between cursor-pointer ${
+              selectedRoleTab === 'admin'
+                ? 'bg-slate-800/95 border-violet-500 ring-2 ring-violet-500/50 shadow-2xl shadow-violet-600/20'
+                : 'bg-slate-800/40 border-slate-700/60 hover:bg-slate-800/70 hover:border-slate-600'
+            }`}
+          >
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div className="w-10 h-10 rounded-2xl bg-violet-500 text-white flex items-center justify-center shadow-lg shadow-violet-500/30">
+                  <Crown size={20} />
+                </div>
+                <span className="px-2 py-0.5 text-[9px] font-black uppercase tracking-wider rounded-lg bg-violet-500/20 text-violet-300 border border-violet-500/30">
+                  All Users
+                </span>
+              </div>
+              <div>
+                <h3 className="text-base font-black text-white">System Admin</h3>
+                <p className="text-[11px] text-violet-200/80 mt-0.5 font-medium">Full User &amp; Ward Control</p>
+              </div>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                Create, edit, promote/demote, suspend, reset passwords, and delete all ward user accounts.
+              </p>
+            </div>
+            <div className="mt-4 pt-3 border-t border-slate-700/60 flex items-center justify-between text-xs font-black">
+              <span className={selectedRoleTab === 'admin' ? 'text-violet-400' : 'text-slate-400'}>
+                {selectedRoleTab === 'admin' ? 'Selected' : 'Select'}
+              </span>
+              <ChevronRight size={14} className={selectedRoleTab === 'admin' ? 'text-violet-400' : 'text-slate-500'} />
+            </div>
+          </button>
+
           {/* 1. Nurse Supervisor (NS) */}
           <button
             id="role-tab-nurse-supervisor"
@@ -342,24 +395,29 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             <div className="flex items-center gap-3">
               <div
                 className={`w-10 h-10 rounded-2xl flex items-center justify-center ${
-                  selectedRoleTab === 'nurse_supervisor'
+                  selectedRoleTab === 'admin'
+                    ? 'bg-violet-500 text-white'
+                    : selectedRoleTab === 'nurse_supervisor'
                     ? 'bg-cyan-500 text-slate-950'
                     : selectedRoleTab === 'head_nurse'
                     ? 'bg-amber-500 text-slate-950'
                     : 'bg-emerald-500 text-slate-950'
                 }`}
               >
+                {selectedRoleTab === 'admin' && <Crown size={20} />}
                 {selectedRoleTab === 'nurse_supervisor' && <Activity size={20} />}
                 {selectedRoleTab === 'head_nurse' && <ShieldCheck size={20} />}
                 {selectedRoleTab === 'staff' && <UserCheck size={20} />}
               </div>
               <div>
                 <h2 className="text-lg sm:text-xl font-black text-white">
+                  {selectedRoleTab === 'admin' && `System Admin — ${ward.code}`}
                   {selectedRoleTab === 'nurse_supervisor' && `Nurse Supervisor (NS) — ${ward.code}`}
                   {selectedRoleTab === 'head_nurse' && `Head Nurse (HN) — ${ward.code}`}
                   {selectedRoleTab === 'staff' && `Ward Staff (SN / MSA) — ${ward.code}`}
                 </h2>
                 <p className="text-xs text-slate-400">
+                  {selectedRoleTab === 'admin' && 'Sign in with your System Admin account to control all ward users'}
                   {selectedRoleTab === 'nurse_supervisor' && 'Select your Nurse Supervisor profile or enter your hospital email'}
                   {selectedRoleTab === 'head_nurse' && 'Select your Head Nurse profile or enter your hospital email'}
                   {selectedRoleTab === 'staff' && 'Select your name from the ward staff roster or enter Staff ID / email'}
@@ -395,6 +453,48 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             <div className="p-4 bg-rose-500/10 border border-rose-500/30 text-rose-300 rounded-2xl text-xs font-semibold flex items-start gap-2.5">
               <AlertCircle size={16} className="shrink-0 mt-0.5 text-rose-400" />
               <span>{errorMessage}</span>
+            </div>
+          )}
+
+          {/* TAB 0: SYSTEM ADMIN */}
+          {selectedRoleTab === 'admin' && (
+            <div className="space-y-4">
+              <span className="text-xs font-black uppercase tracking-wider text-violet-300 flex items-center gap-1.5">
+                <Sparkles size={14} className="text-violet-400" />
+                {ward.code} System Administrator Accounts (1-Click Sign In):
+              </span>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {adminUsers.map((adm) => (
+                  <div
+                    key={adm.id}
+                    className="p-5 rounded-2xl bg-slate-900/70 border border-violet-500/30 hover:border-violet-400 transition-all flex flex-col justify-between space-y-4"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="w-12 h-12 rounded-2xl bg-violet-600/30 border border-violet-500/40 text-violet-200 flex items-center justify-center font-black text-sm">
+                        <Crown size={22} />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <h4 className="font-extrabold text-sm text-white">{adm.name}</h4>
+                          <span className="px-2 py-0.5 text-[9px] font-black uppercase rounded bg-violet-500/20 text-violet-300 border border-violet-500/40">
+                            ADMIN
+                          </span>
+                        </div>
+                        <p className="text-xs text-violet-200/80 font-medium">{adm.jobTitle || 'System Administrator'}</p>
+                        <p className="text-[11px] font-mono text-slate-400">{adm.email}</p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleQuickAccountLogin(adm)}
+                      className="w-full py-2.5 bg-violet-600 hover:bg-violet-500 text-white text-xs font-black uppercase tracking-wider rounded-xl transition flex items-center justify-center gap-2 shadow-lg shadow-violet-600/20 cursor-pointer"
+                    >
+                      <CheckCircle2 size={14} />
+                      Sign In as {adm.name}
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 

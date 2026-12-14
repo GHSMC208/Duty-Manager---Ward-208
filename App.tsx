@@ -24,7 +24,8 @@ import {
   KeyRound,
   Users,
   PhoneCall,
-  Eye
+  Eye,
+  Crown
 } from 'lucide-react';
 import StaffManager from './components/StaffManager';
 import RulesManager from './components/RulesManager';
@@ -33,6 +34,7 @@ import CalendarView from './components/CalendarView';
 import OnCallPrintView from './components/OnCallPrintView';
 import StaffPortal from './components/StaffPortal';
 import { WardSettings } from './components/WardSettings';
+import { AdminUserManager } from './components/AdminUserManager';
 import { LoginModal } from './components/LoginModal';
 import { LoginPage } from './components/LoginPage';
 import { PasswordAuthModal } from './components/PasswordAuthModal';
@@ -90,7 +92,8 @@ const INITIAL_CONFIG: RosterConfig = {
   haMaxOffPerMonth: 10
 };
 
-const VALID_SINGLE_WARD_ROLES = new Set(['nurse_supervisor', 'head_nurse', 'ward_supervisor', 'staff']);
+const VALID_SINGLE_WARD_ROLES = new Set(['admin', 'nurse_supervisor', 'head_nurse', 'ward_supervisor', 'staff']);
+const USERS_STORAGE_KEY = 'hospital_ward_208_users_v1';
 
 const App: React.FC = () => {
   const [ward, setWard] = useState<WardInfo>(() => {
@@ -106,7 +109,29 @@ const App: React.FC = () => {
     return INITIAL_WARD;
   });
 
-  const [users, setUsers] = useState<UserAccount[]>(INITIAL_USERS);
+  const [users, setUsers] = useState<UserAccount[]>(() => {
+    try {
+      const saved = localStorage.getItem(USERS_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const hasAdmin = parsed.some((u: UserAccount) => u.role === 'admin');
+          return hasAdmin ? parsed : [INITIAL_USERS[0], ...parsed];
+        }
+      }
+    } catch (e) {
+      console.error('Failed to parse hospital_ward_208_users_v1', e);
+    }
+    return INITIAL_USERS;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(users));
+    } catch (e) {
+      console.error('Failed to persist users', e);
+    }
+  }, [users]);
 
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(() => {
     try {
@@ -116,6 +141,7 @@ const App: React.FC = () => {
         if (
           parsed &&
           parsed.id &&
+          !parsed.isDisabled &&
           VALID_SINGLE_WARD_ROLES.has(parsed.role) &&
           (!parsed.wardId || parsed.wardId === INITIAL_WARD.id)
         ) {
@@ -125,11 +151,12 @@ const App: React.FC = () => {
     } catch (e) {
       console.error('Failed to parse hospital_logged_in_user', e);
     }
-    // Open directly as the ward's Nurse Supervisor so the user can operate the single ward immediately
+    // Open directly as the Ward System Admin so the user can control all accounts immediately
     return INITIAL_USERS[0];
   });
 
   const [activeTab, setActiveTab] = useState<TabType>(() => {
+    if (currentUser?.role === 'admin') return 'Users';
     if (currentUser?.role === 'staff') return 'StaffPortal';
     const isNs =
       currentUser?.role === 'nurse_supervisor' ||
@@ -176,6 +203,7 @@ const App: React.FC = () => {
 
   // Handle Login User
   const handleLoginUser = (user: UserAccount) => {
+    if (user.isDisabled) return;
     setCurrentUser(user);
     try {
       localStorage.setItem('hospital_logged_in_user', JSON.stringify(user));
@@ -183,7 +211,10 @@ const App: React.FC = () => {
       console.error(e);
     }
 
-    if (user.role === 'staff') {
+    if (user.role === 'admin') {
+      setLoggedInStaffId(null);
+      setActiveTab('Users');
+    } else if (user.role === 'staff') {
       if (user.staffMemberId) {
         setLoggedInStaffId(user.staffMemberId);
       }
@@ -206,7 +237,12 @@ const App: React.FC = () => {
     const matchedStaff = staff.find(s => s.email && s.email.trim().toLowerCase() === clean);
 
     if (matchedStaff) {
-      const matchedUser = users.find(u => u.email.trim().toLowerCase() === clean);
+      const matchedUser = users.find(
+        u =>
+          u.email.trim().toLowerCase() === clean ||
+          (u.staffMemberId && u.staffMemberId.toLowerCase() === matchedStaff.id.toLowerCase())
+      );
+      if (matchedUser?.isDisabled) return false;
       const staffUser: UserAccount = matchedUser || {
         id: `usr-${matchedStaff.id}`,
         name: matchedStaff.name,
@@ -243,6 +279,7 @@ const App: React.FC = () => {
           (u.staffMemberId && u.staffMemberId.toLowerCase() === cleanId.toLowerCase()) ||
           (matchedStaff.email && u.email.trim().toLowerCase() === matchedStaff.email.trim().toLowerCase())
       );
+      if (matchedUser?.isDisabled) return false;
       const cleanEmail = matchedStaff.email || `${matchedStaff.id.toLowerCase()}@hospital.org`;
       const staffUser: UserAccount = matchedUser || {
         id: `usr-${matchedStaff.id}`,
@@ -280,30 +317,37 @@ const App: React.FC = () => {
     }
   };
 
+  // Check if current user is System Admin — full control over all users & ward operations
+  const isCurrentUserAdmin = !!currentUser && currentUser.role === 'admin';
+
   // Check if current user is Nurse Supervisor (NS) — authority to edit/generate duty rota
   const isCurrentUserNurseSupervisor =
     !!currentUser &&
+    !isCurrentUserAdmin &&
     (currentUser.role === 'nurse_supervisor' ||
       currentUser.nurseDesignation === 'NS' ||
       (currentUser.jobTitle && currentUser.jobTitle.toLowerCase().includes('nurse supervisor')));
 
-  // Check if current user is Head Nurse (HN) — strictly view-only for Ward Manpower, Table Grid, and On-Call List
+  // Full ward operational authority (System Admin or Nurse Supervisor)
+  const hasFullWardAuthority = isCurrentUserAdmin || isCurrentUserNurseSupervisor;
+
+  // Check if current user is Head Nurse (HN) — view ward + manage NS accounts
   const isCurrentUserHeadNurse =
     !!currentUser &&
-    !isCurrentUserNurseSupervisor &&
+    !hasFullWardAuthority &&
     (currentUser.role === 'head_nurse' ||
       currentUser.role === 'ward_supervisor' ||
       currentUser.nurseDesignation === 'HN');
 
-  // Guarded config update handler (Head Nurse is strictly read-only)
+  // Guarded config update handler (Head Nurse is read-only)
   const handleUpdateConfig = (next: React.SetStateAction<RosterConfig>) => {
-    if (!isCurrentUserNurseSupervisor) return;
+    if (!hasFullWardAuthority) return;
     setConfig(next);
   };
 
   // Single Ward Update Handler
   const handleUpdateWard = (updates: Partial<WardInfo>) => {
-    if (!isCurrentUserNurseSupervisor) return;
+    if (!hasFullWardAuthority) return;
     setWard(prev => {
       const next = { ...prev, ...updates };
       try {
@@ -318,13 +362,14 @@ const App: React.FC = () => {
   const isNurseSupervisorAccount = (u: Partial<UserAccount>) =>
     u.role === 'nurse_supervisor' || u.nurseDesignation === 'NS';
 
-  // Ward Leadership User CRUD (NS can manage leadership; HN can add/edit/delete/replace NS accounts)
+  // User CRUD (Admin controls all users; NS manages leadership; HN can add/edit/delete/replace NS accounts)
   const handleCreateUser = (newUserData: Omit<UserAccount, 'id'>) => {
     const allowed =
-      isCurrentUserNurseSupervisor ||
+      isCurrentUserAdmin ||
+      (isCurrentUserNurseSupervisor && newUserData.role !== 'admin') ||
       (isCurrentUserHeadNurse && isNurseSupervisorAccount(newUserData));
     if (!allowed) return;
-    const newId = `usr-${Date.now()}`;
+    const newId = `usr-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
     const newUser: UserAccount = {
       ...newUserData,
       id: newId,
@@ -350,7 +395,8 @@ const App: React.FC = () => {
   const handleUpdateUser = (id: string, updates: Partial<UserAccount>) => {
     const targetUser = users.find(u => u.id === id);
     const allowed =
-      isCurrentUserNurseSupervisor ||
+      isCurrentUserAdmin ||
+      (isCurrentUserNurseSupervisor && targetUser?.role !== 'admin' && updates.role !== 'admin') ||
       (isCurrentUserHeadNurse && !!targetUser && isNurseSupervisorAccount(targetUser));
     if (!allowed) return;
 
@@ -364,7 +410,18 @@ const App: React.FC = () => {
       : updates;
 
     setUsers(prev => prev.map(u => (u.id === id ? { ...u, ...sanitizedUpdates, wardId: ward.id } : u)));
-    setCurrentUser(prev => (prev && prev.id === id ? { ...prev, ...sanitizedUpdates, wardId: ward.id } : prev));
+    setCurrentUser(prev => {
+      if (prev && prev.id === id) {
+        const updated = { ...prev, ...sanitizedUpdates, wardId: ward.id };
+        try {
+          localStorage.setItem('hospital_logged_in_user', JSON.stringify(updated));
+        } catch (e) {
+          console.error(e);
+        }
+        return updated;
+      }
+      return prev;
+    });
     if (ward.supervisorId === id && sanitizedUpdates.email) {
       setWard(prev => {
         const next = { ...prev, supervisorEmail: sanitizedUpdates.email };
@@ -381,9 +438,11 @@ const App: React.FC = () => {
   const handleDeleteUser = (id: string) => {
     const targetUser = users.find(u => u.id === id);
     const allowed =
-      isCurrentUserNurseSupervisor ||
+      isCurrentUserAdmin ||
+      (isCurrentUserNurseSupervisor && targetUser?.role !== 'admin') ||
       (isCurrentUserHeadNurse && !!targetUser && isNurseSupervisorAccount(targetUser));
     if (!allowed) return;
+    if (currentUser && id === currentUser.id) return;
 
     const remainingUsers = users.filter(u => u.id !== id);
     setUsers(remainingUsers);
@@ -406,8 +465,49 @@ const App: React.FC = () => {
     }
   };
 
+  const handleToggleUserDisabled = (id: string) => {
+    if (!isCurrentUserAdmin) return;
+    if (currentUser && id === currentUser.id) return;
+    setUsers(prev => prev.map(u => (u.id === id ? { ...u, isDisabled: !u.isDisabled } : u)));
+  };
+
+  const handleProvisionAllStaffAccounts = (): number => {
+    if (!isCurrentUserAdmin) return 0;
+    const toAdd: UserAccount[] = [];
+    staff.forEach((s, idx) => {
+      const cleanEmail = (s.email || `${s.id.toLowerCase()}@hospital.org`).trim().toLowerCase();
+      const exists = users.some(
+        u =>
+          (u.staffMemberId && u.staffMemberId.toLowerCase() === s.id.toLowerCase()) ||
+          u.email.trim().toLowerCase() === cleanEmail
+      );
+      if (!exists) {
+        const isMsa = !!s.isHa || s.name.includes('(MSA)') || s.name.includes('(HA)');
+        toAdd.push({
+          id: `usr-staff-${s.id}-${Date.now()}-${idx}`,
+          name: s.name,
+          email: cleanEmail,
+          role: 'staff',
+          nurseDesignation: isMsa ? 'MSA' : 'SN',
+          wardId: ward.id,
+          staffMemberId: s.id,
+          jobTitle: s.jobTitle || (isMsa ? 'Medical Service Aid (MSA)' : 'Staff Nurse (SN)'),
+          licenseNumber: s.licenseNumber,
+          licenseExpiry: s.licenseExpiry,
+          phone: s.phone,
+          isAuthorizedDutyApprover: !!s.isAuthorizedDutyApprover,
+          photoUrl: s.photoUrl
+        });
+      }
+    });
+    if (toAdd.length > 0) {
+      setUsers(prev => [...prev, ...toAdd]);
+    }
+    return toAdd.length;
+  };
+
   const handleReplaceNurseSupervisor = (oldNsId: string, replacementData: Omit<UserAccount, 'id'>) => {
-    if (!isCurrentUserNurseSupervisor && !isCurrentUserHeadNurse) return;
+    if (!hasFullWardAuthority && !isCurrentUserHeadNurse) return;
     const oldNs = users.find(u => u.id === oldNsId);
     if (!oldNs || !isNurseSupervisorAccount(oldNs)) return;
 
@@ -451,7 +551,7 @@ const App: React.FC = () => {
 
   // Staff CRUD
   const handleAddStaff = () => {
-    if (!isCurrentUserNurseSupervisor) return;
+    if (!hasFullWardAuthority) return;
     const todayStr = new Date().toISOString().split('T')[0];
     setStaff(prev => {
       const nextIdNum = prev.length > 0 ? Math.max(...prev.map(s => parseInt(s.id.replace(/\D/g, '') || '0'))) + 1 : 1;
@@ -481,7 +581,7 @@ const App: React.FC = () => {
   };
 
   const handleAddCounterPartStaff = () => {
-    if (!isCurrentUserNurseSupervisor) return;
+    if (!hasFullWardAuthority) return;
     const todayStr = new Date().toISOString().split('T')[0];
     setStaff(prev => {
       const nextIdNum = prev.length > 0 ? Math.max(...prev.map(s => parseInt(s.id.replace(/\D/g, '') || '0'))) + 1 : 1;
@@ -514,7 +614,7 @@ const App: React.FC = () => {
   };
 
   const handleAddHaStaff = () => {
-    if (!isCurrentUserNurseSupervisor) return;
+    if (!hasFullWardAuthority) return;
     const todayStr = new Date().toISOString().split('T')[0];
     setStaff(prev => {
       const nextIdNum = prev.length > 0 ? Math.max(...prev.map(s => parseInt(s.id.replace(/\D/g, '') || '0'))) + 1 : 1;
@@ -545,7 +645,7 @@ const App: React.FC = () => {
   };
 
   const handleAddWsStaff = () => {
-    if (!isCurrentUserNurseSupervisor) return;
+    if (!hasFullWardAuthority) return;
     const todayStr = new Date().toISOString().split('T')[0];
     setStaff(prev => {
       const nextIdNum = prev.length > 0 ? Math.max(...prev.map(s => parseInt(s.id.replace(/\D/g, '') || '0'))) + 1 : 1;
@@ -631,13 +731,13 @@ const App: React.FC = () => {
   };
 
   const removeMultipleStaff = (ids: string[]) => {
-    if (!isCurrentUserNurseSupervisor) return;
+    if (!hasFullWardAuthority) return;
     setStaff(prev => prev.filter(s => !ids.includes(s.id)));
     setAssignments(prev => prev.filter(a => !ids.includes(a.staffId)));
   };
 
   const updateAssignment = (staffId: string, date: string, shift: ShiftType, isSystemBypass: boolean = false) => {
-    if (!isSystemBypass && !isCurrentUserNurseSupervisor) {
+    if (!isSystemBypass && !hasFullWardAuthority) {
       return;
     }
     setAssignments(prev => {
@@ -713,7 +813,7 @@ const App: React.FC = () => {
   };
 
   const updateAssignmentsBatch = (updates: Assignment[], isSystemBypass: boolean = false) => {
-    if (!isSystemBypass && !isCurrentUserNurseSupervisor) {
+    if (!isSystemBypass && !hasFullWardAuthority) {
       return;
     }
     setAssignments(prev => {
@@ -738,7 +838,7 @@ const App: React.FC = () => {
   };
 
   const handleResetPrevMonthLast5Days = () => {
-    if (!isCurrentUserNurseSupervisor) return;
+    if (!hasFullWardAuthority) return;
     const monthIdx = MONTHS.indexOf(config.month) >= 0 ? MONTHS.indexOf(config.month) : 0;
     const prevMonthDates = new Set(
       [-4, -3, -2, -1, 0].map(offset => {
@@ -754,7 +854,7 @@ const App: React.FC = () => {
   };
 
   const handleResetCurrentMonth = () => {
-    if (!isCurrentUserNurseSupervisor) return;
+    if (!hasFullWardAuthority) return;
     const monthIdx = MONTHS.indexOf(config.month) >= 0 ? MONTHS.indexOf(config.month) : 0;
     const totalDays = new Date(config.year, monthIdx + 1, 0).getDate();
     const currentMonthDates = new Set(
@@ -810,7 +910,7 @@ const App: React.FC = () => {
   };
 
   const handleImportStaff = (csvData: string) => {
-    if (!isCurrentUserNurseSupervisor) return;
+    if (!hasFullWardAuthority) return;
     const lines = csvData.split(/\r?\n/);
     if (lines.length < 2) return;
     const headerLine = lines[0].toLowerCase();
@@ -931,7 +1031,7 @@ const App: React.FC = () => {
   };
 
   const handleImportAssignments = (csvData: string) => {
-    if (!isCurrentUserNurseSupervisor) return;
+    if (!hasFullWardAuthority) return;
     const lines = csvData.split(/\r?\n/).filter(line => line.trim().length > 0);
     if (lines.length < 2) return;
     const header = lines[0].split(',');
@@ -957,7 +1057,7 @@ const App: React.FC = () => {
   };
 
   const handleGenerateRoster = (newAssignments: Assignment[]) => {
-    if (!isCurrentUserNurseSupervisor) return;
+    if (!hasFullWardAuthority) return;
     setAssignments(newAssignments);
   };
 
@@ -976,18 +1076,42 @@ const App: React.FC = () => {
   }
 
   const renderTabContent = () => {
-    // Head Nurse (HN) is strictly restricted to view-only: Ward Manpower, Table Grid, and On-Call List
+    // User Control tab is strictly restricted to System Admin
+    if (activeTab === 'Users' && !isCurrentUserAdmin) {
+      return (
+        <div className="max-w-xl mx-auto my-12 p-8 bg-white rounded-3xl border border-violet-200 shadow-xl text-center space-y-4">
+          <div className="w-16 h-16 bg-violet-100 text-violet-700 rounded-full flex items-center justify-center mx-auto">
+            <Crown size={32} />
+          </div>
+          <h3 className="text-xl font-black text-slate-900">System Admin Privilege Required</h3>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            Controlling all ward user accounts, roles, suspensions, and password resets requires a{' '}
+            <strong>System Admin</strong> account.
+          </p>
+          <div className="pt-2 flex justify-center gap-3">
+            <button
+              onClick={() => setActiveTab(isCurrentUserHeadNurse ? 'Wards' : isCurrentUserNurseSupervisor ? 'Calendar' : 'StaffPortal')}
+              className="px-5 py-2.5 bg-indigo-600 text-white rounded-xl text-xs font-black uppercase tracking-wider shadow-md hover:bg-indigo-700 cursor-pointer"
+            >
+              Return to My Dashboard
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    // Head Nurse (HN) is strictly restricted to: Ward Manpower (with NS management), Table Grid, and On-Call List
     if (isCurrentUserHeadNurse && !['Wards', 'Calendar', 'OnCall'].includes(activeTab)) {
       return (
         <div className="max-w-xl mx-auto my-12 p-8 bg-white rounded-3xl border border-amber-200 shadow-xl text-center space-y-4">
           <div className="w-16 h-16 bg-amber-100 text-amber-700 rounded-full flex items-center justify-center mx-auto">
             <Eye size={32} />
           </div>
-          <h3 className="text-xl font-black text-slate-900">Head Nurse View-Only Access</h3>
+          <h3 className="text-xl font-black text-slate-900">Head Nurse Oversight Access</h3>
           <p className="text-xs text-slate-600 leading-relaxed">
-            Your <strong>Head Nurse (HN)</strong> account for <strong>{ward.name}</strong> has view-only access to{' '}
-            <strong>Ward Manpower</strong>, the <strong>Table Grid</strong>, and the <strong>On-Call List</strong>.
-            Editing staff records, shift rules, or generating rosters is restricted to the <strong>Nurse Supervisor (NS)</strong>.
+            Your <strong>Head Nurse (HN)</strong> account for <strong>{ward.name}</strong> provides access to{' '}
+            <strong>Ward Manpower &amp; NS Management</strong>, the <strong>Table Grid</strong>, and the <strong>On-Call List</strong>.
+            Editing staff records, shift rules, or generating rosters is restricted to the <strong>Nurse Supervisor (NS)</strong> or <strong>System Admin</strong>.
           </p>
           <div className="pt-2 flex flex-wrap justify-center gap-2.5">
             <button
@@ -1014,7 +1138,7 @@ const App: React.FC = () => {
     }
 
     // Restricted View Notice for Staff Users attempting to access management tabs
-    if (!isCurrentUserNurseSupervisor && !isCurrentUserHeadNurse && ['Wards', 'Staff', 'Rules', 'Manual', 'Generate'].includes(activeTab)) {
+    if (!hasFullWardAuthority && !isCurrentUserHeadNurse && ['Wards', 'Staff', 'Rules', 'Manual', 'Generate', 'Users'].includes(activeTab)) {
       return (
         <div className="max-w-xl mx-auto my-12 p-8 bg-white rounded-3xl border border-slate-200 shadow-xl text-center space-y-4">
           <div className="w-16 h-16 bg-amber-100 text-amber-700 rounded-full flex items-center justify-center mx-auto">
@@ -1022,7 +1146,7 @@ const App: React.FC = () => {
           </div>
           <h3 className="text-xl font-black text-slate-900">Supervisor Privilege Required</h3>
           <p className="text-xs text-slate-600 leading-relaxed">
-            You are currently signed in as a <strong>Staff Member ({currentUser.name})</strong>. Managing staff, shift constraints, ward settings, or generating AI rosters requires <strong>Nurse Supervisor (NS)</strong> access.
+            You are currently signed in as a <strong>Staff Member ({currentUser.name})</strong>. Managing staff, shift constraints, ward settings, or generating AI rosters requires <strong>Nurse Supervisor (NS)</strong> or <strong>System Admin</strong> access.
           </p>
           <div className="pt-2 flex justify-center gap-3">
             <button
@@ -1037,6 +1161,22 @@ const App: React.FC = () => {
     }
 
     switch (activeTab) {
+      case 'Users':
+        return (
+          <AdminUserManager
+            ward={ward}
+            users={users}
+            staff={staff}
+            currentUser={currentUser}
+            onCreateUser={handleCreateUser}
+            onUpdateUser={handleUpdateUser}
+            onDeleteUser={handleDeleteUser}
+            onToggleUserDisabled={handleToggleUserDisabled}
+            onProvisionAllStaffAccounts={handleProvisionAllStaffAccounts}
+            onNavigateToCalendar={() => setActiveTab('Calendar')}
+            onNavigateToWardSettings={() => setActiveTab('Wards')}
+          />
+        );
       case 'Wards':
         return (
           <WardSettings
@@ -1051,7 +1191,7 @@ const App: React.FC = () => {
             onDeleteUser={handleDeleteUser}
             onReplaceNurseSupervisor={handleReplaceNurseSupervisor}
             onNavigateToCalendar={() => setActiveTab('Calendar')}
-            onNavigateToStaff={isCurrentUserNurseSupervisor ? () => setActiveTab('Staff') : undefined}
+            onNavigateToStaff={hasFullWardAuthority ? () => setActiveTab('Staff') : undefined}
             onNavigateToOnCall={() => setActiveTab('OnCall')}
           />
         );
@@ -1179,7 +1319,16 @@ const App: React.FC = () => {
 
   // Single-ward role navigation tabs
   let visibleTabs: { id: TabType; icon: React.ReactNode; label: string }[] = [];
-  if (isCurrentUserNurseSupervisor) {
+  if (isCurrentUserAdmin) {
+    visibleTabs = [
+      { id: 'Users', icon: <Crown size={18} />, label: 'User Control' },
+      { id: 'Calendar', icon: <Table2 size={18} />, label: 'Roster Schedule' },
+      { id: 'Generate', icon: <Sparkles size={18} />, label: 'AI Generator' },
+      { id: 'Staff', icon: <ICONS.Users size={18} />, label: 'Staff Directory' },
+      { id: 'Rules', icon: <ICONS.Settings size={18} />, label: 'Shift Rules' },
+      { id: 'Wards', icon: <Building2 size={18} />, label: 'Ward Settings' }
+    ];
+  } else if (isCurrentUserNurseSupervisor) {
     visibleTabs = [
       { id: 'Calendar', icon: <Table2 size={18} />, label: 'Roster Schedule' },
       { id: 'Generate', icon: <Sparkles size={18} />, label: 'AI Generator' },
@@ -1231,7 +1380,12 @@ const App: React.FC = () => {
         {/* User Role & Session Header Bar */}
         <div className="flex flex-wrap items-center justify-center gap-3 bg-white/95 dark:bg-slate-800/95 backdrop-blur-md px-5 py-2.5 rounded-2xl shadow-md border border-slate-200/80 dark:border-slate-700">
           <div className="flex items-center gap-2">
-            {isCurrentUserNurseSupervisor ? (
+            {isCurrentUserAdmin ? (
+              <span className="px-3 py-1 bg-violet-700 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-sm">
+                <Crown size={14} />
+                System Admin
+              </span>
+            ) : isCurrentUserNurseSupervisor ? (
               <span className="px-3 py-1 bg-cyan-600 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-sm">
                 <Activity size={14} />
                 Nurse Supervisor (NS)
@@ -1371,6 +1525,10 @@ const App: React.FC = () => {
               activeClass = 'bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 text-white shadow-lg shadow-emerald-600/30 border-emerald-300/40';
               inactiveClass = 'bg-emerald-950/70 hover:bg-emerald-900/90 text-emerald-200 hover:text-white border-emerald-800/60 shadow-xs';
               iconColor = isActive ? 'text-white' : 'text-emerald-400';
+            } else if (tab.id === 'Users') {
+              activeClass = 'bg-gradient-to-r from-violet-600 via-purple-600 to-indigo-600 text-white shadow-lg shadow-violet-600/30 border-violet-300/40';
+              inactiveClass = 'bg-violet-950/70 hover:bg-violet-900/90 text-violet-200 hover:text-white border-violet-800/60 shadow-xs';
+              iconColor = isActive ? 'text-white' : 'text-violet-400';
             }
 
             return (

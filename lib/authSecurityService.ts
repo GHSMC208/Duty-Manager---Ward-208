@@ -88,6 +88,43 @@ export const updateUserPassword = (
 };
 
 /**
+ * Check whether a user has a custom password saved (different from default '123456')
+ */
+export const hasCustomPassword = (emailOrId: string): boolean => {
+  if (!emailOrId) return false;
+  try {
+    const raw = localStorage.getItem(PASSWORDS_STORAGE_KEY);
+    if (!raw) return false;
+    const map: Record<string, string> = JSON.parse(raw);
+    const cleanKey = emailOrId.trim().toLowerCase();
+    return Boolean(map[cleanKey] && map[cleanKey] !== DEFAULT_INITIAL_PASSWORD);
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Reset a user's password back to the default ('123456')
+ */
+export const resetUserPasswordToDefault = (email: string, secondaryKey?: string): boolean => {
+  try {
+    const raw = localStorage.getItem(PASSWORDS_STORAGE_KEY);
+    const map: Record<string, string> = raw ? JSON.parse(raw) : {};
+    const cleanEmail = email.trim().toLowerCase();
+    delete map[cleanEmail];
+    if (secondaryKey) {
+      delete map[secondaryKey.trim().toLowerCase()];
+    }
+    localStorage.setItem(PASSWORDS_STORAGE_KEY, JSON.stringify(map));
+    clearOtp(email);
+    return true;
+  } catch (e) {
+    console.error('Failed to reset user password', e);
+    return false;
+  }
+};
+
+/**
  * Generate a 6-digit numeric OTP and simulate dispatch to user's registered email
  */
 export const generateAndSendOtp = (

@@ -187,7 +187,8 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
       isDeployDateReached || 
       is5DaysPriorReached || 
       simulate5DaysPrior || 
-      currentUser?.role === 'nurse_supervisor'
+      currentUser?.role === 'nurse_supervisor' ||
+      currentUser?.role === 'admin'
     );
   }, [config.isNextMonthDeployed, isDeployDateReached, is5DaysPriorReached, simulate5DaysPrior, currentUser]);
 
@@ -870,7 +871,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
               </div>
             </div>
 
-            {currentUser?.role === 'nurse_supervisor' && (
+            {(currentUser?.role === 'nurse_supervisor' || currentUser?.role === 'admin') && (
               <button
                 type="button"
                 onClick={() => {
@@ -932,7 +933,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
             </span>
           </div>
           <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
-            {currentUser?.role === 'nurse_supervisor' && (
+            {(currentUser?.role === 'nurse_supervisor' || currentUser?.role === 'admin') && (
               <button
                 type="button"
                 onClick={() => {

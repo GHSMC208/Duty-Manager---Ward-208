@@ -64,7 +64,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
 
   const isWardApprover =
     !isHeadNurse &&
-    (currentUser.role === 'nurse_supervisor' || currentUser.nurseDesignation === 'NS');
+    (currentUser.role === 'admin' || currentUser.role === 'nurse_supervisor' || currentUser.nurseDesignation === 'NS');
 
   const isAuthorizedApprover =
     !isHeadNurse && !!(currentStaff?.isAuthorizedDutyApprover || currentUser.isAuthorizedDutyApprover);

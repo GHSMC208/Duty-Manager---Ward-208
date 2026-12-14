@@ -69,20 +69,20 @@ const CalendarView: React.FC<Props> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Role permissions
+  const isAdmin = currentUserRole === 'admin' || currentUser?.role === 'admin';
+
   const isGcns = isTopAdmin || 
-    currentUserRole === 'admin' || 
-    currentUser?.role === 'admin' || 
     currentUser?.nurseDesignation === 'GCNS';
 
   const isCns = currentUserRole === 'cns' || 
     currentUser?.role === 'cns' || 
     currentUser?.nurseDesignation === 'CNS';
 
-  const isHeadNurse = currentUserRole === 'head_nurse' || 
+  const isHeadNurse = !isAdmin && (currentUserRole === 'head_nurse' || 
     currentUserRole === 'ward_supervisor' || 
     currentUser?.role === 'head_nurse' || 
     currentUser?.role === 'ward_supervisor' || 
-    currentUser?.nurseDesignation === 'HN';
+    currentUser?.nurseDesignation === 'HN');
 
   const isSupervisor = currentUserRole === 'nurse_supervisor' || 
     currentUser?.role === 'nurse_supervisor' || 
@@ -90,14 +90,14 @@ const CalendarView: React.FC<Props> = ({
 
   const isLeadership = isGcns || isCns || isHeadNurse;
 
-  const isStaffOrMsa = currentUserRole === 'staff' || 
+  const isStaffOrMsa = !isAdmin && (currentUserRole === 'staff' || 
     currentUser?.role === 'staff' || 
     currentUser?.nurseDesignation === 'SN' || 
     currentUser?.nurseDesignation === 'MSA' ||
-    currentUser?.nurseDesignation === 'HA';
+    currentUser?.nurseDesignation === 'HA');
 
-  // Can the user edit the shifts? ONLY Nurse Supervisors (NS) have the authority to edit the duty rota
-  const canEdit = isSupervisor && !isLeadership && !isStaffOrMsa && !!onUpdateAssignment;
+  // Can the user edit the shifts? System Admin and Nurse Supervisors (NS) have authority to edit the duty rota
+  const canEdit = (isAdmin || (isSupervisor && !isLeadership && !isStaffOrMsa)) && !!onUpdateAssignment;
 
   // View mode
   const [viewMode, setViewMode] = useState<'table' | 'cards' | 'daily' | 'oncall'>('table');

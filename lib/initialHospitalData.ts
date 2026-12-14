@@ -17,6 +17,19 @@ export const INITIAL_WARD: WardInfo = {
 export const INITIAL_WARDS: WardInfo[] = [INITIAL_WARD];
 
 export const INITIAL_USERS: UserAccount[] = [
+  // 0. System Administrator - Full Control Over All Users & Ward Operations
+  {
+    id: 'usr-admin-208',
+    name: 'Ward System Admin',
+    email: 'admin@hospital.org',
+    role: 'admin',
+    wardId: 'ward-208-ccu',
+    jobTitle: 'System Administrator (All Users Control)',
+    licenseNumber: 'ADM-208-0001',
+    licenseExpiry: '2030-12-31',
+    isAuthorizedDutyApprover: true
+  },
+
   // 1. Nurse Supervisors (NS) - Primary Ward Shift & Roster Managers
   {
     id: 'usr-ns-ccu1',

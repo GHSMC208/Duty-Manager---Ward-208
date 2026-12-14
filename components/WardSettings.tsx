@@ -129,20 +129,24 @@ export const WardSettings: React.FC<WardSettingsProps> = ({
     return { total, msa, supervisors, nurses, seniorNurses, authorizedApprovers };
   }, [staff]);
 
+  const isAdmin = currentUserRole === 'admin' || currentUser.role === 'admin';
+
   const isNurseSupervisor =
-    currentUserRole === 'nurse_supervisor' ||
-    currentUser.nurseDesignation === 'NS' ||
-    Boolean(currentUser.jobTitle && currentUser.jobTitle.toLowerCase().includes('nurse supervisor'));
+    !isAdmin &&
+    (currentUserRole === 'nurse_supervisor' ||
+      currentUser.nurseDesignation === 'NS' ||
+      Boolean(currentUser.jobTitle && currentUser.jobTitle.toLowerCase().includes('nurse supervisor')));
 
   const isHeadNurse =
+    !isAdmin &&
     !isNurseSupervisor &&
     (currentUserRole === 'head_nurse' ||
       currentUserRole === 'ward_supervisor' ||
       currentUser.nurseDesignation === 'HN');
 
-  // Nurse Supervisor can edit ward profile & leadership; Head Nurse can edit, delete, add, and replace Nurse Supervisors (NS)
-  const canManage = isNurseSupervisor;
-  const canManageNS = isNurseSupervisor || isHeadNurse;
+  // Admin & Nurse Supervisor can edit ward profile & leadership; Head Nurse can edit, delete, add, and replace Nurse Supervisors (NS)
+  const canManage = isAdmin || isNurseSupervisor;
+  const canManageNS = isAdmin || isNurseSupervisor || isHeadNurse;
 
   const isNsUser = (u: UserAccount) => u.role === 'nurse_supervisor' || u.nurseDesignation === 'NS';
 
