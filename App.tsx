@@ -94,6 +94,7 @@ const INITIAL_CONFIG: RosterConfig = {
 
 const VALID_SINGLE_WARD_ROLES = new Set(['admin', 'nurse_supervisor', 'head_nurse', 'ward_supervisor', 'staff']);
 const USERS_STORAGE_KEY = 'hospital_ward_208_users_v1';
+const STAFF_STORAGE_KEY = 'hospital_ward_208_staff_v1';
 const normalizeHospitalEmail = (email?: string): string =>
   email ? email.replace(/@hospital\.org$/i, '@hospitals.gov.bh') : '';
 
@@ -189,7 +190,33 @@ const App: React.FC = () => {
     return 'Calendar';
   });
 
-  const [staff, setStaff] = useState<StaffMember[]>(INITIAL_STAFF);
+  const [staff, setStaff] = useState<StaffMember[]>(() => {
+    try {
+      const saved = localStorage.getItem(STAFF_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.map((s: StaffMember) => ({
+            ...s,
+            email: s.email ? normalizeHospitalEmail(s.email) : s.email
+          }));
+        }
+      }
+    } catch (e) {
+      console.error('Failed to parse hospital_ward_208_staff_v1', e);
+    }
+    return INITIAL_STAFF;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STAFF_STORAGE_KEY, JSON.stringify(staff));
+    } catch (e) {
+      console.error('Failed to persist staff', e);
+    }
+  }, [staff]);
+
+  const activeStaff = useMemo(() => staff.filter(s => !s.isInactive), [staff]);
   const [config, setConfig] = useState<RosterConfig>(() => ({
     ...INITIAL_CONFIG,
     wardName: ward.code || ward.name,
@@ -255,6 +282,7 @@ const App: React.FC = () => {
     const matchedStaff = staff.find(s => s.email && s.email.trim().toLowerCase() === clean);
 
     if (matchedStaff) {
+      if (matchedStaff.isInactive) return false;
       const matchedUser = users.find(
         u =>
           u.email.trim().toLowerCase() === clean ||
@@ -292,6 +320,7 @@ const App: React.FC = () => {
     const matchedStaff = staff.find(s => s.id.toLowerCase() === cleanId.toLowerCase());
 
     if (matchedStaff) {
+      if (matchedStaff.isInactive) return false;
       const matchedUser = users.find(
         u =>
           (u.staffMemberId && u.staffMemberId.toLowerCase() === cleanId.toLowerCase()) ||
@@ -486,7 +515,31 @@ const App: React.FC = () => {
   const handleToggleUserDisabled = (id: string) => {
     if (!isCurrentUserAdmin) return;
     if (currentUser && id === currentUser.id) return;
-    setUsers(prev => prev.map(u => (u.id === id ? { ...u, isDisabled: !u.isDisabled } : u)));
+    const targetUser = users.find(u => u.id === id);
+    if (!targetUser) return;
+    if (
+      targetUser.role === 'admin' &&
+      !targetUser.isDisabled &&
+      users.filter(u => u.role === 'admin' && !u.isDisabled).length <= 1
+    ) {
+      return;
+    }
+    const nextDisabled = !targetUser.isDisabled;
+    setUsers(prev => prev.map(u => (u.id === id ? { ...u, isDisabled: nextDisabled } : u)));
+
+    // Sync linked staff directory record when Admin toggles a staff user's inactive status
+    const targetEmailLower = targetUser.email.trim().toLowerCase();
+    setStaff(prev =>
+      prev.map(s => {
+        const matchesId =
+          !!targetUser.staffMemberId && s.id.toLowerCase() === targetUser.staffMemberId.toLowerCase();
+        const matchesEmail = !!s.email && s.email.trim().toLowerCase() === targetEmailLower;
+        if (matchesId || matchesEmail) {
+          return { ...s, isInactive: nextDisabled };
+        }
+        return s;
+      })
+    );
   };
 
   const handleProvisionAllStaffAccounts = (): number => {
@@ -514,7 +567,8 @@ const App: React.FC = () => {
           licenseExpiry: s.licenseExpiry,
           phone: s.phone,
           isAuthorizedDutyApprover: !!s.isAuthorizedDutyApprover,
-          photoUrl: s.photoUrl
+          photoUrl: s.photoUrl,
+          isDisabled: !!s.isInactive
         });
       }
     });
@@ -720,6 +774,7 @@ const App: React.FC = () => {
 
   const updateStaff = (id: string, updates: Partial<StaffMember>) => {
     if (isCurrentUserHeadNurse) return;
+    if (updates.isInactive !== undefined && !hasFullWardAuthority) return;
     if (updates.id !== undefined && updates.id !== id) {
       const cleanNewId = updates.id.trim();
       if (!cleanNewId) {
@@ -745,7 +800,48 @@ const App: React.FC = () => {
       return;
     }
 
+    const targetMember = staff.find(s => s.id === id);
     setStaff(prev => prev.map(s => (s.id === id ? { ...s, ...updates } : s)));
+
+    // When NS or Admin marks a staff member inactive/active, sync their linked staff user account
+    if (updates.isInactive !== undefined && targetMember) {
+      const nextInactive = updates.isInactive;
+      const memberEmail = (targetMember.email || `${targetMember.id.toLowerCase()}@hospitals.gov.bh`).trim().toLowerCase();
+      setUsers(prev =>
+        prev.map(u => {
+          if (u.role !== 'staff') return u;
+          const matchesId = !!u.staffMemberId && u.staffMemberId.toLowerCase() === id.toLowerCase();
+          const matchesEmail = u.email.trim().toLowerCase() === memberEmail;
+          if (matchesId || matchesEmail) {
+            return { ...u, isDisabled: nextInactive };
+          }
+          return u;
+        })
+      );
+    }
+  };
+
+  const handleSetStaffInactiveMultiple = (ids: string[], isInactive: boolean) => {
+    if (!hasFullWardAuthority || ids.length === 0) return;
+    const idSet = new Set(ids.map(i => i.toLowerCase()));
+    const affectedEmails = new Set(
+      staff
+        .filter(s => idSet.has(s.id.toLowerCase()))
+        .map(s => (s.email || `${s.id.toLowerCase()}@hospitals.gov.bh`).trim().toLowerCase())
+    );
+
+    setStaff(prev => prev.map(s => (idSet.has(s.id.toLowerCase()) ? { ...s, isInactive } : s)));
+    setUsers(prev =>
+      prev.map(u => {
+        if (u.role !== 'staff') return u;
+        const matchesId = !!u.staffMemberId && idSet.has(u.staffMemberId.toLowerCase());
+        const matchesEmail = affectedEmails.has(u.email.trim().toLowerCase());
+        if (matchesId || matchesEmail) {
+          return { ...u, isDisabled: isInactive };
+        }
+        return u;
+      })
+    );
   };
 
   const removeMultipleStaff = (ids: string[]) => {
@@ -1225,6 +1321,7 @@ const App: React.FC = () => {
             onAddCounterPart={handleAddCounterPartStaff}
             config={config}
             onUpdate={updateStaff}
+            onSetInactiveMultiple={handleSetStaffInactiveMultiple}
             onRemoveMultiple={removeMultipleStaff}
             onExport={handleExportStaff}
             onImport={handleImportStaff}
@@ -1237,7 +1334,7 @@ const App: React.FC = () => {
           <RulesManager
             config={config}
             onUpdate={handleUpdateConfig}
-            staff={staff}
+            staff={activeStaff}
             assignments={resolvedAssignments}
           />
         );
@@ -1245,8 +1342,8 @@ const App: React.FC = () => {
       case 'Manual':
         return (
           <CalendarView
-            staff={staff}
-            allStaff={staff}
+            staff={activeStaff}
+            allStaff={activeStaff}
             wards={[ward]}
             currentWardId={ward.id}
             config={config}
@@ -1267,7 +1364,7 @@ const App: React.FC = () => {
       case 'Generate':
         return (
           <Generator
-            staff={staff}
+            staff={activeStaff}
             config={config}
             assignments={assignments}
             onGenerate={handleGenerateRoster}
@@ -1279,8 +1376,8 @@ const App: React.FC = () => {
       case 'OnCall':
         return (
           <OnCallPrintView
-            staff={staff}
-            allStaff={staff}
+            staff={activeStaff}
+            allStaff={activeStaff}
             wards={[ward]}
             currentWardId={ward.id}
             config={config}
@@ -1293,7 +1390,7 @@ const App: React.FC = () => {
       case 'StaffPortal':
         return (
           <StaffPortal
-            staff={staff}
+            staff={activeStaff}
             config={config}
             assignments={resolvedAssignments}
             onUpdateAssignment={updateAssignment}

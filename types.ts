@@ -140,6 +140,7 @@ export interface StaffMember {
   supervisorName?: string;
   isHa?: boolean;
   photoUrl?: string;
+  isInactive?: boolean;
 }
 
 export interface RosterConfig {

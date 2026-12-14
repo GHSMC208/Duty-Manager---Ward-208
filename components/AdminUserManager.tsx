@@ -45,7 +45,7 @@ interface AdminUserManagerProps {
   onNavigateToWardSettings?: () => void;
 }
 
-type RoleFilter = 'all' | 'admin' | 'head_nurse' | 'nurse_supervisor' | 'staff' | 'suspended';
+type RoleFilter = 'all' | 'admin' | 'head_nurse' | 'nurse_supervisor' | 'staff' | 'inactive';
 
 export const AdminUserManager: React.FC<AdminUserManagerProps> = ({
   ward,
@@ -115,14 +115,14 @@ export const AdminUserManager: React.FC<AdminUserManagerProps> = ({
     const headNurses = users.filter(u => getRoleCategory(u) === 'head_nurse').length;
     const supervisors = users.filter(u => getRoleCategory(u) === 'nurse_supervisor').length;
     const staffUsers = users.filter(u => getRoleCategory(u) === 'staff').length;
-    const suspended = users.filter(u => !!u.isDisabled).length;
+    const inactive = users.filter(u => !!u.isDisabled).length;
     return {
       total: users.length,
       admins,
       headNurses,
       supervisors,
       staffUsers,
-      suspended
+      inactive
     };
   }, [users]);
 
@@ -130,8 +130,8 @@ export const AdminUserManager: React.FC<AdminUserManagerProps> = ({
     const q = searchQuery.trim().toLowerCase();
     return users.filter(u => {
       const cat = getRoleCategory(u);
-      if (roleFilter === 'suspended' && !u.isDisabled) return false;
-      if (roleFilter !== 'all' && roleFilter !== 'suspended' && cat !== roleFilter) return false;
+      if (roleFilter === 'inactive' && !u.isDisabled) return false;
+      if (roleFilter !== 'all' && roleFilter !== 'inactive' && cat !== roleFilter) return false;
       if (!q) return true;
       return (
         u.name.toLowerCase().includes(q) ||
@@ -304,17 +304,17 @@ export const AdminUserManager: React.FC<AdminUserManagerProps> = ({
     showToast(`Deleted user account: ${u.name}.`);
   };
 
-  const handleToggleSuspend = (u: UserAccount) => {
+  const handleToggleInactive = (u: UserAccount) => {
     if (u.id === currentUser.id) {
-      showToast('You cannot suspend your own currently signed-in account.');
+      showToast('You cannot make your own currently signed-in account inactive.');
       return;
     }
     if (u.role === 'admin' && !u.isDisabled && users.filter(a => a.role === 'admin' && !a.isDisabled).length <= 1) {
-      showToast('Cannot suspend the last active System Admin account.');
+      showToast('Cannot make the last active System Admin account inactive.');
       return;
     }
     onToggleUserDisabled(u.id);
-    showToast(u.isDisabled ? `Reactivated account for ${u.name}.` : `Suspended account for ${u.name}.`);
+    showToast(u.isDisabled ? `${u.name} is now Active.` : `${u.name} is now Inactive.`);
   };
 
   const handleSetCustomPassword = (e: React.FormEvent) => {
@@ -424,7 +424,7 @@ export const AdminUserManager: React.FC<AdminUserManagerProps> = ({
               </span>
             </div>
             <p className="text-xs text-slate-300 mt-1">
-              Create, edit, promote/demote, suspend, reset passwords, and delete all user accounts across {ward.code}.
+              Create, edit, promote/demote, make users active or inactive, reset passwords, and delete accounts across {ward.code}.
             </p>
           </div>
         </div>
@@ -495,8 +495,8 @@ export const AdminUserManager: React.FC<AdminUserManagerProps> = ({
           <div className="text-2xl font-black text-emerald-700 mt-1">{counts.staffUsers}</div>
         </div>
         <div className="p-4 bg-white rounded-2xl border border-slate-200 shadow-xs">
-          <div className="text-[10px] font-black uppercase tracking-wider text-rose-600">Suspended</div>
-          <div className="text-2xl font-black text-rose-700 mt-1">{counts.suspended}</div>
+          <div className="text-[10px] font-black uppercase tracking-wider text-rose-600">Inactive</div>
+          <div className="text-2xl font-black text-rose-700 mt-1">{counts.inactive}</div>
         </div>
       </div>
 
@@ -535,7 +535,7 @@ export const AdminUserManager: React.FC<AdminUserManagerProps> = ({
                   { id: 'head_nurse', label: `HN (${counts.headNurses})` },
                   { id: 'nurse_supervisor', label: `NS (${counts.supervisors})` },
                   { id: 'staff', label: `Staff (${counts.staffUsers})` },
-                  { id: 'suspended', label: `Suspended (${counts.suspended})` }
+                  { id: 'inactive', label: `Inactive (${counts.inactive})` }
                 ] as { id: RoleFilter; label: string }[]
               ).map(f => (
                 <button
@@ -620,7 +620,7 @@ export const AdminUserManager: React.FC<AdminUserManagerProps> = ({
                         {u.isDisabled ? (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-rose-100 text-rose-800 border border-rose-300">
                             <Ban size={10} />
-                            Suspended
+                            Inactive
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-emerald-50 text-emerald-700 border border-emerald-200">
@@ -691,15 +691,25 @@ export const AdminUserManager: React.FC<AdminUserManagerProps> = ({
                           <>
                             <button
                               type="button"
-                              onClick={() => handleToggleSuspend(u)}
-                              className={`p-1.5 rounded-xl border transition cursor-pointer ${
+                              onClick={() => handleToggleInactive(u)}
+                              className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1 transition cursor-pointer ${
                                 u.isDisabled
                                   ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
-                                  : 'bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-700 border-slate-200 hover:border-rose-200'
+                                  : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200'
                               }`}
-                              title={u.isDisabled ? 'Reactivate user account' : 'Suspend user account'}
+                              title={u.isDisabled ? 'Make user active again' : 'Make user inactive'}
                             >
-                              {u.isDisabled ? <Unlock size={14} /> : <Ban size={14} />}
+                              {u.isDisabled ? (
+                                <>
+                                  <Unlock size={12} />
+                                  <span>Activate</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Ban size={12} />
+                                  <span>Make Inactive</span>
+                                </>
+                              )}
                             </button>
                             <button
                               type="button"

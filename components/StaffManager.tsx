@@ -10,7 +10,9 @@ import {
   Calendar as CalendarIcon, 
   AlertCircle,
   CreditCard,
-  Image as ImageIcon
+  Image as ImageIcon,
+  Ban,
+  CheckCircle2
 } from 'lucide-react';
 import { StaffPhotoModal } from './StaffPhotoModal';
 import { StaffLicenseCardModal } from './StaffLicenseCardModal';
@@ -25,6 +27,7 @@ interface Props {
   onAddWs?: () => void;
   onAddCounterPart: () => void;
   onUpdate: (id: string, updates: Partial<StaffMember>) => void;
+  onSetInactiveMultiple?: (ids: string[], isInactive: boolean) => void;
   onRemoveMultiple: (ids: string[]) => void;
   onExport: () => void;
   onImport: (csv: string) => void;
@@ -175,6 +178,7 @@ const StaffManager: React.FC<Props> = ({
   onAddWs, 
   onAddCounterPart, 
   onUpdate, 
+  onSetInactiveMultiple,
   onRemoveMultiple, 
   onExport, 
   onImport, 
@@ -183,8 +187,14 @@ const StaffManager: React.FC<Props> = ({
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [photoModalStaff, setPhotoModalStaff] = useState<StaffMember | null>(null);
   const [licenseCardModalStaff, setLicenseCardModalStaff] = useState<StaffMember | null>(null);
+
+  const canToggleInactive =
+    currentUserRole === 'admin' ||
+    currentUserRole === 'nurse_supervisor' ||
+    currentUserRole === 'ward_supervisor';
 
   const isHaStaff = (name?: string, member?: StaffMember): boolean => {
     if (member?.isHa) return true;
@@ -196,20 +206,28 @@ const StaffManager: React.FC<Props> = ({
     return !!member.isWardSupervisor || member.name.trim().startsWith('WS') || member.name.trim().startsWith('(WS)');
   };
 
+  const visibleStaff = useMemo(() => {
+    if (statusFilter === 'active') return staff.filter(s => !s.isInactive);
+    if (statusFilter === 'inactive') return staff.filter(s => !!s.isInactive);
+    return staff;
+  }, [staff, statusFilter]);
+
   const activeSelectedIds = useMemo(() => {
-    return selectedIds.filter(id => staff.some(s => s.id === id));
-  }, [selectedIds, staff]);
+    return selectedIds.filter(id => visibleStaff.some(s => s.id === id));
+  }, [selectedIds, visibleStaff]);
 
   // Statistics calculation for the header
   const totalCount = staff.length;
-  const supervisorCount = useMemo(() => staff.filter(s => isWsStaff(s)).length, [staff]);
-  const haCount = useMemo(() => staff.filter(s => !isWsStaff(s) && isHaStaff(s.name, s)).length, [staff]);
-  const regularCount = useMemo(() => totalCount - supervisorCount - haCount, [totalCount, supervisorCount, haCount]);
+  const inactiveCount = useMemo(() => staff.filter(s => !!s.isInactive).length, [staff]);
+  const activeCount = totalCount - inactiveCount;
+  const supervisorCount = useMemo(() => staff.filter(s => !s.isInactive && isWsStaff(s)).length, [staff]);
+  const haCount = useMemo(() => staff.filter(s => !s.isInactive && !isWsStaff(s) && isHaStaff(s.name, s)).length, [staff]);
+  const regularCount = useMemo(() => activeCount - supervisorCount - haCount, [activeCount, supervisorCount, haCount]);
 
-  // Expiring Licences within 60 days
+  // Expiring Licences within 60 days (active staff)
   const expiringStaffList = useMemo(() => {
     return staff.filter(s => {
-      if (!s.licenseExpiry) return false;
+      if (s.isInactive || !s.licenseExpiry) return false;
       const status = getExpiryStatus(s.licenseExpiry);
       return status === 'expired' || status === 'warning';
     });
@@ -233,10 +251,10 @@ const StaffManager: React.FC<Props> = ({
   };
 
   const toggleSelectAll = () => {
-    if (activeSelectedIds.length === staff.length && staff.length > 0) {
+    if (activeSelectedIds.length === visibleStaff.length && visibleStaff.length > 0) {
       setSelectedIds([]);
     } else {
-      setSelectedIds(staff.map(s => s.id));
+      setSelectedIds(visibleStaff.map(s => s.id));
     }
   };
 
@@ -264,14 +282,20 @@ const StaffManager: React.FC<Props> = ({
       <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center mb-4 gap-4">
         <div>
           <h2 className="text-2xl font-bold text-slate-900 tracking-tight">Staff</h2>
-          <div className="flex items-center gap-2 text-sm text-slate-500 mt-0.5">
-            <span>{totalCount} on the roster</span>
+          <div className="flex flex-wrap items-center gap-2 text-sm text-slate-500 mt-0.5">
+            <span>{activeCount} active on roster</span>
             <span>·</span>
             <span>{regularCount} regular</span>
             <span>·</span>
             <span className="text-amber-600 font-medium">{supervisorCount} supervisor</span>
             <span>·</span>
             <span className="text-emerald-600 font-medium">{haCount} MSA</span>
+            {inactiveCount > 0 && (
+              <>
+                <span>·</span>
+                <span className="text-rose-600 font-semibold">{inactiveCount} inactive</span>
+              </>
+            )}
           </div>
         </div>
 
@@ -284,6 +308,56 @@ const StaffManager: React.FC<Props> = ({
             accept=".csv" 
             className="hidden" 
           />
+
+          <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-xs font-semibold">
+            {(
+              [
+                { id: 'all', label: `All (${totalCount})` },
+                { id: 'active', label: `Active (${activeCount})` },
+                { id: 'inactive', label: `Inactive (${inactiveCount})` }
+              ] as const
+            ).map(f => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setStatusFilter(f.id)}
+                className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
+                  statusFilter === f.id
+                    ? f.id === 'inactive'
+                      ? 'bg-white text-rose-700 shadow-2xs font-bold'
+                      : 'bg-white text-slate-900 shadow-2xs font-bold'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          {activeSelectedIds.length > 0 && canToggleInactive && onSetInactiveMultiple && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  onSetInactiveMultiple(activeSelectedIds, true);
+                  setSelectedIds([]);
+                }}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-600 hover:text-white shadow-2xs cursor-pointer"
+              >
+                <Ban size={14} /> Make Inactive ({activeSelectedIds.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onSetInactiveMultiple(activeSelectedIds, false);
+                  setSelectedIds([]);
+                }}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-600 hover:text-white shadow-2xs cursor-pointer"
+              >
+                <CheckCircle2 size={14} /> Activate ({activeSelectedIds.length})
+              </button>
+            </>
+          )}
 
           {activeSelectedIds.length > 0 && (
             <button 
@@ -377,7 +451,7 @@ const StaffManager: React.FC<Props> = ({
                 <th className="py-3 px-3 w-10 text-center">
                   <input 
                     type="checkbox"
-                    checked={staff.length > 0 && activeSelectedIds.length === staff.length}
+                    checked={visibleStaff.length > 0 && activeSelectedIds.length === visibleStaff.length}
                     onChange={toggleSelectAll}
                     className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer accent-blue-600"
                   />
@@ -415,19 +489,29 @@ const StaffManager: React.FC<Props> = ({
                 <th className="py-3 px-2 font-semibold text-slate-500 uppercase text-[11px] tracking-wider text-center w-14">
                   MAX N
                 </th>
-                <th className="py-3 px-3 w-16 text-right"></th>
+                <th className="py-3 px-2 font-semibold text-slate-500 uppercase text-[11px] tracking-wider text-center w-32">
+                  STATUS
+                </th>
+                <th className="py-3 px-3 w-12 text-right"></th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {staff.map((member) => {
+              {visibleStaff.map((member) => {
                 const isSelected = activeSelectedIds.includes(member.id);
                 const isWs = isWsStaff(member);
                 const isHa = !isWs && isHaStaff(member.name, member);
+                const isInactive = !!member.isInactive;
 
                 return (
                   <tr 
                     key={member.id}
-                    className={`transition-colors ${isSelected ? 'bg-blue-50/60' : 'hover:bg-slate-50/70'}`}
+                    className={`transition-colors ${
+                      isSelected
+                        ? 'bg-blue-50/60'
+                        : isInactive
+                        ? 'bg-rose-50/40 opacity-75 hover:opacity-100'
+                        : 'hover:bg-slate-50/70'
+                    }`}
                   >
                     {/* Row Select Checkbox */}
                     <td className="py-3 px-3 text-center align-middle">
@@ -472,6 +556,11 @@ const StaffManager: React.FC<Props> = ({
                           {member.isCounterPart && (
                             <span className="bg-violet-100/90 text-violet-800 text-[9px] font-bold px-1.5 py-0.5 rounded uppercase tracking-tight text-center mt-1 w-full">
                               COUNTERPART
+                            </span>
+                          )}
+                          {isInactive && (
+                            <span className="bg-rose-100 text-rose-700 border border-rose-200 text-[9px] font-black px-1.5 py-0.5 rounded uppercase tracking-tight text-center mt-1 w-full">
+                              INACTIVE
                             </span>
                           )}
                         </div>
@@ -642,6 +731,48 @@ const StaffManager: React.FC<Props> = ({
                       />
                     </td>
 
+                    {/* STATUS (Active / Inactive toggle for NS & Admin) */}
+                    <td className="py-3 px-2 text-center align-middle whitespace-nowrap">
+                      {canToggleInactive ? (
+                        <button
+                          type="button"
+                          onClick={() => onUpdate(member.id, { isInactive: !isInactive })}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                            isInactive
+                              ? 'bg-rose-100 hover:bg-emerald-50 text-rose-800 hover:text-emerald-700 border-rose-300 hover:border-emerald-300'
+                              : 'bg-emerald-50 hover:bg-rose-50 text-emerald-700 hover:text-rose-700 border-emerald-200 hover:border-rose-300'
+                          }`}
+                          title={
+                            isInactive
+                              ? 'Click to make this staff member Active again'
+                              : 'Click to make this staff member Inactive (excluded from schedule & login)'
+                          }
+                        >
+                          {isInactive ? (
+                            <>
+                              <Ban size={12} />
+                              <span>Inactive</span>
+                            </>
+                          ) : (
+                            <>
+                              <CheckCircle2 size={12} />
+                              <span>Active</span>
+                            </>
+                          )}
+                        </button>
+                      ) : (
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold border ${
+                            isInactive
+                              ? 'bg-rose-100 text-rose-800 border-rose-200'
+                              : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          }`}
+                        >
+                          {isInactive ? 'Inactive' : 'Active'}
+                        </span>
+                      )}
+                    </td>
+
                     {/* Actions: Delete */}
                     <td className="py-3 px-3 text-right align-middle">
                       <div className="flex items-center justify-end gap-1">
@@ -659,10 +790,14 @@ const StaffManager: React.FC<Props> = ({
                 );
               })}
 
-              {staff.length === 0 && (
+              {visibleStaff.length === 0 && (
                 <tr>
-                  <td colSpan={13} className="py-16 text-center text-slate-400 text-sm">
-                    No staff members on this roster yet. Click "+ Add staff" to add personnel.
+                  <td colSpan={14} className="py-16 text-center text-slate-400 text-sm">
+                    {statusFilter === 'inactive'
+                      ? 'No inactive staff members.'
+                      : statusFilter === 'active'
+                      ? 'No active staff members.'
+                      : 'No staff members on this roster yet. Click "+ Add staff" to add personnel.'}
                   </td>
                 </tr>
               )}

@@ -54,7 +54,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     const matchedUser = users.find(u => u.email.trim().toLowerCase() === clean);
     if (matchedUser) {
       if (matchedUser.isDisabled) {
-        setErrorMsg(`Account for ${matchedUser.name} is suspended by System Admin.`);
+        setErrorMsg(`Account for ${matchedUser.name} is currently inactive.`);
         return;
       }
       setPendingAuthUser({
@@ -84,8 +84,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           (u.staffMemberId && u.staffMemberId.toLowerCase() === matchedStaff.id.toLowerCase()) ||
           (matchedStaff.email && u.email.trim().toLowerCase() === matchedStaff.email.trim().toLowerCase())
       );
-      if (linkedUser?.isDisabled) {
-        setErrorMsg(`Account for ${linkedUser.name} is suspended by System Admin.`);
+      if (matchedStaff.isInactive || linkedUser?.isDisabled) {
+        setErrorMsg(`Account for ${matchedStaff.name} is currently inactive.`);
         return;
       }
       setPendingAuthUser({
@@ -221,7 +221,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         role: 'staff',
         detail: `${isHa ? 'Medical Service Aid (MSA)' : s.isSenior ? 'Senior Staff Nurse' : 'Staff Nurse'} (${s.id})`,
         badge: isHa ? 'MSA' : 'Staff Nurse (SN)',
-        color: isHa ? 'bg-purple-100 text-purple-800 border-purple-200' : 'bg-emerald-100 text-emerald-800 border-emerald-200'
+        color: isHa ? 'bg-purple-100 text-purple-800 border-purple-200' : 'bg-emerald-100 text-emerald-800 border-emerald-200',
+        isDisabled: !!s.isInactive
       });
     }
   });
@@ -402,7 +403,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                         </span>
                         {account.isDisabled && (
                           <span className="px-1.5 py-0.2 text-[8px] font-black uppercase rounded bg-rose-600 text-white">
-                            Suspended
+                            Inactive
                           </span>
                         )}
                         {isCurrent && (

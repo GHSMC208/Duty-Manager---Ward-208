@@ -115,7 +115,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   const handleQuickAccountLogin = (accountUser: UserAccount) => {
     setErrorMessage(null);
     if (accountUser.isDisabled) {
-      setErrorMessage(`The account for ${accountUser.name} (${accountUser.email}) has been suspended by the System Administrator.`);
+      setErrorMessage(`The account for ${accountUser.name} (${accountUser.email}) is currently inactive.`);
       return;
     }
     setPendingAuthUser({
@@ -140,8 +140,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         (staffMember.email && u.email.trim().toLowerCase() === staffMember.email.trim().toLowerCase()) ||
         (u.staffMemberId && u.staffMemberId.toLowerCase() === staffMember.id.toLowerCase())
     );
-    if (matchedUser?.isDisabled) {
-      setErrorMessage(`The account for ${staffMember.name} has been suspended by the System Administrator.`);
+    if (staffMember.isInactive || matchedUser?.isDisabled) {
+      setErrorMessage(`The account for ${staffMember.name} is currently inactive.`);
       return;
     }
     const cleanEmail = staffMember.email || (matchedUser ? matchedUser.email : `${staffMember.id.toLowerCase()}@hospitals.gov.bh`);
@@ -474,11 +474,16 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                         <Crown size={22} />
                       </div>
                       <div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <h4 className="font-extrabold text-sm text-white">{adm.name}</h4>
                           <span className="px-2 py-0.5 text-[9px] font-black uppercase rounded bg-violet-500/20 text-violet-300 border border-violet-500/40">
                             ADMIN
                           </span>
+                          {adm.isDisabled && (
+                            <span className="px-2 py-0.5 text-[9px] font-black uppercase rounded bg-rose-500/20 text-rose-300 border border-rose-500/40">
+                              INACTIVE
+                            </span>
+                          )}
                         </div>
                         <p className="text-xs text-violet-200/80 font-medium">{adm.jobTitle || 'System Administrator'}</p>
                         <p className="text-[11px] font-mono text-slate-400">{adm.email}</p>
@@ -487,10 +492,14 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                     <button
                       type="button"
                       onClick={() => handleQuickAccountLogin(adm)}
-                      className="w-full py-2.5 bg-violet-600 hover:bg-violet-500 text-white text-xs font-black uppercase tracking-wider rounded-xl transition flex items-center justify-center gap-2 shadow-lg shadow-violet-600/20 cursor-pointer"
+                      className={`w-full py-2.5 text-xs font-black uppercase tracking-wider rounded-xl transition flex items-center justify-center gap-2 shadow-lg cursor-pointer ${
+                        adm.isDisabled
+                          ? 'bg-slate-700 text-slate-300 hover:bg-slate-600'
+                          : 'bg-violet-600 hover:bg-violet-500 text-white shadow-violet-600/20'
+                      }`}
                     >
                       <CheckCircle2 size={14} />
-                      Sign In as {adm.name}
+                      {adm.isDisabled ? 'Account Inactive' : `Sign In as ${adm.name}`}
                     </button>
                   </div>
                 ))}
@@ -520,11 +529,16 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                         </div>
                       )}
                       <div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <h4 className="font-extrabold text-sm text-white">{ns.name}</h4>
                           <span className="px-2 py-0.5 text-[9px] font-black uppercase rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">
                             NS
                           </span>
+                          {ns.isDisabled && (
+                            <span className="px-2 py-0.5 text-[9px] font-black uppercase rounded bg-rose-500/20 text-rose-300 border border-rose-500/40">
+                              INACTIVE
+                            </span>
+                          )}
                         </div>
                         <p className="text-xs text-cyan-200/80 font-medium">{ns.jobTitle || 'Nurse Supervisor'}</p>
                         <p className="text-[11px] font-mono text-slate-400">{ns.email}</p>
@@ -534,10 +548,14 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                     <button
                       type="button"
                       onClick={() => handleQuickAccountLogin(ns)}
-                      className="w-full py-3 bg-cyan-600 hover:bg-cyan-500 text-white rounded-xl font-black text-xs uppercase tracking-wider transition shadow-lg flex items-center justify-center gap-2 cursor-pointer"
+                      className={`w-full py-3 rounded-xl font-black text-xs uppercase tracking-wider transition shadow-lg flex items-center justify-center gap-2 cursor-pointer ${
+                        ns.isDisabled
+                          ? 'bg-slate-700 text-slate-300 hover:bg-slate-600'
+                          : 'bg-cyan-600 hover:bg-cyan-500 text-white'
+                      }`}
                     >
                       <CheckCircle2 size={15} />
-                      Sign In as {ns.name.split(' ')[0]} (NS)
+                      {ns.isDisabled ? 'Account Inactive' : `Sign In as ${ns.name.split(' ')[0]} (NS)`}
                     </button>
                   </div>
                 ))}
@@ -567,11 +585,16 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                         </div>
                       )}
                       <div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <h4 className="font-extrabold text-sm text-white">{hn.name}</h4>
                           <span className="px-2 py-0.5 text-[9px] font-black uppercase rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">
                             HN
                           </span>
+                          {hn.isDisabled && (
+                            <span className="px-2 py-0.5 text-[9px] font-black uppercase rounded bg-rose-500/20 text-rose-300 border border-rose-500/40">
+                              INACTIVE
+                            </span>
+                          )}
                         </div>
                         <p className="text-xs text-amber-200/80 font-medium">{hn.jobTitle || 'Head Nurse (Ward In-Charge)'}</p>
                         <p className="text-[11px] font-mono text-slate-400">{hn.email}</p>
@@ -581,10 +604,14 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                     <button
                       type="button"
                       onClick={() => handleQuickAccountLogin(hn)}
-                      className="w-full py-3 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl font-black text-xs uppercase tracking-wider transition shadow-lg flex items-center justify-center gap-2 cursor-pointer"
+                      className={`w-full py-3 rounded-xl font-black text-xs uppercase tracking-wider transition shadow-lg flex items-center justify-center gap-2 cursor-pointer ${
+                        hn.isDisabled
+                          ? 'bg-slate-700 text-slate-300 hover:bg-slate-600'
+                          : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                      }`}
                     >
                       <CheckCircle2 size={15} />
-                      Sign In as {hn.name.split(' ')[0]} (HN)
+                      {hn.isDisabled ? 'Account Inactive' : `Sign In as ${hn.name.split(' ')[0]} (HN)`}
                     </button>
                   </div>
                 ))}
@@ -641,15 +668,25 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 max-h-80 overflow-y-auto pr-1">
                 {filteredStaffList.map((member) => {
                   const isHa = !!member.isHa || member.name.includes('(MSA)') || member.name.includes('(HA)');
+                  const linkedUser = users.find(
+                    u =>
+                      (member.email && u.email.trim().toLowerCase() === member.email.trim().toLowerCase()) ||
+                      (u.staffMemberId && u.staffMemberId.toLowerCase() === member.id.toLowerCase())
+                  );
+                  const isInactive = !!member.isInactive || !!linkedUser?.isDisabled;
                   return (
                     <button
                       key={member.id}
                       type="button"
                       onClick={() => handleQuickStaffLogin(member)}
-                      className="p-3.5 rounded-2xl bg-slate-900/70 hover:bg-slate-900 border border-slate-700/70 hover:border-emerald-500/60 text-left transition flex items-center justify-between gap-2 group cursor-pointer"
+                      className={`p-3.5 rounded-2xl border text-left transition flex items-center justify-between gap-2 group cursor-pointer ${
+                        isInactive
+                          ? 'bg-slate-900/40 border-rose-500/40 opacity-65'
+                          : 'bg-slate-900/70 hover:bg-slate-900 border-slate-700/70 hover:border-emerald-500/60'
+                      }`}
                     >
                       <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="font-extrabold text-xs text-white truncate group-hover:text-emerald-300">
                             {member.name}
                           </span>
@@ -660,6 +697,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                           >
                             {isHa ? 'MSA' : 'SN'}
                           </span>
+                          {isInactive && (
+                            <span className="px-1.5 py-0.5 text-[8px] font-black uppercase rounded bg-rose-500/20 text-rose-300 border border-rose-500/40">
+                              INACTIVE
+                            </span>
+                          )}
                         </div>
                         <p className="text-[10px] text-slate-400 truncate mt-0.5">
                           {member.id} • {member.jobTitle || (isHa ? 'Medical Service Aid' : 'Staff Nurse')}

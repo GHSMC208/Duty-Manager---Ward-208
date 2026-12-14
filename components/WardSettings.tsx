@@ -525,12 +525,22 @@ export const WardSettings: React.FC<WardSettingsProps> = ({
                     member.name.trim().startsWith('WS');
 
                   return (
-                    <tr key={member.id} className="hover:bg-slate-50/80 transition">
+                    <tr
+                      key={member.id}
+                      className={`transition ${member.isInactive ? 'bg-rose-50/40 opacity-75' : 'hover:bg-slate-50/80'}`}
+                    >
                       <td className="py-2.5 px-3 font-mono font-bold text-slate-600 whitespace-nowrap">
                         {member.id}
                       </td>
                       <td className="py-2.5 px-3">
-                        <div className="font-extrabold text-slate-900">{member.name}</div>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-extrabold text-slate-900">{member.name}</span>
+                          {member.isInactive && (
+                            <span className="px-1.5 py-0.5 text-[9px] font-black uppercase rounded bg-rose-100 text-rose-800 border border-rose-300">
+                              Inactive
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[11px] text-slate-500">
                           {member.jobTitle || (isWs ? 'Ward Supervisor' : isMsa ? 'Medical Service Aid' : 'Staff Nurse')}
                         </div>
@@ -817,6 +827,11 @@ export const WardSettings: React.FC<WardSettingsProps> = ({
                         <span className="px-2 py-0.5 text-[9px] font-black uppercase rounded bg-amber-100 text-amber-800 border border-amber-300">
                           HN
                         </span>
+                        {hn.isDisabled && (
+                          <span className="px-2 py-0.5 text-[9px] font-black uppercase rounded bg-rose-100 text-rose-800 border border-rose-300">
+                            Inactive
+                          </span>
+                        )}
                       </div>
                       <p className="text-xs text-slate-600 truncate">{hn.jobTitle || 'Head Nurse (Ward In-Charge)'}</p>
                       <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500 mt-1">
@@ -889,6 +904,11 @@ export const WardSettings: React.FC<WardSettingsProps> = ({
                         <span className="px-2 py-0.5 text-[9px] font-black uppercase rounded bg-cyan-100 text-cyan-800 border border-cyan-300">
                           NS • Rota Editor
                         </span>
+                        {ns.isDisabled && (
+                          <span className="px-2 py-0.5 text-[9px] font-black uppercase rounded bg-rose-100 text-rose-800 border border-rose-300">
+                            Inactive
+                          </span>
+                        )}
                       </div>
                       <p className="text-xs text-slate-600 truncate">{ns.jobTitle || 'Nurse Supervisor (NS)'}</p>
                       <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500 mt-1">
