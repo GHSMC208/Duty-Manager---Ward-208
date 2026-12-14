@@ -91,7 +91,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       setPendingAuthUser({
         id: matchedStaff.id,
         name: matchedStaff.name,
-        email: matchedStaff.email || `${matchedStaff.id.toLowerCase()}@hospital.org`,
+        email: matchedStaff.email || `${matchedStaff.id.toLowerCase()}@hospitals.gov.bh`,
         role: 'staff',
         nurseDesignation: matchedStaff.isHa ? 'MSA' : 'SN',
         jobTitle: matchedStaff.jobTitle || (matchedStaff.isHa ? 'Medical Service Aid' : 'Staff Nurse'),
@@ -212,7 +212,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   });
 
   staff.forEach(s => {
-    const emailToUse = s.email || `${s.id.toLowerCase()}@hospital.org`;
+    const emailToUse = s.email || `${s.id.toLowerCase()}@hospitals.gov.bh`;
     if (!registeredAccounts.some(a => a.email.toLowerCase() === emailToUse.toLowerCase())) {
       const isHa = !!s.isHa || s.name.includes('(HA)') || s.name.includes('(MSA)');
       registeredAccounts.push({
@@ -275,7 +275,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   setInputEmail(e.target.value);
                   setErrorMsg(null);
                 }}
-                placeholder="e.g. admin@hospital.org, rachel.ns.ccu1@hospital.org"
+                placeholder="e.g. admin@hospitals.gov.bh, rachel.ns.ccu1@hospitals.gov.bh"
                 className="w-full pl-9 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:ring-2 focus:ring-indigo-600 outline-none shadow-sm placeholder:text-slate-400 placeholder:font-normal"
               />
               <Mail size={14} className="absolute left-3 top-3 text-slate-400" />

@@ -101,7 +101,7 @@ export const AdminUserManager: React.FC<AdminUserManagerProps> = ({
 
   const unprovisionedStaffCount = useMemo(() => {
     return staff.filter(s => {
-      const sEmail = (s.email || `${s.id.toLowerCase()}@hospital.org`).trim().toLowerCase();
+      const sEmail = (s.email || `${s.id.toLowerCase()}@hospitals.gov.bh`).trim().toLowerCase();
       return !users.some(
         u =>
           (u.staffMemberId && u.staffMemberId.toLowerCase() === s.id.toLowerCase()) ||
@@ -204,7 +204,7 @@ export const AdminUserManager: React.FC<AdminUserManagerProps> = ({
     const member = staff.find(s => s.id === staffId);
     if (!member) return;
     if (!formName.trim()) setFormName(member.name);
-    if (!formEmail.trim()) setFormEmail(member.email || `${member.id.toLowerCase()}@hospital.org`);
+    if (!formEmail.trim()) setFormEmail(member.email || `${member.id.toLowerCase()}@hospitals.gov.bh`);
     if (!formLicense.trim() && member.licenseNumber) setFormLicense(member.licenseNumber);
     if (member.licenseExpiry) setFormLicenseExpiry(member.licenseExpiry);
     if (!formPhone.trim() && member.phone) setFormPhone(member.phone);
@@ -829,7 +829,7 @@ export const AdminUserManager: React.FC<AdminUserManagerProps> = ({
                   type="email"
                   value={formEmail}
                   onChange={(e) => setFormEmail(e.target.value)}
-                  placeholder="name@hospital.org"
+                  placeholder="name@hospitals.gov.bh"
                   className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 outline-none focus:ring-2 focus:ring-violet-500"
                   required
                 />

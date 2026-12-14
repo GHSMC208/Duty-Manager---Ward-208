@@ -247,7 +247,7 @@ export const WardSettings: React.FC<WardSettingsProps> = ({
     const chosen = staff.find(s => s.id === staffId);
     if (!chosen) return;
     setReplaceName(chosen.name.replace(/^\((WS|SN)\)\s*/i, '').trim());
-    setReplaceEmail(chosen.email || `${chosen.id.toLowerCase()}@hospital.org`);
+    setReplaceEmail(chosen.email || `${chosen.id.toLowerCase()}@hospitals.gov.bh`);
     setReplaceLicense(chosen.licenseNumber || `NUR-NS-${Math.floor(1000 + Math.random() * 9000)}`);
     setReplaceLicenseExpiry(chosen.licenseExpiry || '2028-12-31');
     setReplacePhone(chosen.phone || '');
@@ -1009,7 +1009,7 @@ export const WardSettings: React.FC<WardSettingsProps> = ({
                   type="email"
                   value={formEmail}
                   onChange={(e) => setFormEmail(e.target.value)}
-                  placeholder="name@hospital.org"
+                  placeholder="name@hospitals.gov.bh"
                   className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 outline-none focus:ring-2 focus:ring-indigo-500"
                   required
                 />
@@ -1147,7 +1147,7 @@ export const WardSettings: React.FC<WardSettingsProps> = ({
                   type="email"
                   value={replaceEmail}
                   onChange={(e) => setReplaceEmail(e.target.value)}
-                  placeholder="name@hospital.org"
+                  placeholder="name@hospitals.gov.bh"
                   className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 outline-none focus:ring-2 focus:ring-amber-500"
                   required
                 />

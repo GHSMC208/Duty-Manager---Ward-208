@@ -10,7 +10,7 @@ export const INITIAL_WARD: WardInfo = {
   headNurseName: 'David Miller',
   supervisorId: 'usr-ns-ccu1',
   supervisorName: 'Rachel Adams',
-  supervisorEmail: 'rachel.ns.ccu1@hospital.org',
+  supervisorEmail: 'rachel.ns.ccu1@hospitals.gov.bh',
   assignedNsIds: ['usr-ns-ccu1', 'usr-ns-ccu2']
 };
 
@@ -21,7 +21,7 @@ export const INITIAL_USERS: UserAccount[] = [
   {
     id: 'usr-admin-208',
     name: 'Ward System Admin',
-    email: 'admin@hospital.org',
+    email: 'admin@hospitals.gov.bh',
     role: 'admin',
     wardId: 'ward-208-ccu',
     jobTitle: 'System Administrator (All Users Control)',
@@ -34,7 +34,7 @@ export const INITIAL_USERS: UserAccount[] = [
   {
     id: 'usr-ns-ccu1',
     name: 'Rachel Adams',
-    email: 'rachel.ns.ccu1@hospital.org',
+    email: 'rachel.ns.ccu1@hospitals.gov.bh',
     role: 'nurse_supervisor',
     nurseDesignation: 'NS',
     wardId: 'ward-208-ccu',
@@ -49,7 +49,7 @@ export const INITIAL_USERS: UserAccount[] = [
   {
     id: 'usr-ns-ccu2',
     name: 'Marcus Bell',
-    email: 'marcus.ns.ccu2@hospital.org',
+    email: 'marcus.ns.ccu2@hospitals.gov.bh',
     role: 'nurse_supervisor',
     nurseDesignation: 'NS',
     wardId: 'ward-208-ccu',
@@ -66,7 +66,7 @@ export const INITIAL_USERS: UserAccount[] = [
   {
     id: 'usr-hn-ccu',
     name: 'David Miller',
-    email: 'david.hn.ccu@hospital.org',
+    email: 'david.hn.ccu@hospitals.gov.bh',
     role: 'head_nurse',
     nurseDesignation: 'HN',
     wardId: 'ward-208-ccu',

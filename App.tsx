@@ -94,6 +94,8 @@ const INITIAL_CONFIG: RosterConfig = {
 
 const VALID_SINGLE_WARD_ROLES = new Set(['admin', 'nurse_supervisor', 'head_nurse', 'ward_supervisor', 'staff']);
 const USERS_STORAGE_KEY = 'hospital_ward_208_users_v1';
+const normalizeHospitalEmail = (email?: string): string =>
+  email ? email.replace(/@hospital\.org$/i, '@hospitals.gov.bh') : '';
 
 const App: React.FC = () => {
   const [ward, setWard] = useState<WardInfo>(() => {
@@ -101,7 +103,14 @@ const App: React.FC = () => {
       const saved = localStorage.getItem('hospital_single_ward_info');
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (parsed && parsed.id === INITIAL_WARD.id && parsed.name) return parsed;
+        if (parsed && parsed.id === INITIAL_WARD.id && parsed.name) {
+          return {
+            ...parsed,
+            supervisorEmail: parsed.supervisorEmail
+              ? normalizeHospitalEmail(parsed.supervisorEmail)
+              : parsed.supervisorEmail
+          };
+        }
       }
     } catch (e) {
       console.error('Failed to parse hospital_single_ward_info', e);
@@ -115,8 +124,12 @@ const App: React.FC = () => {
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          const hasAdmin = parsed.some((u: UserAccount) => u.role === 'admin');
-          return hasAdmin ? parsed : [INITIAL_USERS[0], ...parsed];
+          const migrated = parsed.map((u: UserAccount) => ({
+            ...u,
+            email: normalizeHospitalEmail(u.email)
+          }));
+          const hasAdmin = migrated.some((u: UserAccount) => u.role === 'admin');
+          return hasAdmin ? migrated : [INITIAL_USERS[0], ...migrated];
         }
       }
     } catch (e) {
@@ -145,7 +158,12 @@ const App: React.FC = () => {
           VALID_SINGLE_WARD_ROLES.has(parsed.role) &&
           (!parsed.wardId || parsed.wardId === INITIAL_WARD.id)
         ) {
-          return parsed;
+          const migratedUser = {
+            ...parsed,
+            email: normalizeHospitalEmail(parsed.email)
+          };
+          localStorage.setItem('hospital_logged_in_user', JSON.stringify(migratedUser));
+          return migratedUser;
         }
       }
     } catch (e) {
@@ -280,7 +298,7 @@ const App: React.FC = () => {
           (matchedStaff.email && u.email.trim().toLowerCase() === matchedStaff.email.trim().toLowerCase())
       );
       if (matchedUser?.isDisabled) return false;
-      const cleanEmail = matchedStaff.email || `${matchedStaff.id.toLowerCase()}@hospital.org`;
+      const cleanEmail = matchedStaff.email || `${matchedStaff.id.toLowerCase()}@hospitals.gov.bh`;
       const staffUser: UserAccount = matchedUser || {
         id: `usr-${matchedStaff.id}`,
         name: matchedStaff.name,
@@ -475,7 +493,7 @@ const App: React.FC = () => {
     if (!isCurrentUserAdmin) return 0;
     const toAdd: UserAccount[] = [];
     staff.forEach((s, idx) => {
-      const cleanEmail = (s.email || `${s.id.toLowerCase()}@hospital.org`).trim().toLowerCase();
+      const cleanEmail = (s.email || `${s.id.toLowerCase()}@hospitals.gov.bh`).trim().toLowerCase();
       const exists = users.some(
         u =>
           (u.staffMemberId && u.staffMemberId.toLowerCase() === s.id.toLowerCase()) ||
@@ -758,7 +776,7 @@ const App: React.FC = () => {
     targetShift?: ShiftType;
     reason?: string;
   }) => {
-    const supervisorEmail = ward.supervisorEmail || 'rachel.ns.ccu1@hospital.org';
+    const supervisorEmail = ward.supervisorEmail || 'rachel.ns.ccu1@hospitals.gov.bh';
     const result = createExchangeRequestHelper({
       ...params,
       wardId: ward.id,
@@ -773,7 +791,7 @@ const App: React.FC = () => {
     const req = exchangeRequests.find(r => r.id === requestId);
     if (!req) return;
 
-    const supervisorEmail = ward.supervisorEmail || 'rachel.ns.ccu1@hospital.org';
+    const supervisorEmail = ward.supervisorEmail || 'rachel.ns.ccu1@hospitals.gov.bh';
     const authorizedStaffInWard = staff.filter(s => s.isAuthorizedDutyApprover);
     const result = handlePeerResponseHelper(req, accept, note || '', supervisorEmail, authorizedStaffInWard);
 

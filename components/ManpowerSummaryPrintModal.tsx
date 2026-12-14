@@ -579,7 +579,7 @@ export const ManpowerSummaryPrintModal: React.FC<ManpowerSummaryPrintModalProps>
                                     )}
                                     {showContacts && (
                                       <td className="p-2 font-mono text-slate-600 text-[10px] truncate max-w-[140px]">
-                                        {s.email || `${s.id.toLowerCase()}@hospital.org`}
+                                        {s.email || `${s.id.toLowerCase()}@hospitals.gov.bh`}
                                       </td>
                                     )}
                                   </tr>

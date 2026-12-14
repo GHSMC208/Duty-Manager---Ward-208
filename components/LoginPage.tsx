@@ -144,7 +144,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       setErrorMessage(`The account for ${staffMember.name} has been suspended by the System Administrator.`);
       return;
     }
-    const cleanEmail = staffMember.email || (matchedUser ? matchedUser.email : `${staffMember.id.toLowerCase()}@hospital.org`);
+    const cleanEmail = staffMember.email || (matchedUser ? matchedUser.email : `${staffMember.id.toLowerCase()}@hospitals.gov.bh`);
     setPendingAuthUser({
       id: matchedUser ? matchedUser.id : staffMember.id,
       name: staffMember.name,

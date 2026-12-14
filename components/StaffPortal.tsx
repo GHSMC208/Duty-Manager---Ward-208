@@ -236,7 +236,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
     setPendingAuthUser({
       id: member.id,
       name: member.name,
-      email: member.email || `${member.id.toLowerCase()}@hospital.org`,
+      email: member.email || `${member.id.toLowerCase()}@hospitals.gov.bh`,
       role: 'staff',
       nurseDesignation: member.isHa ? 'MSA' : 'SN',
       jobTitle: member.jobTitle || (member.isHa ? 'Medical Service Aid' : 'Staff Nurse'),
@@ -488,7 +488,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
       });
 
       setExchangeSubmittedMsg(
-        `Duty Exchange Request Submitted! An in-app application and email notification have been sent to ${targetStaffMember.name} (${targetStaffMember.email || targetStaffMember.id.toLowerCase() + '@hospital.org'}). Once ${targetStaffMember.name} accepts, the Ward Supervisor will receive an email & application notification for final approval.`
+        `Duty Exchange Request Submitted! An in-app application and email notification have been sent to ${targetStaffMember.name} (${targetStaffMember.email || targetStaffMember.id.toLowerCase() + '@hospitals.gov.bh'}). Once ${targetStaffMember.name} accepts, the Ward Supervisor will receive an email & application notification for final approval.`
       );
     } else {
       // Fallback direct execution
@@ -592,7 +592,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
                   type="email"
                   value={inputEmail}
                   onChange={(e) => setInputEmail(e.target.value)}
-                  placeholder="e.g. skldf@hospital.org"
+                  placeholder="e.g. ialhadi@hospitals.gov.bh"
                   className="w-full pl-11 pr-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-sm font-semibold text-slate-800 focus:bg-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all"
                 />
                 <Mail size={18} className="absolute left-4 top-3.5 text-slate-400" />
@@ -656,7 +656,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
                       {member.name || `Staff ${member.id}`}
                     </div>
                     <div className="text-[10px] font-mono text-slate-400 truncate">
-                      {member.email || `${member.id.toLowerCase()}@hospital.org`}
+                      {member.email || `${member.id.toLowerCase()}@hospitals.gov.bh`}
                     </div>
                   </div>
                   <span className={`text-[9px] font-black px-2 py-0.5 rounded-full shrink-0 ${
@@ -718,7 +718,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
               <span>•</span>
               <span>Ward: <strong className="text-amber-300">{config.wardName || '208 CCU'}</strong></span>
               <span>•</span>
-              <span>Email: <strong className="text-slate-200">{currentStaff.email || `${currentStaff.id}@hospital.org`}</strong></span>
+              <span>Email: <strong className="text-slate-200">{currentStaff.email || `${currentStaff.id}@hospitals.gov.bh`}</strong></span>
               {currentStaff.phone && (
                 <>
                   <span>•</span>

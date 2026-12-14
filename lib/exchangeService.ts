@@ -25,10 +25,10 @@ export function createExchangeRequestHelper(
     wardId: params.wardId,
     requestorStaffId: params.requestor.id,
     requestorStaffName: params.requestor.name,
-    requestorStaffEmail: params.requestor.email || `${params.requestor.id.toLowerCase()}@hospital.org`,
+    requestorStaffEmail: params.requestor.email || `${params.requestor.id.toLowerCase()}@hospitals.gov.bh`,
     targetStaffId: params.target.id,
     targetStaffName: params.target.name,
-    targetStaffEmail: params.target.email || `${params.target.id.toLowerCase()}@hospital.org`,
+    targetStaffEmail: params.target.email || `${params.target.id.toLowerCase()}@hospitals.gov.bh`,
     type: params.type,
     requestorDate: params.requestorDate,
     requestorShift: params.requestorShift,
@@ -126,7 +126,7 @@ export function handlePeerResponseHelper(
       authorizedStaff.forEach((authMember, idx) => {
         notifications.push({
           id: `NOTIF-${Date.now()}-AUTH-${idx}`,
-          recipientEmail: authMember.email || `${authMember.id.toLowerCase()}@hospital.org`,
+          recipientEmail: authMember.email || `${authMember.id.toLowerCase()}@hospitals.gov.bh`,
           recipientStaffId: authMember.id,
           recipientRole: 'staff',
           title: `🛡️ Authorised Review Required: Duty Exchange (${request.requestorStaffName} ↔ ${request.targetStaffName})`,

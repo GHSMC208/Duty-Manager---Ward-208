@@ -382,7 +382,7 @@ export const StaffLicenseCardModal: React.FC<StaffLicenseCardModalProps> = ({
                     type="url"
                     value={urlDraft}
                     onChange={(e) => setUrlDraft(e.target.value)}
-                    placeholder="https://hospital.org/licenses/card_123.jpg"
+                    placeholder="https://hospitals.gov.bh/licenses/card_123.jpg"
                     className="w-full pl-10 pr-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-mono font-medium text-slate-800 outline-none focus:bg-white focus:ring-2 focus:ring-emerald-500"
                   />
                   <LinkIcon size={16} className="absolute left-3.5 top-3.5 text-slate-400" />
