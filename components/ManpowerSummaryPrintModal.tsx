@@ -620,7 +620,7 @@ export const ManpowerSummaryPrintModal: React.FC<ManpowerSummaryPrintModalProps>
                               {s.name}
                             </td>
                             <td className="p-2 border-r border-slate-300 print:border-black font-bold text-slate-800">
-                              {ward?.code || 'ICU'}
+                              {ward?.code || '208 CCU'}
                             </td>
                             <td className="p-2 border-r border-slate-300 print:border-black font-semibold">
                               {isWs ? (

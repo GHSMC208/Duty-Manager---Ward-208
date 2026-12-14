@@ -65,6 +65,7 @@ export interface WardInfo {
   id: string;
   name: string;
   code: string;
+  wardNumber?: string;
   category?: WardCategory;
   description?: string;
   supervisorId?: string;

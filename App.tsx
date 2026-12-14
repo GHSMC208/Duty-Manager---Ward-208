@@ -98,7 +98,7 @@ const App: React.FC = () => {
       const saved = localStorage.getItem('hospital_single_ward_info');
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (parsed && parsed.id && parsed.name) return parsed;
+        if (parsed && parsed.id === INITIAL_WARD.id && parsed.name) return parsed;
       }
     } catch (e) {
       console.error('Failed to parse hospital_single_ward_info', e);
@@ -658,7 +658,7 @@ const App: React.FC = () => {
     targetShift?: ShiftType;
     reason?: string;
   }) => {
-    const supervisorEmail = ward.supervisorEmail || 'rachel.ns.icu1@hospital.org';
+    const supervisorEmail = ward.supervisorEmail || 'rachel.ns.ccu1@hospital.org';
     const result = createExchangeRequestHelper({
       ...params,
       wardId: ward.id,
@@ -673,7 +673,7 @@ const App: React.FC = () => {
     const req = exchangeRequests.find(r => r.id === requestId);
     if (!req) return;
 
-    const supervisorEmail = ward.supervisorEmail || 'rachel.ns.icu1@hospital.org';
+    const supervisorEmail = ward.supervisorEmail || 'rachel.ns.ccu1@hospital.org';
     const authorizedStaffInWard = staff.filter(s => s.isAuthorizedDutyApprover);
     const result = handlePeerResponseHelper(req, accept, note || '', supervisorEmail, authorizedStaffInWard);
 
@@ -805,7 +805,7 @@ const App: React.FC = () => {
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.setAttribute('download', `staff_list_${ward.code}.csv`);
+    link.setAttribute('download', `staff_list_${ward.code.replace(/\s+/g, '_')}.csv`);
     link.click();
   };
 
@@ -926,7 +926,7 @@ const App: React.FC = () => {
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.setAttribute('download', `duty_roster_${ward.code}_${config.month}_${config.year}.csv`);
+    link.setAttribute('download', `duty_roster_${ward.code.replace(/\s+/g, '_')}_${config.month}_${config.year}.csv`);
     link.click();
   };
 
@@ -1220,9 +1220,9 @@ const App: React.FC = () => {
           >
             AI Staff Roster Manager
           </h1>
-          <p className={`${theme === 'Night' ? 'text-slate-400' : 'text-gray-500'} font-medium flex items-center justify-center gap-2`}>
-            <span className="px-2 py-0.5 bg-indigo-100 text-indigo-800 rounded-md text-xs font-mono font-black">
-              {ward.code}
+          <p className={`${theme === 'Night' ? 'text-slate-400' : 'text-gray-500'} font-medium flex flex-wrap items-center justify-center gap-2`}>
+            <span className="px-2.5 py-0.5 bg-indigo-100 text-indigo-800 rounded-md text-xs font-mono font-black">
+              {ward.wardNumber ? `Ward ${ward.wardNumber}` : ward.code}
             </span>
             <span>{ward.name} — Duty Scheduling &amp; Shift Control</span>
           </p>

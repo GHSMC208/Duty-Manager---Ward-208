@@ -237,7 +237,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   setInputEmail(e.target.value);
                   setErrorMsg(null);
                 }}
-                placeholder="e.g. rachel.ns.icu1@hospital.org, david.hn.icu@hospital.org"
+                placeholder="e.g. rachel.ns.ccu1@hospital.org, david.hn.ccu@hospital.org"
                 className="w-full pl-9 pr-4 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-900 focus:ring-2 focus:ring-indigo-600 outline-none shadow-sm placeholder:text-slate-400 placeholder:font-normal"
               />
               <Mail size={14} className="absolute left-3 top-3 text-slate-400" />

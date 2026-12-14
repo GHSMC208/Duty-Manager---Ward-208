@@ -183,7 +183,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             <div className="flex items-center gap-2">
               <span className="text-lg font-black tracking-tight text-white">AI Staff Roster Manager</span>
               <span className="px-2 py-0.5 text-[10px] font-black uppercase tracking-wider bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 rounded-md">
-                {ward.code}
+                {ward.wardNumber ? `Ward ${ward.wardNumber}` : ward.code}
               </span>
             </div>
             <p className="text-xs text-slate-400">{ward.name} • Single-Ward Duty Roster Portal</p>

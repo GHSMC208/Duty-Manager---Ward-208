@@ -60,6 +60,7 @@ export const WardSettings: React.FC<WardSettingsProps> = ({
 }) => {
   // Ward Profile Form State
   const [wardName, setWardName] = useState(ward.name);
+  const [wardNumber, setWardNumber] = useState(ward.wardNumber || '208');
   const [wardCode, setWardCode] = useState(ward.code);
   const [wardDesc, setWardDesc] = useState(ward.description || '');
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -92,6 +93,7 @@ export const WardSettings: React.FC<WardSettingsProps> = ({
 
   useEffect(() => {
     setWardName(ward.name);
+    setWardNumber(ward.wardNumber || '');
     setWardCode(ward.code);
     setWardDesc(ward.description || '');
   }, [ward]);
@@ -175,13 +177,15 @@ export const WardSettings: React.FC<WardSettingsProps> = ({
   const handleSaveWardProfile = (e: React.FormEvent) => {
     e.preventDefault();
     if (!canManage || !wardName.trim()) return;
-    const cleanCode = wardCode.trim().toUpperCase() || wardName.trim().slice(0, 4).toUpperCase();
+    const cleanNumber = wardNumber.trim();
+    const cleanCode = wardCode.trim().toUpperCase() || (cleanNumber ? `${cleanNumber} CCU` : wardName.trim().slice(0, 6).toUpperCase());
     onUpdateWard({
       name: wardName.trim(),
+      wardNumber: cleanNumber || undefined,
       code: cleanCode,
       description: wardDesc.trim()
     });
-    showToast(`Ward settings saved for ${wardName.trim()} (${cleanCode}).`);
+    showToast(`Ward settings saved for ${wardName.trim()}${cleanNumber ? ` (Ward ${cleanNumber})` : ` (${cleanCode})`}.`);
   };
 
   const openAddUserModal = (role: 'head_nurse' | 'nurse_supervisor') => {
@@ -350,7 +354,7 @@ export const WardSettings: React.FC<WardSettingsProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-xl sm:text-2xl font-black tracking-tight">{ward.name}</h2>
               <span className="px-2.5 py-0.5 bg-indigo-500/30 border border-indigo-400/40 rounded-lg text-xs font-mono font-black uppercase tracking-wider text-indigo-200">
-                {ward.code}
+                {ward.wardNumber ? `Ward ${ward.wardNumber}` : ward.code}
               </span>
               {isHeadNurse && (
                 <span className="px-2.5 py-0.5 bg-amber-500/25 border border-amber-400/50 rounded-lg text-[10px] font-black uppercase tracking-wider text-amber-200 flex items-center gap-1">
@@ -631,25 +635,40 @@ export const WardSettings: React.FC<WardSettingsProps> = ({
                   type="text"
                   value={wardName}
                   onChange={(e) => setWardName(e.target.value)}
-                  placeholder="e.g. ICU (Intensive Care Unit)"
+                  placeholder="e.g. CCU (Cardiac Care Unit)"
                   className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-900 focus:bg-white focus:ring-2 focus:ring-indigo-500 outline-none"
                   required
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-black uppercase tracking-wider text-slate-600 mb-1.5">
-                  Short Ward Code
-                </label>
-                <input
-                  type="text"
-                  value={wardCode}
-                  onChange={(e) => setWardCode(e.target.value)}
-                  placeholder="e.g. ICU, 208CCU, ER"
-                  maxLength={12}
-                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono font-bold text-slate-900 uppercase focus:bg-white focus:ring-2 focus:ring-indigo-500 outline-none"
-                  required
-                />
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-black uppercase tracking-wider text-slate-600 mb-1.5">
+                    Ward Number
+                  </label>
+                  <input
+                    type="text"
+                    value={wardNumber}
+                    onChange={(e) => setWardNumber(e.target.value)}
+                    placeholder="e.g. 208"
+                    maxLength={12}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono font-bold text-slate-900 focus:bg-white focus:ring-2 focus:ring-indigo-500 outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-black uppercase tracking-wider text-slate-600 mb-1.5">
+                    Short Ward Code
+                  </label>
+                  <input
+                    type="text"
+                    value={wardCode}
+                    onChange={(e) => setWardCode(e.target.value)}
+                    placeholder="e.g. 208 CCU"
+                    maxLength={16}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono font-bold text-slate-900 uppercase focus:bg-white focus:ring-2 focus:ring-indigo-500 outline-none"
+                    required
+                  />
+                </div>
               </div>
 
               <div>
@@ -679,9 +698,17 @@ export const WardSettings: React.FC<WardSettingsProps> = ({
                 <div className="text-[10px] font-black uppercase tracking-wider text-slate-400">Ward Name</div>
                 <div className="text-sm font-extrabold text-slate-900 mt-0.5">{ward.name}</div>
               </div>
-              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
-                <div className="text-[10px] font-black uppercase tracking-wider text-slate-400">Short Ward Code</div>
-                <div className="text-sm font-mono font-extrabold text-indigo-700 mt-0.5">{ward.code}</div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
+                  <div className="text-[10px] font-black uppercase tracking-wider text-slate-400">Ward Number</div>
+                  <div className="text-sm font-mono font-extrabold text-indigo-700 mt-0.5">
+                    {ward.wardNumber || '208'}
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
+                  <div className="text-[10px] font-black uppercase tracking-wider text-slate-400">Short Ward Code</div>
+                  <div className="text-sm font-mono font-extrabold text-indigo-700 mt-0.5">{ward.code}</div>
+                </div>
               </div>
               <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
                 <div className="text-[10px] font-black uppercase tracking-wider text-slate-400">Clinical Scope</div>

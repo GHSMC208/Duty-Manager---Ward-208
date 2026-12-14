@@ -347,7 +347,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
   const handleCopySchedule = () => {
     if (!currentStaff) return;
     let summary = `DUTY SCHEDULE CARD - ${currentStaff.name} (${currentStaff.id})\n`;
-    summary += `Ward: ${config.wardName || 'ICU'} | Period: ${activeDisplayMonthInfo.month} ${activeDisplayMonthInfo.year}\n`;
+    summary += `Ward: ${config.wardName || '208 CCU'} | Period: ${activeDisplayMonthInfo.month} ${activeDisplayMonthInfo.year}\n`;
     summary += `--------------------------------------------------\n`;
 
     for (let day = 1; day <= activeDisplayMonthInfo.daysInMonth; day++) {
@@ -395,8 +395,8 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
       icsContent += `SUMMARY:Hospital Shift (${a.shift}) - ${shiftTitle}\n`;
       icsContent += `DTSTART:${dtStart}\n`;
       icsContent += `DTEND:${dtEnd}\n`;
-      icsContent += `DESCRIPTION:Ward ${config.wardName || 'ICU'} Duty Shift Assignment for ${currentStaff.name}\n`;
-      icsContent += `LOCATION:Ward ${config.wardName || 'ICU'}\n`;
+      icsContent += `DESCRIPTION:Ward ${config.wardName || '208 CCU'} Duty Shift Assignment for ${currentStaff.name}\n`;
+      icsContent += `LOCATION:Ward ${config.wardName || '208 CCU'}\n`;
       icsContent += "STATUS:CONFIRMED\n";
       icsContent += "END:VEVENT\n";
     });
@@ -715,7 +715,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300 font-medium">
               <span>ID: <strong className="text-white font-mono">{currentStaff.id}</strong></span>
               <span>•</span>
-              <span>Ward: <strong className="text-amber-300">{config.wardName || 'ICU'}</strong></span>
+              <span>Ward: <strong className="text-amber-300">{config.wardName || '208 CCU'}</strong></span>
               <span>•</span>
               <span>Email: <strong className="text-slate-200">{currentStaff.email || `${currentStaff.id}@hospital.org`}</strong></span>
               {currentStaff.phone && (
@@ -1022,7 +1022,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
               <CardLayout 
                 member={currentStaff}
                 config={activeConfig}
-                rosterTitle={config.wardName || 'ICU'}
+                rosterTitle={config.wardName || '208 CCU'}
                 footerText={`Done By ${config.wardName || 'Ward'}`}
                 colorMode={cardColorMode}
                 appTheme={appTheme}
