@@ -1035,7 +1035,12 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
 
     switch (activeTab) {
       case 'Users':
-        return <Access account={currentUser} />;
+        return (
+          <Access
+            account={currentUser}
+            onAccountUpdated={patch => setCurrentUser(prev => ({ ...prev, ...patch }))}
+          />
+        );
       case 'Wards':
         return (
           <WardSettings
