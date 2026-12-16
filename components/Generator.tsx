@@ -71,7 +71,7 @@ const Generator: React.FC<Props> = ({
   const handleGenerate = async (forcedEngine?: GenerationEngine) => {
     const isSupervisor = currentUserRole === "admin" || currentUserRole === 'nurse_supervisor' || currentUserRole === 'ward_supervisor';
     if (currentUserRole && !isSupervisor) {
-      alert('Authority Restriction: Only Nurse Supervisors (NS) have the authority to edit or generate the duty rota.');
+      setError('Authority Restriction: Only Nurse Supervisors (NS) or Admins have the authority to edit or generate the duty rota.');
       return;
     }
 

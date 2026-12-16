@@ -14,7 +14,11 @@ export const generateRoster = async (
   manualAssignments: Assignment[],
   customApiKey?: string
 ): Promise<Assignment[]> => {
-  const activeKey = customApiKey?.trim() || process.env.GEMINI_API_KEY || process.env.API_KEY || "";
+  const envKey =
+    typeof process !== "undefined" && process.env
+      ? process.env.GEMINI_API_KEY || process.env.API_KEY || ""
+      : "";
+  const activeKey = customApiKey?.trim() || envKey;
   if (!activeKey) {
     throw new Error("Missing Gemini API Key. Please provide a valid Gemini API key or use the Local System Generation option (no API key required).");
   }
