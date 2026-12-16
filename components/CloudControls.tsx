@@ -321,13 +321,7 @@ type PendingConfirm = {
   runAction: () => Promise<void>;
 };
 
-export function Access({
-  account,
-  onAccountUpdated
-}: {
-  account: any;
-  onAccountUpdated?: (patch: { name?: string; email?: string }) => void;
-}) {
+export function Access({ account }: { account: any }) {
   const [members, list] = useState<any[]>([]);
   const [emails, setEmails] = useState<Record<string, string>>({});
   const [notice, msg] = useState('');
@@ -336,9 +330,8 @@ export function Access({
   const [mode, show] = useState('');
   const [query, search] = useState('');
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editName, setEditName] = useState('');
-  const [editEmail, setEditEmail] = useState('');
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
 
   async function load() {
     const client = requireDb();
@@ -424,75 +417,15 @@ export function Access({
         await perform(async () => {
           const client = requireDb();
           await run(client.from('w208_members').update(patch).eq('id', m.id).select().single());
-          setEditingId(null);
+          setRenamingId(null);
           return 'Ward access updated.';
         });
       }
     });
   }
 
-  function requestProfileEdit(m: any) {
-    const cleanName = editName.trim();
-    const currentEmail = (emails[m.id] || (m.id === account?.id ? account?.email : '') || '').trim();
-    const cleanEmail = editEmail.trim().toLowerCase();
-
-    if (!cleanName || cleanName.length > 100) {
-      msg('Name must be between 1 and 100 characters.');
-      return;
-    }
-    if (cleanEmail && !/^\S+@[^@\s]+\.[^@\s]+$/.test(cleanEmail)) {
-      msg('Enter a valid email address.');
-      return;
-    }
-
-    const nameChanged = cleanName !== m.name;
-    const emailChanged = Boolean(cleanEmail && cleanEmail !== currentEmail.toLowerCase());
-    if (!nameChanged && !emailChanged) {
-      setEditingId(null);
-      return;
-    }
-
-    const changes: string[] = [];
-    if (nameChanged) changes.push(`name to "${cleanName}"`);
-    if (emailChanged) changes.push(`email to "${cleanEmail}"`);
-
-    const isSelf = m.id === account?.id;
-    setPendingConfirm({
-      message:
-        `Update ${changes.join(' and ')} for ${m.name}${isSelf ? ' (your admin account)' : ''}?` +
-        (emailChanged ? ' The new email will be required on the next sign-in.' : ''),
-      confirmLabel: 'Save changes',
-      runAction: async () => {
-        await perform(async () => {
-          if (!isSelf && nameChanged && !emailChanged) {
-            const client = requireDb();
-            await run(client.from('w208_members').update({ name: cleanName }).eq('id', m.id).select().single());
-          } else {
-            const payload: Record<string, string> = { action: 'update', id: m.id, name: cleanName };
-            if (emailChanged) payload.email = cleanEmail;
-            await adminCall(payload);
-          }
-
-          if (isSelf) {
-            onAccountUpdated?.({
-              ...(nameChanged ? { name: cleanName } : {}),
-              ...(emailChanged ? { email: cleanEmail } : {})
-            });
-          }
-
-          setEditingId(null);
-          return emailChanged
-            ? `Updated ${cleanName}. Use ${cleanEmail} on the next sign-in.`
-            : `Updated display name to ${cleanName}.`;
-        });
-      }
-    });
-  }
-
   const filtered = members.filter(m =>
-    (m.name + ' ' + (emails[m.id] || (m.id === account?.id ? account?.email || '' : '')))
-      .toLowerCase()
-      .includes(query.trim().toLowerCase())
+    (m.name + ' ' + (emails[m.id] || '')).toLowerCase().includes(query.trim().toLowerCase())
   );
 
   return (
@@ -656,146 +589,113 @@ export function Access({
           onChange={e => search(e.target.value)}
         />
 
-        {filtered.map(m => {
-          const isSelf = m.id === account?.id;
-          const displayEmail = emails[m.id] || (isSelf ? account?.email : '') || '';
-          const isEditing = editingId === m.id;
-
-          return (
-            <div className="border-t pt-4 space-y-3" key={m.id}>
-              <div className="flex flex-wrap items-center gap-3">
-                <div className="flex-1 min-w-48 break-words">
-                  <strong>
-                    {m.name} {isSelf ? '(you)' : ''}
-                  </strong>
-                  <div className="text-sm text-slate-500">{displayEmail || m.id}</div>
+        {filtered.map(m => (
+          <div className="flex flex-wrap items-center gap-3 border-t pt-4" key={m.id}>
+            <div className="flex-1 min-w-48 break-words">
+              {renamingId === m.id ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    className={field + ' text-sm'}
+                    maxLength={100}
+                    value={renameDraft}
+                    onChange={e => setRenameDraft(e.target.value)}
+                    placeholder="New display name"
+                  />
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className={button}
+                    onClick={() => {
+                      const trimmed = renameDraft.trim();
+                      if (trimmed && trimmed !== m.name && trimmed.length <= 100) {
+                        requestUpdate(m, { name: trimmed });
+                      } else {
+                        setRenamingId(null);
+                      }
+                    }}
+                  >
+                    Save
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className={minor}
+                    onClick={() => setRenamingId(null)}
+                  >
+                    Cancel
+                  </button>
                 </div>
-                <span className="text-sm font-semibold capitalize">{m.role}</span>
-                <span className={m.enabled ? 'text-teal-700 font-medium text-sm' : 'text-red-700 font-medium text-sm'}>
-                  {m.enabled ? 'Active' : 'Suspended'}
-                </span>
+              ) : (
+                <>
+                  <strong>
+                    {m.name} {m.id === account?.id ? '(you)' : ''}
+                  </strong>
+                  <div className="text-sm text-slate-500">{emails[m.id] || m.id}</div>
+                </>
+              )}
+            </div>
+            <span className="text-sm font-semibold capitalize">{m.role}</span>
+            <span className={m.enabled ? 'text-teal-700 font-medium text-sm' : 'text-red-700 font-medium text-sm'}>
+              {m.enabled ? 'Active' : 'Suspended'}
+            </span>
+            {m.id !== account?.id && (
+              <>
                 <button
                   type="button"
                   disabled={busy}
                   className={minor}
                   onClick={() => {
-                    if (isEditing) {
-                      setEditingId(null);
-                    } else {
-                      setEditingId(m.id);
-                      setEditName(m.name);
-                      setEditEmail(displayEmail);
-                      setPendingConfirm(null);
-                      msg('');
-                    }
+                    setRenamingId(m.id);
+                    setRenameDraft(m.name);
                   }}
                 >
-                  {isEditing ? 'Close' : 'Edit'}
+                  Rename
                 </button>
-                {!isSelf && (
-                  <>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      className={minor}
-                      onClick={() => requestUpdate(m, { role: m.role === 'admin' ? 'staff' : 'admin' })}
-                    >
-                      Make {m.role === 'admin' ? 'staff' : 'admin'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      className={minor}
-                      onClick={() => requestUpdate(m, { enabled: !m.enabled })}
-                    >
-                      {m.enabled ? 'Suspend' : 'Restore'}
-                    </button>
-                  </>
-                )}
-                {displayEmail && m.enabled && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    className={minor}
-                    onClick={() => {
-                      setPendingConfirm({
-                        message: `Send password reset email to ${displayEmail}?`,
-                        confirmLabel: 'Send reset link',
-                        runAction: async () => {
-                          await perform(async () => {
-                            const client = requireDb();
-                            await run(
-                              client.auth.resetPasswordForEmail(displayEmail, { redirectTo: window.location.origin })
-                            );
-                            return 'Reset requested. Check the email inbox and spam folder.';
-                          });
-                        }
-                      });
-                    }}
-                  >
-                    Send reset link
-                  </button>
-                )}
-              </div>
-
-              {isEditing && (
-                <form
-                  onSubmit={e => {
-                    e.preventDefault();
-                    requestProfileEdit(m);
-                  }}
-                  className="bg-slate-50 border rounded-xl p-4 space-y-3"
+                <button
+                  type="button"
+                  disabled={busy}
+                  className={minor}
+                  onClick={() => requestUpdate(m, { role: m.role === 'admin' ? 'staff' : 'admin' })}
                 >
-                  <div className="grid gap-3 sm:grid-cols-2 text-sm">
-                    <label>
-                      Display name
-                      <input
-                        required
-                        maxLength={100}
-                        className={field + ' block w-full mt-1'}
-                        value={editName}
-                        onChange={e => setEditName(e.target.value)}
-                      />
-                    </label>
-                    <label>
-                      Login email
-                      <input
-                        type="email"
-                        maxLength={254}
-                        className={field + ' block w-full mt-1'}
-                        value={editEmail}
-                        onChange={e => setEditEmail(e.target.value)}
-                        placeholder="name@hospitals.gov.bh"
-                      />
-                    </label>
-                  </div>
-                  {isSelf && (
-                    <p className="text-xs text-slate-500">
-                      To prevent lockouts, you cannot demote or suspend your own admin account. Use Change password in
-                      the top bar to update your password.
-                    </p>
-                  )}
-                  <div className="flex gap-2">
-                    <button type="submit" disabled={busy} className={button}>
-                      Save changes
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      className={minor}
-                      onClick={() => {
-                        setEditingId(null);
-                        setPendingConfirm(null);
-                      }}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </form>
-              )}
-            </div>
-          );
-        })}
+                  Make {m.role === 'admin' ? 'staff' : 'admin'}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  className={minor}
+                  onClick={() => requestUpdate(m, { enabled: !m.enabled })}
+                >
+                  {m.enabled ? 'Suspend' : 'Restore'}
+                </button>
+              </>
+            )}
+            {emails[m.id] && m.enabled && (
+              <button
+                type="button"
+                disabled={busy}
+                className={minor}
+                onClick={() => {
+                  const email = emails[m.id];
+                  setPendingConfirm({
+                    message: `Send password reset email to ${email}?`,
+                    confirmLabel: 'Send reset link',
+                    runAction: async () => {
+                      await perform(async () => {
+                        const client = requireDb();
+                        await run(
+                          client.auth.resetPasswordForEmail(email, { redirectTo: window.location.origin })
+                        );
+                        return 'Reset requested. Check the email inbox and spam folder.';
+                      });
+                    }
+                  });
+                }}
+              >
+                Send reset link
+              </button>
+            )}
+          </div>
+        ))}
         {!filtered.length && <p className="text-sm text-slate-500">No matching members.</p>}
         <p className="text-xs text-slate-500">
           Suspension blocks ward data access and preserves prior requests. Roster entries are managed separately in
