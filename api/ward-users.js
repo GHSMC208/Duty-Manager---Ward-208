@@ -33,8 +33,8 @@ export function makeHandler(factory,env){
    }
    if(action!=='create'||typeof name!=='string'||!name.trim()||name.length>100||
     typeof email!=='string'||email.length>254||!/^\S+@[^@\s]+\.[^@\s]+$/.test(email)||
-    typeof password!=='string'||password.length<12||password.length>72||
-    !['staff','admin'].includes(role))return fail(400,'Check the name, email, role and password (12–72 characters).')
+    typeof password!=='string'||password.length<6||password.length>72||
+    !['staff','admin'].includes(role))return fail(400,'Check the name, email, role and password (6–72 characters).')
    const result=await admin.createUser({email,password,email_confirm:true})
    if(result.error||!result.data.user){
     return fail(400,'Could not create login. Check for an existing email and the project password rules. Existing accounts were left unchanged.')

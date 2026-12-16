@@ -179,8 +179,8 @@ export const PasswordAuthModal: React.FC<PasswordAuthModalProps> = ({
     }
 
     // 2. Validate New Password
-    if (!newPassword || newPassword.trim().length < 4) {
-      setOtpError('New password must be at least 4 characters long.');
+    if (!newPassword || newPassword.trim().length < 6) {
+      setOtpError('New password must be at least 6 characters long.');
       return;
     }
 

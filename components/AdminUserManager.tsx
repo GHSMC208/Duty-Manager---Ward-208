@@ -321,8 +321,8 @@ export const AdminUserManager: React.FC<AdminUserManagerProps> = ({
     e.preventDefault();
     if (!passwordTargetUser) return;
     setPasswordError(null);
-    if (newPasswordInput.trim().length < 4) {
-      setPasswordError('Password must be at least 4 characters long.');
+    if (newPasswordInput.trim().length < 6) {
+      setPasswordError('Password must be at least 6 characters long.');
       return;
     }
     const ok = updateUserPassword(

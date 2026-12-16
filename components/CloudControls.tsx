@@ -44,8 +44,8 @@ export function Password({ recovery = false }: { recovery?: boolean }) {
     setError('');
     setSuccess('');
 
-    if (pw.length < 12 || pw.length > 72) {
-      setError('Password must be between 12 and 72 characters.');
+    if (pw.length < 6 || pw.length > 72) {
+      setError('Password must be between 6 and 72 characters.');
       return;
     }
     if (pw !== again) {
@@ -120,10 +120,10 @@ export function Password({ recovery = false }: { recovery?: boolean }) {
             required
             name={n}
             type="password"
-            minLength={12}
+            minLength={6}
             maxLength={72}
             autoComplete="new-password"
-            placeholder={i ? 'Repeat password' : 'New password · 12+ characters'}
+            placeholder={i ? 'Repeat password' : 'New password · 6+ characters'}
           />
         ))}
         {error && (
@@ -501,11 +501,11 @@ export function Access({ account }: { account: any }) {
                     Initial password
                     <input
                       required
-                      minLength={12}
+                      minLength={6}
                       maxLength={72}
                       name="password"
                       type="password"
-                      placeholder="At least 12 characters"
+                      placeholder="At least 6 characters"
                       autoComplete="new-password"
                       className={field + ' block w-full mt-1'}
                     />
