@@ -6,7 +6,7 @@ const { VITE_SUPABASE_URL: url, VITE_SUPABASE_PUBLISHABLE_KEY: key } = import.me
 export const db: SupabaseClient | null =
   url && key
     ? createClient(url, key, {
-        auth: { persistSession: false, detectSessionInUrl: true }
+        auth: { persistSession: false, detectSessionInUrl: false }
       })
     : null;
 

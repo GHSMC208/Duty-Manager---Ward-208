@@ -21,7 +21,6 @@ import {
   Sparkles,
   Activity,
   Table2,
-  KeyRound,
   Users,
   PhoneCall,
   Eye,
@@ -34,18 +33,15 @@ import CalendarView from './components/CalendarView';
 import OnCallPrintView from './components/OnCallPrintView';
 import StaffPortal from './components/StaffPortal';
 import { WardSettings } from './components/WardSettings';
-import { PasswordAuthModal } from './components/PasswordAuthModal';
 import { NotificationCenter } from './components/NotificationCenter';
+import { Access, Controls } from './components/CloudControls';
+import { logout } from './lib/cloudClient';
 import {
   createExchangeRequestHelper,
   handlePeerResponseHelper,
   handleWsResponseHelper
 } from './lib/exchangeService';
-import {
-  INITIAL_WARD,
-  INITIAL_USERS,
-  INITIAL_STAFF
-} from './lib/initialHospitalData';
+import { INITIAL_WARD } from './lib/initialHospitalData';
 
 const INITIAL_CONFIG: RosterConfig = {
   year: 2025,
@@ -89,11 +85,10 @@ const INITIAL_CONFIG: RosterConfig = {
   haMaxOffPerMonth: 10
 };
 
-import { Access, Controls, logout } from './Cloud'
-const App: React.FC<{initial:any,account:UserAccount}> = ({initial,account})=>{
- const [ward,setWard]=useState<WardInfo>(initial.data?.ward??INITIAL_WARD)
- const [users,setUsers]=useState<UserAccount[]>(initial.data?.users??[])
- const [currentUser,setCurrentUser]=useState<UserAccount>(account)
+const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, account }) => {
+  const [ward, setWard] = useState<WardInfo>(initial?.data?.ward ?? INITIAL_WARD);
+  const [users, setUsers] = useState<UserAccount[]>(initial?.data?.users ?? []);
+  const [currentUser, setCurrentUser] = useState<UserAccount>(account);
   const [activeTab, setActiveTab] = useState<TabType>(() => {
     if (currentUser?.role === 'admin') return 'Users';
     if (currentUser?.role === 'staff') return 'StaffPortal';
@@ -110,14 +105,21 @@ const App: React.FC<{initial:any,account:UserAccount}> = ({initial,account})=>{
     return 'Calendar';
   });
 
- const [staff,setStaff]=useState<StaffMember[]>(initial.data?.staff??[])
+  const [staff, setStaff] = useState<StaffMember[]>(initial?.data?.staff ?? []);
   const activeStaff = useMemo(() => staff.filter(s => !s.isInactive), [staff]);
- const [config,setConfig]=useState<RosterConfig>(()=>initial.data?.config??({...INITIAL_CONFIG,month:MONTHS[new Date().getMonth()],year:new Date().getFullYear(),holidays:[],nextMonthDeployDate:''}))
- const [assignments,setAssignments]=useState<Assignment[]>(initial.data?.assignments??[])
+  const [config, setConfig] = useState<RosterConfig>(
+    () =>
+      initial?.data?.config ?? {
+        ...INITIAL_CONFIG,
+        month: MONTHS[new Date().getMonth()],
+        year: new Date().getFullYear(),
+        holidays: [],
+        nextMonthDeployDate: ''
+      }
+  );
+  const [assignments, setAssignments] = useState<Assignment[]>(initial?.data?.assignments ?? []);
   const [theme, setTheme] = useState<ThemeType>('Professional');
   const [loggedInStaffId, setLoggedInStaffId] = useState<string | null>(() => currentUser?.staffMemberId || null);
-  const [isLoginModalOpen, setIsLoginModalOpen] = useState<boolean>(false);
-  const [isChangePasswordOpen, setIsChangePasswordOpen] = useState<boolean>(false);
 
   // Duty Exchange & Notification State
   const [exchangeRequests, setExchangeRequests] = useState<DutyExchangeRequest[]>([]);
@@ -1033,7 +1035,7 @@ const App: React.FC<{initial:any,account:UserAccount}> = ({initial,account})=>{
 
     switch (activeTab) {
       case 'Users':
- return <Access account={account}/>;
+        return <Access account={currentUser} />;
       case 'Wards':
         return (
           <WardSettings
@@ -1211,7 +1213,7 @@ const App: React.FC<{initial:any,account:UserAccount}> = ({initial,account})=>{
     <div
       className={`w-full min-h-screen max-w-[100vw] mx-auto px-2 sm:px-4 py-8 overflow-x-hidden transition-all duration-500 print:bg-white print:text-black print:p-0 print:m-0 print:min-h-0 ${themeClasses[theme]}`}
     >
-      <Controls data={{staff,config,assignments,ward,users}} revision={initial.revision} shifts={resolvedAssignments} restore={setStaff}/>
+      <Controls data={{ staff, config, assignments, ward, users }} revision={initial?.revision ?? 0} shifts={resolvedAssignments} restore={setStaff} />
       {/* Header */}
       <header className="flex flex-col items-center mb-8 no-print gap-4">
         <div className="text-center">
