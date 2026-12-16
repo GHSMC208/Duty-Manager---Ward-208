@@ -44,9 +44,7 @@ const Generator: React.FC<Props> = ({
   currentUserRole 
 }) => {
   const [engine, setEngine] = useState<GenerationEngine>('local');
-  const [apiKeyInput, setApiKeyInput] = useState<string>(() => {
-    return localStorage.getItem('hospital_gemini_api_key') || '';
-  });
+  const [apiKeyInput,setApiKeyInput]=useState(""); 
   const [showApiKey, setShowApiKey] = useState<boolean>(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -68,17 +66,10 @@ const Generator: React.FC<Props> = ({
   const targetMonth = targetPeriod === 'next' ? nextMonthInfo.month : config.month;
   const targetYear = targetPeriod === 'next' ? nextMonthInfo.year : config.year;
 
-  const handleApiKeyChange = (val: string) => {
-    setApiKeyInput(val);
-    if (val.trim()) {
-      localStorage.setItem('hospital_gemini_api_key', val.trim());
-    } else {
-      localStorage.removeItem('hospital_gemini_api_key');
-    }
-  };
+  const handleApiKeyChange=setApiKeyInput;
 
   const handleGenerate = async (forcedEngine?: GenerationEngine) => {
-    const isSupervisor = currentUserRole === 'nurse_supervisor' || currentUserRole === 'ward_supervisor';
+    const isSupervisor = currentUserRole === "admin" || currentUserRole === 'nurse_supervisor' || currentUserRole === 'ward_supervisor';
     if (currentUserRole && !isSupervisor) {
       alert('Authority Restriction: Only Nurse Supervisors (NS) have the authority to edit or generate the duty rota.');
       return;
@@ -125,7 +116,7 @@ const Generator: React.FC<Props> = ({
       const engineName = selectedEngine === 'local' ? 'Local System Solver' : 'Gemini AI Engine';
       setSuccessMessage(
         targetPeriod === 'next'
-          ? `Successfully generated Next Month (${targetMonth} ${targetYear}) schedule using ${engineName}! ${autoDeploy ? 'Roster is now deployed to staff.' : `Scheduled to deploy on ${deployDate}.`}`
+          ? "Draft generated. Review before using Save and publish."
           : `Successfully generated Current Month (${targetMonth} ${targetYear}) schedule using ${engineName}!`
       );
     } catch (err: any) {
@@ -263,7 +254,7 @@ const Generator: React.FC<Props> = ({
 
               <div className="pt-3 mt-3 border-t border-slate-100 flex items-center gap-2 text-[11px] font-bold text-slate-500">
                 <CheckCircle2 size={13} className="text-indigo-500" />
-                <span>Uses environment key or your custom Gemini API key</span>
+                <span>Requires your own temporary API key</span>
               </div>
             </div>
           </div>
@@ -290,11 +281,11 @@ const Generator: React.FC<Props> = ({
                 type={showApiKey ? 'text' : 'password'}
                 value={apiKeyInput}
                 onChange={(e) => handleApiKeyChange(e.target.value)}
-                placeholder="Leave blank to use system environment key, or paste AI Studio API key..."
+                placeholder="Enter a temporary key only for approved data"
                 className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500"
               />
               <p className="text-[11px] text-slate-500">
-                If left blank, the generator uses the pre-configured system key (<code className="text-slate-700">process.env.GEMINI_API_KEY</code>).
+                Cloud generation sends roster information to Google. Use the local solver for confidential data.
               </p>
             </div>
           )}
@@ -337,78 +328,6 @@ const Generator: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Specified Deployment Settings Card for Next Month */}
-        {targetPeriod === 'next' && (
-          <div className="mx-6 mt-6 p-5 bg-amber-50/80 border-2 border-amber-200 rounded-2xl space-y-4 text-amber-950">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <ShieldCheck size={20} className="text-amber-600 shrink-0" />
-                <div>
-                  <h4 className="font-extrabold text-sm text-amber-950">
-                    Next Month ({nextMonthInfo.month} {nextMonthInfo.year}) Specified Deployment Settings
-                  </h4>
-                  <p className="text-xs text-amber-800">
-                    Specify the date when regular staff and MSAs can view their generated duty schedule.
-                  </p>
-                </div>
-              </div>
-
-              {config.isNextMonthDeployed ? (
-                <span className="px-3 py-1 bg-emerald-600 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 self-start sm:self-auto shadow-2xs">
-                  <CheckCircle2 size={14} /> Deployed & Visible to Staff
-                </span>
-              ) : (
-                <span className="px-3 py-1 bg-amber-200 text-amber-950 border border-amber-300 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 self-start sm:self-auto">
-                  <Clock size={14} /> Scheduled Deployment
-                </span>
-              )}
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-amber-200">
-              <div>
-                <label className="text-[11px] font-black uppercase text-amber-900 block mb-1">
-                  Specified Deployment / Release Date
-                </label>
-                <input
-                  type="date"
-                  value={deployDate}
-                  onChange={(e) => setDeployDate(e.target.value)}
-                  className="w-full px-3 py-2 bg-white border border-amber-300 rounded-xl text-xs font-bold text-amber-950 outline-none focus:ring-2 focus:ring-amber-500 font-mono"
-                />
-                <p className="text-[10px] text-amber-800 mt-1 italic">
-                  Regular staff can access next month's duty on or after this specified date.
-                </p>
-              </div>
-
-              <div className="flex flex-col justify-end gap-2">
-                <label className="flex items-center gap-2 cursor-pointer bg-white/80 p-2.5 rounded-xl border border-amber-200">
-                  <input
-                    type="checkbox"
-                    checked={autoDeploy}
-                    onChange={(e) => setAutoDeploy(e.target.checked)}
-                    className="w-4 h-4 accent-amber-600 rounded cursor-pointer"
-                  />
-                  <span className="text-xs font-bold text-amber-950">
-                    Deploy / Release Immediately Upon Generation
-                  </span>
-                </label>
-
-                <button
-                  type="button"
-                  onClick={handleQuickDeployToggle}
-                  className={`w-full py-2 rounded-xl text-xs font-black uppercase tracking-wider transition border shadow-2xs flex items-center justify-center gap-1.5 cursor-pointer ${
-                    config.isNextMonthDeployed
-                      ? 'bg-amber-100 hover:bg-amber-200 text-amber-900 border-amber-300'
-                      : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600'
-                  }`}
-                >
-                  <Sparkles size={14} />
-                  {config.isNextMonthDeployed ? 'Re-Lock / Convert to Scheduled Date' : 'Deploy Schedule to Staff Right Now'}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
 
         {/* Summary Metric Cards */}
         <div className="p-6 grid grid-cols-1 md:grid-cols-4 gap-4">
