@@ -34,9 +34,6 @@ import CalendarView from './components/CalendarView';
 import OnCallPrintView from './components/OnCallPrintView';
 import StaffPortal from './components/StaffPortal';
 import { WardSettings } from './components/WardSettings';
-import { AdminUserManager } from './components/AdminUserManager';
-import { LoginModal } from './components/LoginModal';
-import { LoginPage } from './components/LoginPage';
 import { PasswordAuthModal } from './components/PasswordAuthModal';
 import { NotificationCenter } from './components/NotificationCenter';
 import {
@@ -92,88 +89,11 @@ const INITIAL_CONFIG: RosterConfig = {
   haMaxOffPerMonth: 10
 };
 
-const VALID_SINGLE_WARD_ROLES = new Set(['admin', 'nurse_supervisor', 'head_nurse', 'ward_supervisor', 'staff']);
-const USERS_STORAGE_KEY = 'hospital_ward_208_users_v1';
-const STAFF_STORAGE_KEY = 'hospital_ward_208_staff_v1';
-const normalizeHospitalEmail = (email?: string): string =>
-  email ? email.replace(/@hospital\.org$/i, '@hospitals.gov.bh') : '';
-
-const App: React.FC = () => {
-  const [ward, setWard] = useState<WardInfo>(() => {
-    try {
-      const saved = localStorage.getItem('hospital_single_ward_info');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed && parsed.id === INITIAL_WARD.id && parsed.name) {
-          return {
-            ...parsed,
-            supervisorEmail: parsed.supervisorEmail
-              ? normalizeHospitalEmail(parsed.supervisorEmail)
-              : parsed.supervisorEmail
-          };
-        }
-      }
-    } catch (e) {
-      console.error('Failed to parse hospital_single_ward_info', e);
-    }
-    return INITIAL_WARD;
-  });
-
-  const [users, setUsers] = useState<UserAccount[]>(() => {
-    try {
-      const saved = localStorage.getItem(USERS_STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const migrated = parsed.map((u: UserAccount) => ({
-            ...u,
-            email: normalizeHospitalEmail(u.email)
-          }));
-          const hasAdmin = migrated.some((u: UserAccount) => u.role === 'admin');
-          return hasAdmin ? migrated : [INITIAL_USERS[0], ...migrated];
-        }
-      }
-    } catch (e) {
-      console.error('Failed to parse hospital_ward_208_users_v1', e);
-    }
-    return INITIAL_USERS;
-  });
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(users));
-    } catch (e) {
-      console.error('Failed to persist users', e);
-    }
-  }, [users]);
-
-  const [currentUser, setCurrentUser] = useState<UserAccount | null>(() => {
-    try {
-      const saved = localStorage.getItem('hospital_logged_in_user');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (
-          parsed &&
-          parsed.id &&
-          !parsed.isDisabled &&
-          VALID_SINGLE_WARD_ROLES.has(parsed.role) &&
-          (!parsed.wardId || parsed.wardId === INITIAL_WARD.id)
-        ) {
-          const migratedUser = {
-            ...parsed,
-            email: normalizeHospitalEmail(parsed.email)
-          };
-          localStorage.setItem('hospital_logged_in_user', JSON.stringify(migratedUser));
-          return migratedUser;
-        }
-      }
-    } catch (e) {
-      console.error('Failed to parse hospital_logged_in_user', e);
-    }
-    // Open directly as the Ward System Admin so the user can control all accounts immediately
-    return INITIAL_USERS[0];
-  });
-
+import { Access, Controls, logout } from './Cloud'
+const App: React.FC<{initial:any,account:UserAccount}> = ({initial,account})=>{
+ const [ward,setWard]=useState<WardInfo>(initial.data?.ward??INITIAL_WARD)
+ const [users,setUsers]=useState<UserAccount[]>(initial.data?.users??[])
+ const [currentUser,setCurrentUser]=useState<UserAccount>(account)
   const [activeTab, setActiveTab] = useState<TabType>(() => {
     if (currentUser?.role === 'admin') return 'Users';
     if (currentUser?.role === 'staff') return 'StaffPortal';
@@ -190,39 +110,10 @@ const App: React.FC = () => {
     return 'Calendar';
   });
 
-  const [staff, setStaff] = useState<StaffMember[]>(() => {
-    try {
-      const saved = localStorage.getItem(STAFF_STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map((s: StaffMember) => ({
-            ...s,
-            email: s.email ? normalizeHospitalEmail(s.email) : s.email
-          }));
-        }
-      }
-    } catch (e) {
-      console.error('Failed to parse hospital_ward_208_staff_v1', e);
-    }
-    return INITIAL_STAFF;
-  });
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STAFF_STORAGE_KEY, JSON.stringify(staff));
-    } catch (e) {
-      console.error('Failed to persist staff', e);
-    }
-  }, [staff]);
-
+ const [staff,setStaff]=useState<StaffMember[]>(initial.data?.staff??[])
   const activeStaff = useMemo(() => staff.filter(s => !s.isInactive), [staff]);
-  const [config, setConfig] = useState<RosterConfig>(() => ({
-    ...INITIAL_CONFIG,
-    wardName: ward.code || ward.name,
-    wardId: ward.id
-  }));
-  const [assignments, setAssignments] = useState<Assignment[]>([]);
+ const [config,setConfig]=useState<RosterConfig>(()=>initial.data?.config??({...INITIAL_CONFIG,month:MONTHS[new Date().getMonth()],year:new Date().getFullYear(),holidays:[],nextMonthDeployDate:''}))
+ const [assignments,setAssignments]=useState<Assignment[]>(initial.data?.assignments??[])
   const [theme, setTheme] = useState<ThemeType>('Professional');
   const [loggedInStaffId, setLoggedInStaffId] = useState<string | null>(() => currentUser?.staffMemberId || null);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState<boolean>(false);
@@ -246,124 +137,7 @@ const App: React.FC = () => {
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
   }, [activeTab, currentUser?.id]);
 
-  // Handle Login User
-  const handleLoginUser = (user: UserAccount) => {
-    if (user.isDisabled) return;
-    setCurrentUser(user);
-    try {
-      localStorage.setItem('hospital_logged_in_user', JSON.stringify(user));
-    } catch (e) {
-      console.error(e);
-    }
-
-    if (user.role === 'admin') {
-      setLoggedInStaffId(null);
-      setActiveTab('Users');
-    } else if (user.role === 'staff') {
-      if (user.staffMemberId) {
-        setLoggedInStaffId(user.staffMemberId);
-      }
-      setActiveTab('StaffPortal');
-    } else {
-      setLoggedInStaffId(null);
-      const isNs =
-        user.role === 'nurse_supervisor' ||
-        user.nurseDesignation === 'NS' ||
-        Boolean(user.jobTitle && user.jobTitle.toLowerCase().includes('nurse supervisor'));
-      const isHn =
-        !isNs &&
-        (user.role === 'head_nurse' || user.role === 'ward_supervisor' || user.nurseDesignation === 'HN');
-      setActiveTab(isHn ? 'Wards' : 'Calendar');
-    }
-  };
-
-  const handleLoginStaffByEmail = (email: string): boolean => {
-    const clean = email.trim().toLowerCase();
-    const matchedStaff = staff.find(s => s.email && s.email.trim().toLowerCase() === clean);
-
-    if (matchedStaff) {
-      if (matchedStaff.isInactive) return false;
-      const matchedUser = users.find(
-        u =>
-          u.email.trim().toLowerCase() === clean ||
-          (u.staffMemberId && u.staffMemberId.toLowerCase() === matchedStaff.id.toLowerCase())
-      );
-      if (matchedUser?.isDisabled) return false;
-      const staffUser: UserAccount = matchedUser || {
-        id: `usr-${matchedStaff.id}`,
-        name: matchedStaff.name,
-        email: clean,
-        role: 'staff',
-        wardId: ward.id,
-        staffMemberId: matchedStaff.id,
-        jobTitle: matchedStaff.jobTitle || (matchedStaff.isHa ? 'Medical Service Aid' : 'Staff Nurse'),
-        licenseNumber: matchedStaff.licenseNumber,
-        licenseExpiry: matchedStaff.licenseExpiry,
-        licenseCardUrl: matchedStaff.licenseCardUrl
-      };
-
-      setCurrentUser(staffUser);
-      setLoggedInStaffId(matchedStaff.id);
-      try {
-        localStorage.setItem('hospital_logged_in_user', JSON.stringify(staffUser));
-      } catch (e) {
-        console.error(e);
-      }
-      setActiveTab('StaffPortal');
-      return true;
-    }
-    return false;
-  };
-
-  const handleLoginStaffById = (staffId: string): boolean => {
-    const cleanId = staffId.trim();
-    const matchedStaff = staff.find(s => s.id.toLowerCase() === cleanId.toLowerCase());
-
-    if (matchedStaff) {
-      if (matchedStaff.isInactive) return false;
-      const matchedUser = users.find(
-        u =>
-          (u.staffMemberId && u.staffMemberId.toLowerCase() === cleanId.toLowerCase()) ||
-          (matchedStaff.email && u.email.trim().toLowerCase() === matchedStaff.email.trim().toLowerCase())
-      );
-      if (matchedUser?.isDisabled) return false;
-      const cleanEmail = matchedStaff.email || `${matchedStaff.id.toLowerCase()}@hospitals.gov.bh`;
-      const staffUser: UserAccount = matchedUser || {
-        id: `usr-${matchedStaff.id}`,
-        name: matchedStaff.name,
-        email: cleanEmail,
-        role: 'staff',
-        wardId: ward.id,
-        staffMemberId: matchedStaff.id,
-        jobTitle: matchedStaff.jobTitle || (matchedStaff.isHa ? 'Medical Service Aid' : 'Staff Nurse'),
-        licenseNumber: matchedStaff.licenseNumber,
-        licenseExpiry: matchedStaff.licenseExpiry,
-        licenseCardUrl: matchedStaff.licenseCardUrl
-      };
-
-      setCurrentUser(staffUser);
-      setLoggedInStaffId(matchedStaff.id);
-      try {
-        localStorage.setItem('hospital_logged_in_user', JSON.stringify(staffUser));
-      } catch (e) {
-        console.error(e);
-      }
-      setActiveTab('StaffPortal');
-      return true;
-    }
-    return false;
-  };
-
-  const handleLogout = () => {
-    setCurrentUser(null);
-    setLoggedInStaffId(null);
-    try {
-      localStorage.removeItem('hospital_logged_in_user');
-    } catch (e) {
-      console.error(e);
-    }
-  };
-
+ const handleLogout=logout
   // Check if current user is System Admin — full control over all users & ward operations
   const isCurrentUserAdmin = !!currentUser && currentUser.role === 'admin';
 
@@ -398,7 +172,6 @@ const App: React.FC = () => {
     setWard(prev => {
       const next = { ...prev, ...updates };
       try {
-        localStorage.setItem('hospital_single_ward_info', JSON.stringify(next));
       } catch (e) {
         console.error('Failed to persist hospital_single_ward_info', e);
       }
@@ -430,7 +203,6 @@ const App: React.FC = () => {
       setWard(prev => {
         const next = { ...prev, supervisorId: newUser.id, supervisorEmail: newUser.email };
         try {
-          localStorage.setItem('hospital_single_ward_info', JSON.stringify(next));
         } catch (e) {
           console.error('Failed to persist hospital_single_ward_info', e);
         }
@@ -461,7 +233,6 @@ const App: React.FC = () => {
       if (prev && prev.id === id) {
         const updated = { ...prev, ...sanitizedUpdates, wardId: ward.id };
         try {
-          localStorage.setItem('hospital_logged_in_user', JSON.stringify(updated));
         } catch (e) {
           console.error(e);
         }
@@ -473,7 +244,6 @@ const App: React.FC = () => {
       setWard(prev => {
         const next = { ...prev, supervisorEmail: sanitizedUpdates.email };
         try {
-          localStorage.setItem('hospital_single_ward_info', JSON.stringify(next));
         } catch (e) {
           console.error('Failed to persist hospital_single_ward_info', e);
         }
@@ -503,7 +273,6 @@ const App: React.FC = () => {
           supervisorEmail: nextNs?.email
         };
         try {
-          localStorage.setItem('hospital_single_ward_info', JSON.stringify(next));
         } catch (e) {
           console.error('Failed to persist hospital_single_ward_info', e);
         }
@@ -612,7 +381,6 @@ const App: React.FC = () => {
       setWard(prev => {
         const next = { ...prev, supervisorId: newNsId, supervisorEmail: newNs.email };
         try {
-          localStorage.setItem('hospital_single_ward_info', JSON.stringify(next));
         } catch (e) {
           console.error('Failed to persist hospital_single_ward_info', e);
         }
@@ -1166,7 +934,8 @@ const App: React.FC = () => {
       }
     }
     if (imported.length > 0) {
-      setAssignments(imported);
+      const prefix=config.year+'-'+String(monthIdx+1).padStart(2,'0')+'-'
+      setAssignments(prev=>[...prev.filter(a=>!a.date.startsWith(prefix)),...imported]);
     }
   };
 
@@ -1175,19 +944,7 @@ const App: React.FC = () => {
     setAssignments(newAssignments);
   };
 
-  // If not logged in, show the Single-Ward Login Page
-  if (!currentUser) {
-    return (
-      <LoginPage
-        users={users}
-        ward={ward}
-        staff={staff}
-        onLoginUser={handleLoginUser}
-        onLoginStaffByEmail={handleLoginStaffByEmail}
-        onLoginStaffById={handleLoginStaffById}
-      />
-    );
-  }
+
 
   const renderTabContent = () => {
     // User Control tab is strictly restricted to System Admin
@@ -1276,21 +1033,7 @@ const App: React.FC = () => {
 
     switch (activeTab) {
       case 'Users':
-        return (
-          <AdminUserManager
-            ward={ward}
-            users={users}
-            staff={staff}
-            currentUser={currentUser}
-            onCreateUser={handleCreateUser}
-            onUpdateUser={handleUpdateUser}
-            onDeleteUser={handleDeleteUser}
-            onToggleUserDisabled={handleToggleUserDisabled}
-            onProvisionAllStaffAccounts={handleProvisionAllStaffAccounts}
-            onNavigateToCalendar={() => setActiveTab('Calendar')}
-            onNavigateToWardSettings={() => setActiveTab('Wards')}
-          />
-        );
+ return <Access/>;
       case 'Wards':
         return (
           <WardSettings
@@ -1468,6 +1211,7 @@ const App: React.FC = () => {
     <div
       className={`w-full min-h-screen max-w-[100vw] mx-auto px-2 sm:px-4 py-8 overflow-x-hidden transition-all duration-500 print:bg-white print:text-black print:p-0 print:m-0 print:min-h-0 ${themeClasses[theme]}`}
     >
+      <Controls data={{staff,config,assignments,ward,users}} revision={initial.revision} shifts={resolvedAssignments} restore={setStaff}/>
       {/* Header */}
       <header className="flex flex-col items-center mb-8 no-print gap-4">
         <div className="text-center">
@@ -1527,25 +1271,6 @@ const App: React.FC = () => {
 
           <div className="h-4 w-[1px] bg-slate-200 dark:bg-slate-700 hidden sm:block" />
 
-          {/* Switch User Button */}
-          <button
-            onClick={() => setIsLoginModalOpen(true)}
-            className="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-black transition flex items-center gap-1.5 border border-slate-200 uppercase tracking-wider cursor-pointer"
-            title="Switch ward account"
-          >
-            <Users size={14} />
-            Switch User
-          </button>
-
-          {/* Change Password Button */}
-          <button
-            onClick={() => setIsChangePasswordOpen(true)}
-            className="px-3.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-xl text-xs font-black transition flex items-center gap-1.5 border border-indigo-200 uppercase tracking-wider cursor-pointer"
-            title="Change password via OTP"
-          >
-            <KeyRound size={14} />
-            Password
-          </button>
 
           {/* Log Out Button */}
           <button
@@ -1671,40 +1396,7 @@ const App: React.FC = () => {
         {renderTabContent()}
       </main>
 
-      {/* Account Switching Modal */}
-      <LoginModal
-        isOpen={isLoginModalOpen}
-        onClose={() => setIsLoginModalOpen(false)}
-        users={users}
-        ward={ward}
-        staff={staff}
-        onLoginUser={handleLoginUser}
-        onLoginStaffByEmail={handleLoginStaffByEmail}
-        onLoginStaffById={handleLoginStaffById}
-        currentUser={currentUser}
-      />
 
-      {/* Change Password Modal for logged-in user */}
-      {currentUser && (
-        <PasswordAuthModal
-          isOpen={isChangePasswordOpen}
-          onClose={() => setIsChangePasswordOpen(false)}
-          targetUser={{
-            id: currentUser.id,
-            name: currentUser.name,
-            email: currentUser.email,
-            role: currentUser.role,
-            nurseDesignation: currentUser.nurseDesignation,
-            jobTitle: currentUser.jobTitle,
-            photoUrl: currentUser.photoUrl,
-            wardName: ward.name,
-            staffMemberId: currentUser.staffMemberId,
-            userAccount: currentUser
-          }}
-          initialMode="otp_reset"
-          onSuccessLogin={() => setIsChangePasswordOpen(false)}
-        />
-      )}
     </div>
   );
 };

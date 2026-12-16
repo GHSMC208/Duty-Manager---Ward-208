@@ -1,0 +1,27 @@
+import {PGlite} from '@electric-sql/pglite'
+import fs from 'node:fs'
+import assert from 'node:assert/strict'
+const db=new PGlite()
+const exec=s=>db.exec(s)
+const uid=n=>'00000000-0000-0000-0000-00000000000'+n
+const login=n=>exec("set role authenticated; set request.uid='"+uid(n)+"'")
+const count=async(t,n)=>assert.equal((await db.query('select * from w208_'+t)).rows.length,n)
+await exec("create role anon;create role authenticated;create schema auth;grant usage on schema auth to authenticated; create table auth.users(id uuid primary key); create function auth.uid() returns uuid language sql as $$select current_setting('request.uid')::uuid$$;")
+await exec(fs.readFileSync('setup.sql','utf8'))
+for(let n=1;n<=4;n++)await exec("insert into auth.users values('"+uid(n)+"')")
+await exec("insert into w208_members values('"+uid(1)+"','Admin','admin',true)")
+await login(1)
+for(let n=2;n<=3;n++)await exec("insert into w208_members values('"+uid(n)+"','Test','staff',true)")
+const save=n=>exec("select w208_save("+n+",'{}','2027-01','[]')")
+await save(0);await save(1);await assert.rejects(save(1))
+await login(2);await count('draft',0);await count('members',1);await count('rosters',1)
+await assert.rejects(save(2))
+await exec("update w208_members set role='admin';insert into w208_requests(duty_date,request) values(current_date,'Morning');update w208_requests set status='Approved'")
+await count('draft',0)
+assert.equal((await db.query("select status from w208_requests")).rows[0].status,'Pending')
+await login(3);await count('requests',0)
+await login(4);await count('rosters',0)
+await login(1);await exec("update w208_requests set status='Approved';update w208_members set enabled=false where role='staff'")
+await login(2);await count('rosters',0);await count('requests',0)
+await exec('reset role;set role anon');await assert.rejects(count('rosters',1),/permission denied/)
+console.log('SQL tests passed')
