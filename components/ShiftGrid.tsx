@@ -1168,7 +1168,7 @@ const ShiftGrid: React.FC<Props> = ({
               </tr>
             )}
           </tbody>
-          <tfoot className={`border-t-2 ${theme === 'Night' ? 'border-slate-700' : 'border-slate-400'}`}>
+          <tfoot className={`no-print print:hidden border-t-2 ${theme === 'Night' ? 'border-slate-700' : 'border-slate-400'}`}>
              {/* Detailed Morning Shift Totals */}
              <tr className={`${SHIFT_DETAILS[ShiftType.Morning].bg} text-white print-total-row-M`}>
                 <td className={`sticky left-0 ${theme === 'Night' ? 'bg-slate-900' : 'bg-black/10'} z-10 p-1 border-r border-white/20 font-black text-[7px] uppercase print:static print-header-personnel`}>
