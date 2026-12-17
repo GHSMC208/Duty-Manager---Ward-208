@@ -396,7 +396,7 @@ export const ManpowerSummaryPrintModal: React.FC<ManpowerSummaryPrintModalProps>
                   <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl print:border-black/30">
                     <div className="text-[10px] font-black uppercase text-slate-500">Total Personnel</div>
                     <div className="text-xl font-black text-slate-900">{metrics.total}</div>
-                    <div className="text-[10px] text-slate-500 font-medium">100% Active Roster</div>
+                    <div className="text-[10px] text-slate-500 font-medium">100% Active Rota</div>
                   </div>
                   <div className="p-3 bg-indigo-50/60 border border-indigo-200 rounded-xl print:border-black/30">
                     <div className="text-[10px] font-black uppercase text-indigo-800 print:text-black">Senior Staff Nurses</div>
@@ -505,7 +505,7 @@ export const ManpowerSummaryPrintModal: React.FC<ManpowerSummaryPrintModalProps>
             {includeStaffDirectory && (
               <div className="space-y-4">
                 <h3 className="text-xs font-black uppercase tracking-wider text-slate-700 border-b border-slate-200 pb-1">
-                  3. Official Personnel Staff Roster ({filteredStaff.length} Records)
+                  3. Official Personnel Staff Rota ({filteredStaff.length} Records)
                 </h3>
 
                 {groupByWard ? (

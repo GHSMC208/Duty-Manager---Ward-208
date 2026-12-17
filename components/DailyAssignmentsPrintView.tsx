@@ -636,7 +636,7 @@ const DailyAssignmentsPrintView: React.FC<Props> = ({
             Daily Assignment Sheet (Print Layout)
           </h2>
           <p className="text-xs text-gray-500 font-medium">
-            Generate and print daily duty logs matching physical roster charts with sign-off cells
+            Generate and print daily duty logs matching physical rota charts with sign-off cells
           </p>
         </div>
         <div className="flex gap-2 w-full sm:w-auto">

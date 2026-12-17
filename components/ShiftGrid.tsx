@@ -1115,7 +1115,7 @@ const ShiftGrid: React.FC<Props> = ({
                           ${d.isContext ? 'opacity-30 grayscale' : ''}
                           ${!hideContextDays && dIdx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-gray-400') : ''}
                           ${isCP ? 'cursor-not-allowed opacity-90' : readOnly ? 'cursor-default' : 'cursor-pointer'}`}
-                        title={isSeqInvalid ? `⚠ Sequence Violation: ${seqVal.message}` : (isCP ? "Counterpart Duty (Mirrored)" : (readOnly ? "Protected Roster (View-Only) • Duty rota editing is authorized solely for Nurse Supervisors (NS)" : undefined))}
+                        title={isSeqInvalid ? `⚠ Sequence Violation: ${seqVal.message}` : (isCP ? "Counterpart Duty (Mirrored)" : (readOnly ? "Protected Rota (View-Only) • Duty rota editing is authorized solely for Nurse Supervisors (NS)" : undefined))}
                       >
                         <div className="flex items-center justify-center relative w-full h-full">
                           {shift === ShiftType.None ? '·' : displayValue}
@@ -1344,7 +1344,7 @@ const ShiftGrid: React.FC<Props> = ({
                 <div>
                   <h3 className="text-sm sm:text-base font-black tracking-tight">Select Staff to View in Table Grid</h3>
                   <p className="text-[11px] text-gray-500 font-medium">
-                    Choose individual staff members to isolate or highlight in the roster grid
+                    Choose individual staff members to isolate or highlight in the rota grid
                   </p>
                 </div>
               </div>

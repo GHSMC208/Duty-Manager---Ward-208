@@ -182,7 +182,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         name: u.name,
         email: u.email,
         role: 'nurse_supervisor',
-        detail: `Nurse Supervisor (NS) • ${ward.code} Roster Editor`,
+        detail: `Nurse Supervisor (NS) • ${ward.code} Rota Editor`,
         badge: 'Nurse Supervisor (NS)',
         color: 'bg-cyan-100 text-cyan-800 border-cyan-200',
         isDisabled: u.isDisabled

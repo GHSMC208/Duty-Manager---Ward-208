@@ -285,7 +285,7 @@ const Generator: React.FC<Props> = ({
                 className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500"
               />
               <p className="text-[11px] text-slate-500">
-                Cloud generation sends roster information to Google. Use the local solver for confidential data.
+                Cloud generation sends rota information to Google. Use the local solver for confidential data.
               </p>
             </div>
           )}
@@ -410,7 +410,7 @@ const Generator: React.FC<Props> = ({
                 onClick={onComplete}
                 className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl text-xs font-black uppercase tracking-wider transition flex items-center gap-1.5 shrink-0 cursor-pointer shadow-sm active:scale-95"
               >
-                <span>View Roster Schedule</span>
+                <span>View Rota Schedule</span>
                 <ArrowRight size={14} />
               </button>
             </div>

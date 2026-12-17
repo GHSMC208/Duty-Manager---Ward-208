@@ -959,7 +959,7 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.setAttribute('download', `duty_roster_${ward.code.replace(/\s+/g, '_')}_${config.month}_${config.year}.csv`);
+    link.setAttribute('download', `duty_rota_${ward.code.replace(/\s+/g, '_')}_${config.month}_${config.year}.csv`);
     link.click();
   };
 
@@ -1033,7 +1033,7 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
           <p className="text-xs text-slate-600 leading-relaxed">
             Your <strong>Head Nurse (HN)</strong> account for <strong>{ward.name}</strong> provides access to{' '}
             <strong>Ward Manpower &amp; NS Management</strong>, the <strong>Table Grid</strong>, and the <strong>On-Call List</strong>.
-            Editing staff records, shift rules, or generating rosters is restricted to the <strong>Nurse Supervisor (NS)</strong> or <strong>System Admin</strong>.
+            Editing staff records, shift rules, or generating rotas is restricted to the <strong>Nurse Supervisor (NS)</strong> or <strong>System Admin</strong>.
           </p>
           <div className="pt-2 flex flex-wrap justify-center gap-2.5">
             <button
@@ -1068,7 +1068,7 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
           </div>
           <h3 className="text-xl font-black text-slate-900">Supervisor Privilege Required</h3>
           <p className="text-xs text-slate-600 leading-relaxed">
-            You are currently signed in as a <strong>Staff Member ({currentUser.name})</strong>. Managing staff, shift constraints, ward settings, or generating AI rosters requires <strong>Nurse Supervisor (NS)</strong> or <strong>System Admin</strong> access.
+            You are currently signed in as a <strong>Staff Member ({currentUser.name})</strong>. Managing staff, shift constraints, ward settings, or generating AI rotas requires <strong>Nurse Supervisor (NS)</strong> or <strong>System Admin</strong> access.
           </p>
           <div className="pt-2 flex justify-center gap-3">
             <button
@@ -1231,7 +1231,7 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
   if (isCurrentUserAdmin) {
     visibleTabs = [
       { id: 'Users', icon: <Crown size={18} />, label: 'User Control' },
-      { id: 'Calendar', icon: <Table2 size={18} />, label: 'Roster Schedule' },
+      { id: 'Calendar', icon: <Table2 size={18} />, label: 'Rota Schedule' },
       { id: 'Generate', icon: <Sparkles size={18} />, label: 'AI Generator' },
       { id: 'Staff', icon: <ICONS.Users size={18} />, label: 'Staff Directory' },
       { id: 'Rules', icon: <ICONS.Settings size={18} />, label: 'Shift Rules' },
@@ -1239,7 +1239,7 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
     ];
   } else if (isCurrentUserNurseSupervisor) {
     visibleTabs = [
-      { id: 'Calendar', icon: <Table2 size={18} />, label: 'Roster Schedule' },
+      { id: 'Calendar', icon: <Table2 size={18} />, label: 'Rota Schedule' },
       { id: 'Generate', icon: <Sparkles size={18} />, label: 'AI Generator' },
       { id: 'Staff', icon: <ICONS.Users size={18} />, label: 'Staff Directory' },
       { id: 'Rules', icon: <ICONS.Settings size={18} />, label: 'Shift Rules' },
@@ -1254,7 +1254,7 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
   } else {
     visibleTabs = [
       { id: 'StaffPortal', icon: <UserCheck size={18} />, label: 'My Duty Card & Swaps' },
-      { id: 'Calendar', icon: <Table2 size={18} />, label: 'Ward Duty Roster' }
+      { id: 'Calendar', icon: <Table2 size={18} />, label: 'Ward Duty Rota' }
     ];
   }
 
@@ -1277,7 +1277,7 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
                 : ''
             }`}
           >
-            AI Staff Roster Manager
+            AI Staff Rota Manager
           </h1>
           <p className={`${theme === 'Night' ? 'text-slate-400' : 'text-gray-500'} font-medium flex flex-wrap items-center justify-center gap-2`}>
             <span className="px-2.5 py-0.5 bg-indigo-100 text-indigo-800 rounded-md text-xs font-mono font-black">

@@ -250,7 +250,7 @@ const StaffCardsView: React.FC<Props> = ({
             
             <div className="space-y-3">
               <div>
-                <label className="text-[9px] font-black text-gray-400 uppercase block mb-1">Roster Code (Top-Right)</label>
+                <label className="text-[9px] font-black text-gray-400 uppercase block mb-1">Rota Code (Top-Right)</label>
                 <input 
                   type="text"
                   maxLength={12}
@@ -397,7 +397,7 @@ const StaffCardsView: React.FC<Props> = ({
               </div>
               <div className="space-y-1">
                 <h4 className="font-black text-gray-800 text-sm">No Staff Selected</h4>
-                <p className="text-xs text-gray-400 max-w-sm">Please select at least one staff member from the left sidebar to generate their roster cards.</p>
+                <p className="text-xs text-gray-400 max-w-sm">Please select at least one staff member from the left sidebar to generate their rota cards.</p>
               </div>
               <button 
                 onClick={handleSelectAll}

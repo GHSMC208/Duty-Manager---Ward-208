@@ -376,7 +376,7 @@ export function Access({ account }: { account: any }) {
     setPendingConfirm({
       message:
         `Grant ${fields.role} access to ${fields.name} (${dest})? ` +
-        (fields.role === 'admin' ? 'Admins can manage every ward account and roster.' : ''),
+        (fields.role === 'admin' ? 'Admins can manage every ward account and rota.' : ''),
       confirmLabel: currentMode === 'new' ? 'Create user' : 'Grant access',
       runAction: async () => {
         await perform(async () => {
@@ -698,7 +698,7 @@ export function Access({ account }: { account: any }) {
         ))}
         {!filtered.length && <p className="text-sm text-slate-500">No matching members.</p>}
         <p className="text-xs text-slate-500">
-          Suspension blocks ward data access and preserves prior requests. Roster entries are managed separately in
+          Suspension blocks ward data access and preserves prior requests. Rota entries are managed separately in
           Staff Directory.
         </p>
       </section>
@@ -755,7 +755,7 @@ export function Requests({ members }: { members?: any[] }) {
         </p>
       )}
       {members ? (
-        <p className="text-sm text-slate-600">After approval, edit the roster and publish the revised month.</p>
+        <p className="text-sm text-slate-600">After approval, edit the rota and publish the revised month.</p>
       ) : (
         <form
           className="flex flex-wrap gap-2"

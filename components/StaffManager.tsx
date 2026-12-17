@@ -283,7 +283,7 @@ const StaffManager: React.FC<Props> = ({
         <div>
           <h2 className="text-2xl font-bold text-slate-900 tracking-tight">Staff</h2>
           <div className="flex flex-wrap items-center gap-2 text-sm text-slate-500 mt-0.5">
-            <span>{activeCount} active on roster</span>
+            <span>{activeCount} active on rota</span>
             <span>·</span>
             <span>{regularCount} regular</span>
             <span>·</span>
@@ -797,7 +797,7 @@ const StaffManager: React.FC<Props> = ({
                       ? 'No inactive staff members.'
                       : statusFilter === 'active'
                       ? 'No active staff members.'
-                      : 'No staff members on this roster yet. Click "+ Add staff" to add personnel.'}
+                      : 'No staff members on this rota yet. Click "+ Add staff" to add personnel.'}
                   </td>
                 </tr>
               )}

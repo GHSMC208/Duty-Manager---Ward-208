@@ -399,7 +399,7 @@ export const WardSettings: React.FC<WardSettingsProps> = ({
               className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition shadow-md cursor-pointer"
             >
               {isHeadNurse ? <Table2 size={15} /> : <Calendar size={15} />}
-              {isHeadNurse ? 'Table Grid' : 'Roster Schedule'}
+              {isHeadNurse ? 'Table Grid' : 'Rota Schedule'}
             </button>
           )}
           {onNavigateToOnCall && (
@@ -453,7 +453,7 @@ export const WardSettings: React.FC<WardSettingsProps> = ({
               </div>
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
-                  <h3 className="text-base font-black text-slate-900">{ward.code} Ward Manpower Roster</h3>
+                  <h3 className="text-base font-black text-slate-900">{ward.code} Ward Manpower Rota</h3>
                   <span className="px-2 py-0.5 text-[10px] font-black uppercase rounded bg-amber-50 text-amber-700 border border-amber-200">
                     Read-Only
                   </span>
@@ -633,7 +633,7 @@ export const WardSettings: React.FC<WardSettingsProps> = ({
               <h3 className="text-base font-black text-slate-900">Ward Profile &amp; Identity</h3>
               <p className="text-xs text-slate-500">
                 {canManage
-                  ? 'Used on duty rosters, print sheets, staff cards, and CSV exports'
+                  ? 'Used on duty rotas, print sheets, staff cards, and CSV exports'
                   : 'Read-only ward profile overview'}
               </p>
             </div>
@@ -756,7 +756,7 @@ export const WardSettings: React.FC<WardSettingsProps> = ({
                   <UserCheck size={15} className="text-emerald-600" />
                   <span>Staff Nurses (SN) &amp; MSAs</span>
                 </div>
-                <span className="font-mono font-bold text-emerald-800">{stats.total} on roster</span>
+                <span className="font-mono font-bold text-emerald-800">{stats.total} on rota</span>
               </div>
             </div>
           </div>
@@ -882,7 +882,7 @@ export const WardSettings: React.FC<WardSettingsProps> = ({
           <div className="space-y-3">
             <h4 className="text-[11px] font-black uppercase tracking-wider text-cyan-700 flex items-center gap-1.5">
               <Activity size={14} />
-              Nurse Supervisors — Shift &amp; Roster Leaders ({nurseSupervisors.length})
+              Nurse Supervisors — Shift &amp; Rota Leaders ({nurseSupervisors.length})
             </h4>
             <div className="grid grid-cols-1 gap-3">
               {nurseSupervisors.map(ns => (
@@ -1001,12 +1001,12 @@ export const WardSettings: React.FC<WardSettingsProps> = ({
                     onChange={(e) => setFormRole(e.target.value as 'head_nurse' | 'nurse_supervisor')}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 outline-none focus:ring-2 focus:ring-indigo-500"
                   >
-                    <option value="nurse_supervisor">Nurse Supervisor (NS — Shift &amp; Roster Editor)</option>
+                    <option value="nurse_supervisor">Nurse Supervisor (NS — Shift &amp; Rota Editor)</option>
                     <option value="head_nurse">Head Nurse (HN — Ward In-Charge)</option>
                   </select>
                 ) : (
                   <div className="w-full px-3 py-2 bg-cyan-50 border border-cyan-200 rounded-xl text-xs font-black text-cyan-900">
-                    Nurse Supervisor (NS — Shift &amp; Roster Editor)
+                    Nurse Supervisor (NS — Shift &amp; Rota Editor)
                   </div>
                 )}
               </div>

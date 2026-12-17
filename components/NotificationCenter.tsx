@@ -345,7 +345,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                                   className="flex-1 py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl font-black text-xs uppercase tracking-wider transition shadow-md flex items-center justify-center gap-2"
                                 >
                                   <ShieldCheck size={16} />
-                                  Approve & Automatically Update Duty Roster
+                                  Approve & Automatically Update Duty Rota
                                 </button>
 
                                 <button

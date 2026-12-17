@@ -250,7 +250,7 @@ const ManualEntry: React.FC<Props> = ({
               ) : (
                 <>
                   <p>
-                    You are about to reset all duty shifts for the entire month of <strong className="text-slate-900">{config.month} {config.year}</strong> (Days 1 to {currentMonthDays.length}) for the current ward roster.
+                    You are about to reset all duty shifts for the entire month of <strong className="text-slate-900">{config.month} {config.year}</strong> (Days 1 to {currentMonthDays.length}) for the current ward rota.
                   </p>
                   <p className="text-rose-800 font-medium">
                     Currently assigned: <strong>{currentMonthAssignmentsCount}</strong> shift entries in this month.

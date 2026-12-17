@@ -336,7 +336,7 @@ const OnCallPrintView: React.FC<Props> = ({
   // Formatted string for clipboard copy
   const handleCopyCombinedList = () => {
     let text = `========================================================\n`;
-    text += `${config.wardName || activeWard?.name || 'Ward'} - ON-CALL DUTY ROSTER\n`;
+    text += `${config.wardName || activeWard?.name || 'Ward'} - ON-CALL DUTY ROTA\n`;
     text += `${config.month} ${config.year}\n`;
     text += `========================================================\n\n`;
 
@@ -463,17 +463,17 @@ const OnCallPrintView: React.FC<Props> = ({
               className="flex items-center gap-1.5 text-xs font-black text-gray-500 hover:text-gray-800 transition uppercase mb-1.5"
             >
               <ICONS.ChevronLeft size={14} />
-              Back to Roster
+              Back to Rota
             </button>
           )}
           <h2 className="text-xl font-black flex items-center gap-2 text-gray-900">
             <span className="p-1.5 bg-amber-500 text-white rounded-xl flex items-center justify-center shadow-sm">
               <ICONS.Users size={16} />
             </span>
-            On-Call Duty Roster &amp; Print View
+            On-Call Duty Rota &amp; Print View
           </h2>
           <p className="text-xs text-gray-500 font-medium mt-0.5">
-            Configure, combine, and export the official standby &amp; on-call roster
+            Configure, combine, and export the official standby &amp; on-call rota
           </p>
         </div>
       </div>
@@ -803,7 +803,7 @@ const OnCallPrintView: React.FC<Props> = ({
             <div className="flex items-center gap-2">
               <h1 className={`text-xl sm:text-2xl font-black uppercase tracking-wider ${themeStyles.accentText}`}>
                 {config.wardName ? `${config.wardName} ` : ''}
-                {isCombinedMode ? 'Combined On-Call Duty Roster' : 'On-Call Duty Roster'}
+                {isCombinedMode ? 'Combined On-Call Duty Rota' : 'On-Call Duty Rota'}
               </h1>
               <span className={`text-[10px] px-2 py-0.5 rounded-full font-black uppercase border ${
                 isCombinedMode ? 'bg-amber-100 text-amber-900 border-amber-300' : 'bg-blue-100 text-blue-900 border-blue-300'

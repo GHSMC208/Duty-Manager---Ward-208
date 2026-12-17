@@ -251,7 +251,7 @@ const RulesManager: React.FC<Props> = ({ config, onUpdate, staff, assignments })
               }`} />
               <p className="text-sm font-bold text-gray-700">
                 {smartAnalysis.status === 'critical' 
-                  ? `Insufficient Staff: You are ${smartAnalysis.minStaffNeeded - staff.length} short. Roster generation may fail.` 
+                  ? `Insufficient Staff: You are ${smartAnalysis.minStaffNeeded - staff.length} short. Rota generation may fail.` 
                   : smartAnalysis.status === 'warning'
                   ? `Borderline Coverage: Minimum requirements met, but only ${smartAnalysis.maxLeaveAllowed} person can safely take leave.`
                   : `Optimal Staffing: You can afford to have up to ${smartAnalysis.maxLeaveAllowed} staff members on leave.`}
@@ -292,7 +292,7 @@ const RulesManager: React.FC<Props> = ({ config, onUpdate, staff, assignments })
           <div className="bg-white p-6 rounded-2xl border border-gray-200 shadow-sm space-y-6">
             <h3 className="font-bold text-gray-800 flex items-center gap-2">
               <ICONS.CalendarIcon size={18} className="text-blue-500" />
-              Roster Details &amp; Ward
+              Rota Details &amp; Ward
             </h3>
             <div className="space-y-4">
               <div>
@@ -453,7 +453,7 @@ const RulesManager: React.FC<Props> = ({ config, onUpdate, staff, assignments })
           </div>
           <div>
             <h3 className="text-xl font-black uppercase tracking-widest">Advanced Rule Engine ({isHAActive ? 'MSA Staff' : 'Regular Staff'})</h3>
-            <p className="text-xs text-slate-400 font-medium">Constraints and sequence rules enforced across all roster generators</p>
+            <p className="text-xs text-slate-400 font-medium">Constraints and sequence rules enforced across all rota generators</p>
           </div>
         </div>
 

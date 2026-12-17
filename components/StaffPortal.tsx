@@ -367,7 +367,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
   // Download iCalendar file (.ics)
   const handleDownloadICS = () => {
     if (!currentStaff) return;
-    let icsContent = "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//AI Staff Roster Manager//Duty Card//EN\nCALSCALE:GREGORIAN\nMETHOD:PUBLISH\n";
+    let icsContent = "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//AI Staff Rota Manager//Duty Card//EN\nCALSCALE:GREGORIAN\nMETHOD:PUBLISH\n";
 
     staffAssignments.forEach(a => {
       if (!a.shift || a.shift === ShiftType.None || a.shift === ShiftType.Off) return;
@@ -529,7 +529,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
     }
 
     setExchangeLogs(prev => prev.filter(l => l.id !== logId));
-    alert("Duty exchange reverted! Original shift assignments restored on roster.");
+    alert("Duty exchange reverted! Original shift assignments restored on rota.");
   };
 
   // Helper for shift timing description
@@ -576,7 +576,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
           </div>
           
           <p className="text-xs text-slate-300 leading-relaxed max-w-lg">
-            Sign in with your registered hospital email address to view your personal duty schedule card, monthly shift details, print your roster, and submit shift preferences.
+            Sign in with your registered hospital email address to view your personal duty schedule card, monthly shift details, print your rota, and submit shift preferences.
           </p>
         </div>
 
@@ -781,7 +781,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
           </div>
           <div>
             <span className="text-[10px] font-black uppercase text-indigo-600 tracking-wider block">
-              Duty Roster Viewing Period
+              Duty Rota Viewing Period
             </span>
             <h3 className="text-sm font-black text-slate-800 flex items-center gap-2">
               <span>{activeDisplayMonthInfo.month} {activeDisplayMonthInfo.year}</span>
@@ -863,10 +863,10 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
               </div>
               <div>
                 <span className="text-[10px] font-black uppercase tracking-widest text-amber-800 bg-amber-200/80 px-2.5 py-0.5 rounded-full border border-amber-300">
-                  Hospital Policy • Roster Release Protocol
+                  Hospital Policy • Rota Release Protocol
                 </span>
                 <h3 className="text-base font-black text-amber-950 mt-1">
-                  Next Month ({nextMonthInfo.month} {nextMonthInfo.year}) Duty Roster Release Notice
+                  Next Month ({nextMonthInfo.month} {nextMonthInfo.year}) Duty Rota Release Notice
                 </h3>
               </div>
             </div>
@@ -929,7 +929,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
           <div className="flex items-center gap-2">
             <CheckCircle2 size={18} className="text-emerald-600 shrink-0" />
             <span>
-              <strong>Next Month Duty Roster ({nextMonthInfo.month} {nextMonthInfo.year}) Unlocked & Deployed:</strong> All regular staff and Medical Service Aids (MSA) can now view their own next month duty schedule (Specified Deployment Date: {specifiedDeployDate}).
+              <strong>Next Month Duty Rota ({nextMonthInfo.month} {nextMonthInfo.year}) Unlocked & Deployed:</strong> All regular staff and Medical Service Aids (MSA) can now view their own next month duty schedule (Specified Deployment Date: {specifiedDeployDate}).
             </span>
           </div>
           <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
@@ -1265,7 +1265,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-slate-100 pb-5">
                   <div>
                     <span className="text-[10px] font-black uppercase tracking-widest text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-full border border-indigo-100">
-                      Staff Roster Privilege Portal
+                      Staff Rota Privilege Portal
                     </span>
                     <h3 className="text-xl font-black text-slate-900 mt-2 flex items-center gap-2">
                       <Send size={22} className="text-indigo-600" />
@@ -1294,10 +1294,10 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
                       </div>
                       <div>
                         <span className="text-[10px] font-black uppercase text-indigo-600 tracking-wider">
-                          Target Roster Month
+                          Target Rota Month
                         </span>
                         <h4 className="text-sm font-black text-indigo-950">
-                          {targetMonthDetails.month} {targetMonthDetails.year} (Advance Next Month Roster Requests)
+                          {targetMonthDetails.month} {targetMonthDetails.year} (Advance Next Month Rota Requests)
                         </h4>
                       </div>
                     </div>
@@ -1448,7 +1448,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
 
                     <div>
                       <label className="block text-xs font-black text-slate-700 uppercase mb-1">
-                        Note / Reason for Roster Manager
+                        Note / Reason for Rota Manager
                       </label>
                       <input
                         type="text"
@@ -1527,7 +1527,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
                               </td>
                               <td className="py-3 px-4">
                                 <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200 flex items-center gap-1 w-fit">
-                                  <CheckCircle2 size={10} /> Active Roster Request
+                                  <CheckCircle2 size={10} /> Active Rota Request
                                 </span>
                               </td>
                               <td className="py-3 px-4 text-right">
@@ -1558,7 +1558,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
               <div className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200 shadow-sm space-y-6">
                 <div className="border-b border-slate-100 pb-5">
                   <span className="text-[10px] font-black uppercase tracking-widest text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-full border border-indigo-100">
-                    Current Active Roster ({config.month} {config.year})
+                    Current Active Rota ({config.month} {config.year})
                   </span>
                   <h3 className="text-xl font-black text-slate-900 mt-2 flex items-center gap-2">
                     <HeartHandshake size={22} className="text-indigo-600" />
@@ -1722,7 +1722,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
                     className="w-full py-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl font-black text-xs uppercase tracking-wider transition-all shadow-lg shadow-indigo-600/20 flex items-center justify-center gap-2"
                   >
                     <HeartHandshake size={18} />
-                    Execute Duty Exchange & Update Roster
+                    Execute Duty Exchange & Update Rota
                   </button>
                 </form>
               </div>

@@ -191,7 +191,7 @@ function Staff() {
   }
 
   useEffect(() => {
-    load().catch((e: any) => setError(e?.message || 'Unable to load published roster.'));
+    load().catch((e: any) => setError(e?.message || 'Unable to load published rota.'));
   }, []);
 
   const roster = months[idx];
