@@ -76,8 +76,18 @@ export function Password({ recovery = false }: { recovery?: boolean }) {
         window.history.replaceState(null, '', window.location.pathname);
       }
 
-      await run(client.auth.updateUser({ password: pw }));
-      setSuccess('Password updated.');
+      let keptSame = false;
+      try {
+        await run(client.auth.updateUser({ password: pw }));
+      } catch (updateErr: any) {
+        const msgText = String(updateErr?.message || '');
+        if (/different from the old password|same password|same_password/i.test(msgText)) {
+          keptSame = true;
+        } else {
+          throw updateErr;
+        }
+      }
+      setSuccess(keptSame ? 'Current password kept.' : 'Password updated.');
       setTimeout(() => {
         if (recovery) {
           logout();
@@ -116,6 +126,9 @@ export function Password({ recovery = false }: { recovery?: boolean }) {
     <div className="fixed inset-0 bg-slate-900/80 grid place-items-center p-4 z-[99999]">
       <form className={card + ' w-full max-w-sm'} onSubmit={save}>
         <h2 className="font-bold text-lg">Set your Ward 208 password</h2>
+        <p className="text-xs text-slate-500">
+          Enter a new password (6–72 characters), or re-enter your current password to keep it.
+        </p>
         {(['password', 'again'] as const).map((n, i) => (
           <input
             key={n}
@@ -447,6 +460,15 @@ export function Access({ account }: { account: any }) {
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
+  const [passwordUserId, setPasswordUserId] = useState<string | null>(null);
+  const [newPass, setNewPass] = useState('');
+  const [confirmPass, setConfirmPass] = useState('');
+
+  function closePasswordEditor() {
+    setPasswordUserId(null);
+    setNewPass('');
+    setConfirmPass('');
+  }
 
   async function load() {
     const client = requireDb();
@@ -534,6 +556,31 @@ export function Access({ account }: { account: any }) {
           await run(client.from('w208_members').update(patch).eq('id', m.id).select().single());
           setRenamingId(null);
           return 'Ward access updated.';
+        });
+      }
+    });
+  }
+
+  function requestSetPassword(m: any, e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    msg('');
+    if (newPass.length < 6 || newPass.length > 72) {
+      msg('Password must be between 6 and 72 characters.');
+      return;
+    }
+    if (newPass !== confirmPass) {
+      msg('Passwords must match.');
+      return;
+    }
+    const passwordToSet = newPass;
+    setPendingConfirm({
+      message: `Set password for ${m.name} (${emails[m.id] || m.id})? This replaces their login password immediately (reusing a previous password is allowed).`,
+      confirmLabel: 'Set password',
+      runAction: async () => {
+        await perform(async () => {
+          await adminCall({ action: 'set_password', id: m.id, password: passwordToSet });
+          closePasswordEditor();
+          return `Password updated for ${m.name}.${m.id !== account?.id ? ' Share it privately with the user.' : ''}`;
         });
       }
     });
@@ -705,109 +752,185 @@ export function Access({ account }: { account: any }) {
         />
 
         {filtered.map(m => (
-          <div className="flex flex-wrap items-center gap-3 border-t pt-4" key={m.id}>
-            <div className="flex-1 min-w-48 break-words">
-              {renamingId === m.id ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    className={field + ' text-sm'}
-                    maxLength={100}
-                    value={renameDraft}
-                    onChange={e => setRenameDraft(e.target.value)}
-                    placeholder="New display name"
-                  />
+          <div className="border-t pt-4 space-y-3" key={m.id}>
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex-1 min-w-48 break-words">
+                {renamingId === m.id ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      className={field + ' text-sm'}
+                      maxLength={100}
+                      value={renameDraft}
+                      onChange={e => setRenameDraft(e.target.value)}
+                      placeholder="New display name"
+                    />
+                    <button
+                      type="button"
+                      disabled={busy}
+                      className={button}
+                      onClick={() => {
+                        const trimmed = renameDraft.trim();
+                        if (trimmed && trimmed !== m.name && trimmed.length <= 100) {
+                          requestUpdate(m, { name: trimmed });
+                        } else {
+                          setRenamingId(null);
+                        }
+                      }}
+                    >
+                      Save
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      className={minor}
+                      onClick={() => setRenamingId(null)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <strong>
+                      {m.name} {m.id === account?.id ? '(you)' : ''}
+                    </strong>
+                    <div className="text-sm text-slate-500">{emails[m.id] || m.id}</div>
+                  </>
+                )}
+              </div>
+              <span className="text-sm font-semibold capitalize">{m.role}</span>
+              <span className={m.enabled ? 'text-teal-700 font-medium text-sm' : 'text-red-700 font-medium text-sm'}>
+                {m.enabled ? 'Active' : 'Suspended'}
+              </span>
+              {m.id !== account?.id && (
+                <>
                   <button
                     type="button"
                     disabled={busy}
-                    className={button}
+                    className={minor}
                     onClick={() => {
-                      const trimmed = renameDraft.trim();
-                      if (trimmed && trimmed !== m.name && trimmed.length <= 100) {
-                        requestUpdate(m, { name: trimmed });
-                      } else {
-                        setRenamingId(null);
-                      }
+                      closePasswordEditor();
+                      setRenamingId(m.id);
+                      setRenameDraft(m.name);
                     }}
                   >
-                    Save
+                    Rename
                   </button>
                   <button
                     type="button"
                     disabled={busy}
                     className={minor}
-                    onClick={() => setRenamingId(null)}
+                    onClick={() => requestUpdate(m, { role: m.role === 'admin' ? 'staff' : 'admin' })}
                   >
-                    Cancel
+                    Make {m.role === 'admin' ? 'staff' : 'admin'}
                   </button>
-                </div>
-              ) : (
-                <>
-                  <strong>
-                    {m.name} {m.id === account?.id ? '(you)' : ''}
-                  </strong>
-                  <div className="text-sm text-slate-500">{emails[m.id] || m.id}</div>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className={minor}
+                    onClick={() => requestUpdate(m, { enabled: !m.enabled })}
+                  >
+                    {m.enabled ? 'Suspend' : 'Restore'}
+                  </button>
                 </>
               )}
-            </div>
-            <span className="text-sm font-semibold capitalize">{m.role}</span>
-            <span className={m.enabled ? 'text-teal-700 font-medium text-sm' : 'text-red-700 font-medium text-sm'}>
-              {m.enabled ? 'Active' : 'Suspended'}
-            </span>
-            {m.id !== account?.id && (
-              <>
-                <button
-                  type="button"
-                  disabled={busy}
-                  className={minor}
-                  onClick={() => {
-                    setRenamingId(m.id);
-                    setRenameDraft(m.name);
-                  }}
-                >
-                  Rename
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  className={minor}
-                  onClick={() => requestUpdate(m, { role: m.role === 'admin' ? 'staff' : 'admin' })}
-                >
-                  Make {m.role === 'admin' ? 'staff' : 'admin'}
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  className={minor}
-                  onClick={() => requestUpdate(m, { enabled: !m.enabled })}
-                >
-                  {m.enabled ? 'Suspend' : 'Restore'}
-                </button>
-              </>
-            )}
-            {emails[m.id] && m.enabled && (
               <button
                 type="button"
                 disabled={busy}
                 className={minor}
                 onClick={() => {
-                  const email = emails[m.id];
-                  setPendingConfirm({
-                    message: `Send password reset email to ${email}?`,
-                    confirmLabel: 'Send reset link',
-                    runAction: async () => {
-                      await perform(async () => {
-                        const client = requireDb();
-                        await run(
-                          client.auth.resetPasswordForEmail(email, { redirectTo: PASSWORD_RESET_REDIRECT_URL })
-                        );
-                        return 'Reset requested. Check the email inbox and spam folder.';
-                      });
-                    }
-                  });
+                  setRenamingId(null);
+                  setPendingConfirm(null);
+                  msg('');
+                  if (passwordUserId === m.id) {
+                    closePasswordEditor();
+                  } else {
+                    setPasswordUserId(m.id);
+                    setNewPass('');
+                    setConfirmPass('');
+                  }
                 }}
               >
-                Send reset link
+                Set password
               </button>
+              {emails[m.id] && m.enabled && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  className={minor}
+                  onClick={() => {
+                    const email = emails[m.id];
+                    setPendingConfirm({
+                      message: `Send password reset email to ${email}?`,
+                      confirmLabel: 'Send reset link',
+                      runAction: async () => {
+                        await perform(async () => {
+                          const client = requireDb();
+                          await run(
+                            client.auth.resetPasswordForEmail(email, { redirectTo: PASSWORD_RESET_REDIRECT_URL })
+                          );
+                          return 'Reset requested. Check the email inbox and spam folder.';
+                        });
+                      }
+                    });
+                  }}
+                >
+                  Send reset link
+                </button>
+              )}
+            </div>
+
+            {passwordUserId === m.id && (
+              <form
+                onSubmit={e => requestSetPassword(m, e)}
+                className="bg-slate-50 border rounded-xl p-3 flex flex-wrap items-end gap-3 text-sm"
+              >
+                <label className="flex-1 min-w-44">
+                  <span className="block text-xs font-semibold text-slate-600 mb-1">
+                    New password (6–72 characters)
+                  </span>
+                  <input
+                    required
+                    type="password"
+                    minLength={6}
+                    maxLength={72}
+                    autoComplete="new-password"
+                    value={newPass}
+                    onChange={e => setNewPass(e.target.value)}
+                    placeholder="Enter new or existing password"
+                    className={field + ' w-full'}
+                  />
+                </label>
+                <label className="flex-1 min-w-44">
+                  <span className="block text-xs font-semibold text-slate-600 mb-1">Repeat password</span>
+                  <input
+                    required
+                    type="password"
+                    minLength={6}
+                    maxLength={72}
+                    autoComplete="new-password"
+                    value={confirmPass}
+                    onChange={e => setConfirmPass(e.target.value)}
+                    placeholder="Repeat password"
+                    className={field + ' w-full'}
+                  />
+                </label>
+                <div className="flex gap-2">
+                  <button type="submit" disabled={busy} className={button}>
+                    Save password
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className={minor}
+                    onClick={() => {
+                      closePasswordEditor();
+                      setPendingConfirm(null);
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
             )}
           </div>
         ))}

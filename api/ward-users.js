@@ -1,5 +1,7 @@
 import {createClient} from '@supabase/supabase-js'
 
+const UUID_RE=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 // Vercel Node function. Never import from the browser bundle.
 export function makeHandler(factory,env){
  return async function handler(req,res){
@@ -17,7 +19,7 @@ export function makeHandler(factory,env){
    const actor=auth.user.id
    const {data:me}=await db.from('w208_members').select('role,enabled').eq('id',actor).maybeSingle()
    if(!me?.enabled||me.role!=='admin')return fail(403,'Active ward administrator required.')
-   const {action,name,email,password,role}=req.body||{}
+   const {action,id:targetId,name,email,password,role}=req.body||{}
    const admin=db.auth.admin
    if(action==='list'){
     const {data:members,error}=await db.from('w208_members').select('id')
@@ -30,6 +32,17 @@ export function makeHandler(factory,env){
      if(!data.nextPage)break
     }
     return res.status(200).json({emails})
+   }
+   if(action==='set_password'){
+    if(typeof targetId!=='string'||!UUID_RE.test(targetId)||typeof password!=='string'||password.length<6||password.length>72){
+     return fail(400,'Check the account ID and password (6–72 characters).')
+    }
+    const {data:target,error:targetErr}=await db.from('w208_members').select('id').eq('id',targetId).maybeSingle()
+    if(targetErr)return fail(502,'Unable to verify ward membership.')
+    if(!target)return fail(404,'Ward member not found.')
+    const {error:updateErr}=await admin.updateUserById(targetId,{password})
+    if(updateErr)return fail(400,'Could not update password. Check the project password rules.')
+    return res.status(200).json({id:targetId})
    }
    if(action!=='create'||typeof name!=='string'||!name.trim()||name.length>100||
     typeof email!=='string'||email.length>254||!/^\S+@[^@\s]+\.[^@\s]+$/.test(email)||
