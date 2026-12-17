@@ -1,12 +1,15 @@
 /// <reference types="vite/client" />
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
-const { VITE_SUPABASE_URL: url, VITE_SUPABASE_PUBLISHABLE_KEY: key } = import.meta.env;
+const { VITE_SUPABASE_URL: url, VITE_SUPABASE_PUBLISHABLE_KEY: key, VITE_APP_URL: configuredAppUrl } = import.meta.env;
+
+export const PASSWORD_RESET_REDIRECT_URL =
+  ((configuredAppUrl && configuredAppUrl.trim()) || 'https://duty-manager-ward-208.vercel.app').replace(/\/+$/, '') + '/';
 
 export const db: SupabaseClient | null =
   url && key
     ? createClient(url, key, {
-        auth: { persistSession: false, detectSessionInUrl: false }
+        auth: { persistSession: false, detectSessionInUrl: false, flowType: 'implicit' }
       })
     : null;
 

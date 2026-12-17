@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import React, { useState, useEffect } from 'react';
 import App from './App';
-import { db, requireDb, run, logout } from './lib/cloudClient';
+import { db, requireDb, run, logout, PASSWORD_RESET_REDIRECT_URL } from './lib/cloudClient';
 import { Password, Requests } from './components/CloudControls';
 
 const button =
@@ -10,18 +10,39 @@ const field = 'border rounded-lg p-2 text-slate-900 bg-white min-w-0';
 const card = 'bg-white text-slate-800 border rounded-2xl p-5 space-y-4 shadow-sm';
 
 function isRecoveryFlow(): boolean {
-  const hashType = new URLSearchParams(window.location.hash.slice(1)).get('type');
-  const queryType = new URLSearchParams(window.location.search).get('type');
-  return hashType === 'recovery' || queryType === 'recovery';
+  const hashParams = new URLSearchParams(window.location.hash.slice(1));
+  const queryParams = new URLSearchParams(window.location.search);
+  return (
+    hashParams.get('type') === 'recovery' ||
+    queryParams.get('type') === 'recovery' ||
+    Boolean(queryParams.get('code'))
+  );
+}
+
+function readAuthUrlError(): string {
+  const hashParams = new URLSearchParams(window.location.hash.slice(1));
+  const queryParams = new URLSearchParams(window.location.search);
+  const rawError =
+    hashParams.get('error_description') ||
+    queryParams.get('error_description') ||
+    hashParams.get('error') ||
+    queryParams.get('error');
+  return rawError ? rawError.replace(/\+/g, ' ') : '';
 }
 
 export default function Cloud() {
   const [session, set] = useState<any>();
-  const [message, msg] = useState('');
+  const [message, msg] = useState(() => readAuthUrlError());
   const [notice, setNotice] = useState('');
   const [busy, wait] = useState(false);
   const [forgotMode, setForgotMode] = useState(false);
   const [emailInput, setEmailInput] = useState('');
+
+  useEffect(() => {
+    if (readAuthUrlError()) {
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+  }, []);
 
   useEffect(() => {
     if (!db) return;
@@ -69,7 +90,7 @@ export default function Cloud() {
     setNotice('');
     try {
       const client = requireDb();
-      await run(client.auth.resetPasswordForEmail(cleanEmail, { redirectTo: window.location.origin }));
+      await run(client.auth.resetPasswordForEmail(cleanEmail, { redirectTo: PASSWORD_RESET_REDIRECT_URL }));
       setNotice('If an account exists for that email, a password reset link has been sent. Check your inbox and spam folder.');
     } catch (err: any) {
       msg(err?.message || 'Unable to send password reset email. Please try again.');

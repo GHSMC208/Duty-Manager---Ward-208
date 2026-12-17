@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { MONTHS } from '../constants';
 import type { StaffMember, Assignment, RosterConfig } from '../types';
-import { requireDb, run, logout } from '../lib/cloudClient';
+import { requireDb, run, logout, PASSWORD_RESET_REDIRECT_URL } from '../lib/cloudClient';
 
 const button =
   'rounded-lg bg-teal-700 px-4 py-2 text-sm font-bold text-white hover:bg-teal-800 disabled:opacity-50 cursor-pointer';
@@ -62,11 +62,14 @@ export function Password({ recovery = false }: { recovery?: boolean }) {
         const accessToken = hashParams.get('access_token');
         const refreshToken = hashParams.get('refresh_token');
         const tokenHash = queryParams.get('token_hash');
+        const code = queryParams.get('code');
 
         if (accessToken && refreshToken) {
           await run(client.auth.setSession({ access_token: accessToken, refresh_token: refreshToken }));
         } else if (tokenHash) {
           await run(client.auth.verifyOtp({ token_hash: tokenHash, type: 'recovery' }));
+        } else if (code) {
+          await run(client.auth.exchangeCodeForSession(code));
         } else {
           throw new Error('This password reset link is invalid or has expired. Request a new reset email.');
         }
@@ -795,7 +798,7 @@ export function Access({ account }: { account: any }) {
                       await perform(async () => {
                         const client = requireDb();
                         await run(
-                          client.auth.resetPasswordForEmail(email, { redirectTo: window.location.origin })
+                          client.auth.resetPasswordForEmail(email, { redirectTo: PASSWORD_RESET_REDIRECT_URL })
                         );
                         return 'Reset requested. Check the email inbox and spam folder.';
                       });
