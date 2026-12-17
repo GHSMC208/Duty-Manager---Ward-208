@@ -158,22 +158,41 @@ export function Controls({
   data,
   revision,
   shifts,
-  restore
+  restore,
+  flushRef
 }: {
   data: { staff: StaffMember[]; config: RosterConfig; assignments: Assignment[]; ward: any; users: any[] };
   revision: number;
   shifts: Assignment[];
   restore: (s: StaffMember[]) => void;
+  flushRef?: React.MutableRefObject<(() => Promise<boolean>) | null>;
 }) {
+  const serialized = JSON.stringify(data);
   const [rev, change] = useState(revision);
   const [busy, wait] = useState(false);
-  const [saved, mark] = useState(revision ? JSON.stringify(data) : '');
+  const [saved, mark] = useState(serialized);
   const [status, msg] = useState('');
+  const [isError, setIsError] = useState(false);
   const [pendingAction, setPendingAction] = useState<null | { type: 'publish' } | { type: 'migrate'; list: StaffMember[] }>(null);
 
-  const serialized = JSON.stringify(data);
   const dirty = serialized !== saved;
   const month = data.config.year + '-' + String(MONTHS.indexOf(data.config.month) + 1).padStart(2, '0');
+
+  // Refs keep latest state accessible to serialized async saves and pre-logout flush
+  const revRef = React.useRef(revision);
+  const dataRef = React.useRef(data);
+  const shiftsRef = React.useRef(shifts);
+  const serializedRef = React.useRef(serialized);
+  const savedRef = React.useRef(saved);
+  const inFlightRef = React.useRef<Promise<boolean> | null>(null);
+  const queuedSaveRef = React.useRef(false);
+  const autoSavePausedRef = React.useRef(false);
+  const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  dataRef.current = data;
+  shiftsRef.current = shifts;
+  serializedRef.current = serialized;
+  savedRef.current = saved;
 
   useEffect(() => {
     if (!dirty) return;
@@ -185,41 +204,133 @@ export function Controls({
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
 
-  async function save(publish: boolean) {
-    wait(true);
-    msg('');
-    setPendingAction(null);
-    try {
-      const client = requireDb();
-      const rows = data.staff
-        .filter(s => !s.isInactive)
-        .map(s => ({
-          name: s.name,
-          days: Object.fromEntries(
-            shifts
-              .filter(a => a.staffId === s.id && a.date.startsWith(month + '-'))
-              .map(a => [a.date.slice(-2), a.shift])
-          )
-        }));
-      if (publish && !rows.some(r => Object.keys(r.days).length)) {
-        throw new Error('No duties to publish for this month.');
-      }
-      const next = await run(
-        client.rpc('w208_save', {
-          expected: rev,
-          payload: data,
-          period: publish ? month : null,
-          snapshot: publish ? rows : null
-        })
-      );
-      change(next);
-      mark(serialized);
-      msg(publish ? 'Published ' + month : 'Draft saved');
-    } catch (e: any) {
-      msg(e?.message || 'Connection failed. Please try again.');
-    } finally {
-      wait(false);
+  const executeSave = React.useCallback(async (publish: boolean, isAuto = false): Promise<boolean> => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
     }
+
+    if (inFlightRef.current) {
+      if (!publish) {
+        queuedSaveRef.current = true;
+        return inFlightRef.current;
+      }
+      await inFlightRef.current;
+    }
+
+    const runSave = async (): Promise<boolean> => {
+      const snapData = dataRef.current;
+      const snapSerialized = serializedRef.current;
+      const snapShifts = shiftsRef.current;
+      const snapMonth =
+        snapData.config.year + '-' + String(MONTHS.indexOf(snapData.config.month) + 1).padStart(2, '0');
+
+      if (!publish && isAuto && snapSerialized === savedRef.current) {
+        return true;
+      }
+
+      wait(true);
+      setIsError(false);
+      if (!isAuto) msg('');
+      setPendingAction(null);
+
+      try {
+        const client = requireDb();
+        const rows = snapData.staff
+          .filter(s => !s.isInactive)
+          .map(s => ({
+            name: s.name,
+            days: Object.fromEntries(
+              snapShifts
+                .filter(a => a.staffId === s.id && a.date.startsWith(snapMonth + '-'))
+                .map(a => [a.date.slice(-2), a.shift])
+            )
+          }));
+        if (publish && !rows.some(r => Object.keys(r.days).length)) {
+          throw new Error('No duties to publish for this month.');
+        }
+        const next = await run(
+          client.rpc('w208_save', {
+            expected: revRef.current,
+            payload: snapData,
+            period: publish ? snapMonth : null,
+            snapshot: publish ? rows : null
+          })
+        );
+        revRef.current = next;
+        savedRef.current = snapSerialized;
+        autoSavePausedRef.current = false;
+        change(next);
+        mark(snapSerialized);
+        msg(publish ? 'Published ' + snapMonth : isAuto ? 'Auto-saved' : 'Draft saved');
+        return true;
+      } catch (e: any) {
+        const errMsg = e?.message || 'Connection failed. Please try again.';
+        setIsError(true);
+        msg(errMsg);
+        if (isAuto) {
+          autoSavePausedRef.current = true;
+        }
+        return false;
+      } finally {
+        wait(false);
+        inFlightRef.current = null;
+        if (queuedSaveRef.current && !autoSavePausedRef.current) {
+          queuedSaveRef.current = false;
+          if (serializedRef.current !== savedRef.current) {
+            void executeSave(false, true);
+          }
+        } else {
+          queuedSaveRef.current = false;
+        }
+      }
+    };
+
+    const p = runSave();
+    inFlightRef.current = p;
+    return p;
+  }, []);
+
+  // Automatically save draft changes shortly after any edit or CSV import
+  useEffect(() => {
+    if (!dirty || autoSavePausedRef.current) return;
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      void executeSave(false, true);
+    }, 700);
+    return () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, [dirty, serialized, executeSave]);
+
+  // Expose flush helper so Log Out finishes saving any pending draft changes first
+  useEffect(() => {
+    if (!flushRef) return;
+    flushRef.current = async () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      while (inFlightRef.current) {
+        await inFlightRef.current;
+      }
+      if (serializedRef.current !== savedRef.current) {
+        return executeSave(false, false);
+      }
+      return true;
+    };
+    return () => {
+      flushRef.current = null;
+    };
+  }, [flushRef, executeSave]);
+
+  function save(publish: boolean) {
+    autoSavePausedRef.current = false;
+    void executeSave(publish, false);
   }
 
   function requestMigrate() {
@@ -230,6 +341,7 @@ export function Controls({
       }
       setPendingAction({ type: 'migrate', list });
     } catch (e: any) {
+      setIsError(true);
       msg(e?.message || 'Unable to load browser directory.');
     }
   }
@@ -239,7 +351,7 @@ export function Controls({
       <div className="flex items-center flex-wrap gap-3">
         <Password />
         <strong>
-          Ward 208 · {dirty ? 'Unsaved changes' : 'Saved'} · v{rev}
+          Ward 208 · {busy ? 'Saving…' : dirty ? 'Unsaved changes' : 'Saved'} · v{rev}
         </strong>
         <button type="button" className={button} disabled={busy} onClick={() => save(false)}>
           Save draft
@@ -261,7 +373,7 @@ export function Controls({
             Load previous staff from this browser
           </button>
         )}
-        <span role="status" className="text-teal-200 font-medium">
+        <span role="status" className={isError ? 'text-amber-300 font-semibold' : 'text-teal-200 font-medium'}>
           {busy ? 'Saving…' : status}
         </span>
       </div>

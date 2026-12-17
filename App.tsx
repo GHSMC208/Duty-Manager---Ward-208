@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   TabType,
   StaffMember,
@@ -125,13 +125,19 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
   const [exchangeRequests, setExchangeRequests] = useState<DutyExchangeRequest[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
 
-  // Keep config synced with single ward info
+  const flushDraftSaveRef = useRef<(() => Promise<boolean>) | null>(null);
+
+  // Keep config synced with single ward info without triggering unnecessary initial updates
   useEffect(() => {
-    setConfig(prev => ({
-      ...prev,
-      wardName: ward.code || ward.name,
-      wardId: ward.id
-    }));
+    const nextWardName = ward.code || ward.name;
+    setConfig(prev => {
+      if (prev.wardName === nextWardName && prev.wardId === ward.id) return prev;
+      return {
+        ...prev,
+        wardName: nextWardName,
+        wardId: ward.id
+      };
+    });
   }, [ward]);
 
   // Ensure view is scrolled to top on tab change or user login
@@ -139,7 +145,12 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
   }, [activeTab, currentUser?.id]);
 
- const handleLogout=logout
+  const handleLogout = async () => {
+    if (flushDraftSaveRef.current) {
+      await flushDraftSaveRef.current();
+    }
+    logout();
+  };
   // Check if current user is System Admin — full control over all users & ward operations
   const isCurrentUserAdmin = !!currentUser && currentUser.role === 'admin';
 
@@ -1262,7 +1273,7 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
     <div
       className={`w-full min-h-screen max-w-[100vw] mx-auto px-2 sm:px-4 py-8 overflow-x-hidden transition-all duration-500 print:bg-white print:text-black print:p-0 print:m-0 print:min-h-0 ${themeClasses[theme]}`}
     >
-      <Controls data={{ staff, config, assignments, ward, users }} revision={initial?.revision ?? 0} shifts={resolvedAssignments} restore={setStaff} />
+      <Controls data={{ staff, config, assignments, ward, users }} revision={initial?.revision ?? 0} shifts={resolvedAssignments} restore={setStaff} flushRef={flushDraftSaveRef} />
       {/* Header */}
       <header className="flex flex-col items-center mb-8 no-print gap-4">
         <div className="text-center">
