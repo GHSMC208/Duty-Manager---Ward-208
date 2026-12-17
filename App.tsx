@@ -8,6 +8,9 @@ import {
   ThemeType,
   WardInfo,
   UserAccount,
+  UserRole,
+  NurseDesignation,
+  WardCategory,
   DutyExchangeRequest,
   AppNotification
 } from './types';
@@ -752,13 +755,75 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
     setAssignments(prev => prev.filter(a => !currentMonthDates.has(a.date)));
   };
 
+  const escapeCsvCell = (value: unknown): string => {
+    const str = value === null || value === undefined ? '' : String(value);
+    if (/[",\r\n]/.test(str)) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+
+  const parseCsvRows = (csvText: string): string[][] => {
+    const text = csvText.replace(/^\uFEFF/, '');
+    const rows: string[][] = [];
+    let currentRow: string[] = [];
+    let currentCell = '';
+    let inQuotes = false;
+
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (inQuotes) {
+        if (ch === '"') {
+          if (text[i + 1] === '"') {
+            currentCell += '"';
+            i++;
+          } else {
+            inQuotes = false;
+          }
+        } else {
+          currentCell += ch;
+        }
+      } else {
+        if (ch === '"') {
+          inQuotes = true;
+        } else if (ch === ',') {
+          currentRow.push(currentCell);
+          currentCell = '';
+        } else if (ch === '\r') {
+          if (text[i + 1] === '\n') i++;
+          currentRow.push(currentCell);
+          if (currentRow.some(cell => cell.trim() !== '')) rows.push(currentRow);
+          currentRow = [];
+          currentCell = '';
+        } else if (ch === '\n') {
+          currentRow.push(currentCell);
+          if (currentRow.some(cell => cell.trim() !== '')) rows.push(currentRow);
+          currentRow = [];
+          currentCell = '';
+        } else {
+          currentCell += ch;
+        }
+      }
+    }
+    currentRow.push(currentCell);
+    if (currentRow.some(cell => cell.trim() !== '')) rows.push(currentRow);
+    return rows;
+  };
+
   const handleExportStaff = () => {
     const headers = [
       'id',
       'name',
-      'email',
       'jobTitle',
+      'email',
+      'phone',
+      'licenseNumber',
+      'licenseExpiry',
       'joinDate',
+      'role',
+      'nurseDesignation',
+      'category',
+      'wardId',
       'isSenior',
       'isMale',
       'hasCaringHours',
@@ -766,99 +831,232 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
       'maxEvening',
       'maxNight',
       'maxOff',
-      'phone',
-      'isWardSupervisor'
+      'isWardSupervisor',
+      'isHa',
+      'isAuthorizedDutyApprover',
+      'isCounterPart',
+      'counterPartOf',
+      'counterPartStart',
+      'counterPartEnd',
+      'isInactive',
+      'cnsId',
+      'cnsName',
+      'headNurseId',
+      'headNurseName',
+      'supervisorId',
+      'supervisorName',
+      'licenseCardUrl',
+      'photoUrl'
     ];
-    const rows = staff.map(s => [
-      s.id,
-      s.name.replace(/,/g, ''),
-      (s.email || '').replace(/,/g, ''),
-      (s.jobTitle || '').replace(/,/g, ''),
-      (s.joinDate || '').replace(/,/g, ''),
-      s.isSenior ? 'true' : 'false',
-      s.isMale ? 'true' : 'false',
-      s.hasCaringHours ? 'true' : 'false',
-      s.maxMorning,
-      s.maxEvening,
-      s.maxNight,
-      s.maxOff ?? 10,
-      (s.phone || '').replace(/,/g, ''),
-      s.isWardSupervisor ? 'true' : 'false'
-    ]);
-    const csvContent = [headers, ...rows].map(e => e.join(',')).join('\n');
+    const rows = staff.map(s => {
+      const linkedUser = users.find(
+        u =>
+          (u.staffMemberId && u.staffMemberId.toLowerCase() === s.id.toLowerCase()) ||
+          (s.email && u.email && u.email.trim().toLowerCase() === s.email.trim().toLowerCase())
+      );
+      const licenseNumber = s.licenseNumber || linkedUser?.licenseNumber || '';
+      const licenseExpiry = s.licenseExpiry || linkedUser?.licenseExpiry || '';
+      const licenseCardUrl = s.licenseCardUrl || linkedUser?.licenseCardUrl || '';
+
+      return [
+        s.id,
+        s.name,
+        s.jobTitle || linkedUser?.jobTitle || '',
+        s.email || linkedUser?.email || '',
+        s.phone || linkedUser?.phone || '',
+        licenseNumber,
+        licenseExpiry,
+        s.joinDate || linkedUser?.joinDate || '',
+        s.role || linkedUser?.role || '',
+        s.nurseDesignation || linkedUser?.nurseDesignation || '',
+        s.category || linkedUser?.category || '',
+        s.wardId || ward.id,
+        s.isSenior ? 'true' : 'false',
+        s.isMale ? 'true' : 'false',
+        s.hasCaringHours ? 'true' : 'false',
+        s.maxMorning ?? 0,
+        s.maxEvening ?? 0,
+        s.maxNight ?? 0,
+        s.maxOff ?? 10,
+        s.isWardSupervisor ? 'true' : 'false',
+        s.isHa ? 'true' : 'false',
+        s.isAuthorizedDutyApprover ? 'true' : 'false',
+        s.isCounterPart ? 'true' : 'false',
+        s.counterPartOf || '',
+        s.counterPartStart || '',
+        s.counterPartEnd || '',
+        s.isInactive ? 'true' : 'false',
+        s.cnsId || '',
+        s.cnsName || '',
+        s.headNurseId || '',
+        s.headNurseName || '',
+        s.supervisorId || '',
+        s.supervisorName || '',
+        licenseCardUrl,
+        s.photoUrl || linkedUser?.photoUrl || ''
+      ];
+    });
+    const csvContent = '\uFEFF' + [headers, ...rows].map(row => row.map(escapeCsvCell).join(',')).join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
+    link.href = url;
     link.setAttribute('download', `staff_list_${ward.code.replace(/\s+/g, '_')}.csv`);
     link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleImportStaff = (csvData: string) => {
     if (!hasFullWardAuthority) return;
-    const lines = csvData.split(/\r?\n/);
-    if (lines.length < 2) return;
-    const headerLine = lines[0].toLowerCase();
-    const headerCols = headerLine.split(',').map(c => c.trim());
-    const hasEmailCol = headerCols.includes('email');
+    const rows = parseCsvRows(csvData);
+    if (rows.length < 2) return;
+    const normalizeHeader = (h: string) => h.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+    const headerCols = rows[0].map(normalizeHeader);
+    const hasHeader = headerCols.includes('id') && headerCols.includes('name');
 
     const importedStaff: StaffMember[] = [];
     const parseBool = (val: string) => {
       const s = (val || '').trim().toLowerCase();
       return s === 'true' || s === '1' || s === 'yes';
     };
+    const parseNum = (val: string, fallback: number) => {
+      const n = parseInt((val || '').trim(), 10);
+      return Number.isNaN(n) ? fallback : n;
+    };
+    const normalizeDateValue = (val: string): string => {
+      const trimmed = (val || '').trim();
+      if (!trimmed) return '';
+      // Already YYYY-MM-DD or YYYY/MM/DD
+      const isoMatch = trimmed.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+      if (isoMatch) {
+        return `${isoMatch[1]}-${isoMatch[2].padStart(2, '0')}-${isoMatch[3].padStart(2, '0')}`;
+      }
+      // DD/MM/YYYY or DD / MM / YYYY or DD-MM-YYYY
+      const dmyMatch = trimmed.match(/^(\d{1,2})\s*[-/]\s*(\d{1,2})\s*[-/]\s*(\d{4})$/);
+      if (dmyMatch) {
+        const p1 = parseInt(dmyMatch[1], 10);
+        const p2 = parseInt(dmyMatch[2], 10);
+        // If second part > 12, treat as MM/DD/YYYY; otherwise DD/MM/YYYY
+        const day = p2 > 12 ? p2 : p1;
+        const month = p2 > 12 ? p1 : p2;
+        return `${dmyMatch[3]}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      }
+      return trimmed;
+    };
 
-    for (let i = 1; i < lines.length; i++) {
-      const line = lines[i].trim();
-      if (!line) continue;
-      const parts = line.split(',');
-      if (parts.length < 7) continue;
+    const getCol = (parts: string[], ...names: string[]): string => {
+      for (const n of names) {
+        const idx = headerCols.indexOf(normalizeHeader(n));
+        if (idx !== -1 && idx < parts.length) {
+          return parts[idx] ?? '';
+        }
+      }
+      return '';
+    };
 
-      let id = '',
-        name = '',
-        email = '',
-        jobTitle = '',
-        joinDate = '',
-        isSenior = 'false',
-        isMale = 'false',
-        hasCaringHours = 'false';
-      let maxMorning = '0',
-        maxEvening = '0',
-        maxNight = '0',
-        maxOff = '10',
-        phone = '',
-        isWardSupervisor = 'false';
+    for (let i = 1; i < rows.length; i++) {
+      const parts = rows[i];
+      if (parts.length < 2) continue;
 
-      if (hasEmailCol) {
-        const idIdx = headerCols.indexOf('id');
-        const nameIdx = headerCols.indexOf('name');
-        const emailIdx = headerCols.indexOf('email');
-        const jobTitleIdx = headerCols.indexOf('jobtitle');
-        const joinDateIdx = headerCols.indexOf('joindate') !== -1 ? headerCols.indexOf('joindate') : headerCols.indexOf('dateofjoining');
-        const seniorIdx = headerCols.indexOf('issenior');
-        const maleIdx = headerCols.indexOf('ismale');
-        const caringIdx = headerCols.indexOf('hascaringhours');
-        const morningIdx = headerCols.indexOf('maxmorning');
-        const eveningIdx = headerCols.indexOf('maxevening');
-        const nightIdx = headerCols.indexOf('maxnight');
-        const offIdx = headerCols.indexOf('maxoff');
-        const phoneIdx = headerCols.indexOf('phone');
-        const wsIdx = headerCols.indexOf('iswardsupervisor');
+      if (hasHeader) {
+        const id = getCol(parts, 'id', 'staffid').trim();
+        const name = getCol(parts, 'name', 'fullname', 'staffname').trim();
+        if (!id && !name) continue;
 
-        id = parts[idIdx] || '';
-        name = parts[nameIdx] || '';
-        email = parts[emailIdx] || '';
-        jobTitle = jobTitleIdx !== -1 ? parts[jobTitleIdx] || '' : '';
-        joinDate = joinDateIdx !== -1 ? parts[joinDateIdx] || '' : '';
-        isSenior = parts[seniorIdx] || 'false';
-        isMale = parts[maleIdx] || 'false';
-        hasCaringHours = parts[caringIdx] || 'false';
-        maxMorning = parts[morningIdx] || '0';
-        maxEvening = parts[eveningIdx] || '0';
-        maxNight = parts[nightIdx] || '0';
-        maxOff = parts[offIdx] || '10';
-        phone = parts[phoneIdx] || '';
-        isWardSupervisor = parts[wsIdx] || 'false';
+        const email = getCol(parts, 'email', 'emailaddress').trim();
+        const phone = getCol(parts, 'phone', 'phonenumber', 'contact', 'mobile').trim();
+        const jobTitle = getCol(parts, 'jobtitle', 'title', 'position').trim();
+        const role = getCol(parts, 'role').trim();
+        const nurseDesignation = getCol(parts, 'nursedesignation', 'designation').trim();
+        const category = getCol(parts, 'category', 'division').trim();
+        const wardId = getCol(parts, 'wardid').trim() || ward.id;
+        const joinDate = normalizeDateValue(getCol(parts, 'joindate', 'dateofjoining'));
+        const licenseNumber = getCol(
+          parts,
+          'licensenumber',
+          'licencenumber',
+          'licenseno',
+          'licenceno',
+          'license',
+          'licence'
+        ).trim();
+        const licenseExpiry = normalizeDateValue(
+          getCol(
+            parts,
+            'licenseexpiry',
+            'licenceexpiry',
+            'licenseexpirydate',
+            'licenceexpirydate',
+            'expirydate',
+            'expiry'
+          )
+        );
+        const licenseCardUrl = getCol(parts, 'licensecardurl', 'licencecardurl').trim();
+        const photoUrl = getCol(parts, 'photourl').trim();
+        const counterPartOf = getCol(parts, 'counterpartof').trim();
+        const counterPartStart = normalizeDateValue(getCol(parts, 'counterpartstart'));
+        const counterPartEnd = normalizeDateValue(getCol(parts, 'counterpartend'));
+        const cnsId = getCol(parts, 'cnsid').trim();
+        const cnsName = getCol(parts, 'cnsname').trim();
+        const headNurseId = getCol(parts, 'headnurseid').trim();
+        const headNurseName = getCol(parts, 'headnursename').trim();
+        const supervisorId = getCol(parts, 'supervisorid').trim();
+        const supervisorName = getCol(parts, 'supervisorname').trim();
+
+        importedStaff.push({
+          id,
+          name,
+          email: email || '',
+          phone,
+          jobTitle: jobTitle || undefined,
+          role: (role || undefined) as UserRole | undefined,
+          nurseDesignation: (nurseDesignation || undefined) as NurseDesignation | undefined,
+          category: (category || undefined) as WardCategory | undefined,
+          wardId,
+          joinDate: joinDate || undefined,
+          licenseNumber: licenseNumber || undefined,
+          licenseExpiry: licenseExpiry || undefined,
+          licenseCardUrl: licenseCardUrl || undefined,
+          photoUrl: photoUrl || undefined,
+          isSenior: parseBool(getCol(parts, 'issenior', 'senior')),
+          isMale: parseBool(getCol(parts, 'ismale', 'male')),
+          hasCaringHours: parseBool(getCol(parts, 'hascaringhours', 'caringhours')),
+          maxMorning: parseNum(getCol(parts, 'maxmorning'), 0),
+          maxEvening: parseNum(getCol(parts, 'maxevening'), 0),
+          maxNight: parseNum(getCol(parts, 'maxnight'), 0),
+          maxOff: parseNum(getCol(parts, 'maxoff'), 10),
+          isWardSupervisor: parseBool(getCol(parts, 'iswardsupervisor')),
+          isHa: parseBool(getCol(parts, 'isha', 'ismsa')),
+          isAuthorizedDutyApprover: parseBool(getCol(parts, 'isauthorizeddutyapprover')),
+          isCounterPart: parseBool(getCol(parts, 'iscounterpart')),
+          counterPartOf: counterPartOf || undefined,
+          counterPartStart: counterPartStart || undefined,
+          counterPartEnd: counterPartEnd || undefined,
+          isInactive: parseBool(getCol(parts, 'isinactive', 'inactive')),
+          cnsId: cnsId || undefined,
+          cnsName: cnsName || undefined,
+          headNurseId: headNurseId || undefined,
+          headNurseName: headNurseName || undefined,
+          supervisorId: supervisorId || undefined,
+          supervisorName: supervisorName || undefined
+        });
       } else {
+        if (parts.length < 7) continue;
+        let id = '',
+          name = '',
+          email = '',
+          jobTitle = '',
+          joinDate = '',
+          isSenior = 'false',
+          isMale = 'false',
+          hasCaringHours = 'false';
+        let maxMorning = '0',
+          maxEvening = '0',
+          maxNight = '0',
+          maxOff = '10',
+          phone = '',
+          isWardSupervisor = 'false';
+
         if (parts.length >= 14) {
           [id, name, email, jobTitle, joinDate, isSenior, isMale, hasCaringHours, maxMorning, maxEvening, maxNight, maxOff, phone, isWardSupervisor] = parts;
         } else if (parts.length >= 13) {
@@ -868,25 +1066,25 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
         } else {
           [id, name, isSenior, isMale, maxMorning, maxEvening, maxNight, phone, isWardSupervisor] = parts;
         }
-      }
 
-      importedStaff.push({
-        id: id.trim(),
-        name: name.trim(),
-        email: email.trim(),
-        jobTitle: jobTitle.trim() || undefined,
-        joinDate: joinDate.trim() || undefined,
-        isSenior: parseBool(isSenior),
-        isMale: parseBool(isMale),
-        hasCaringHours: parseBool(hasCaringHours),
-        maxMorning: parseInt(maxMorning) || 0,
-        maxEvening: parseInt(maxEvening) || 0,
-        maxNight: parseInt(maxNight) || 0,
-        maxOff: parseInt(maxOff) || 10,
-        phone: phone ? phone.trim() : '',
-        isWardSupervisor: parseBool(isWardSupervisor),
-        wardId: ward.id
-      });
+        importedStaff.push({
+          id: id.trim(),
+          name: name.trim(),
+          email: email.trim(),
+          jobTitle: jobTitle.trim() || undefined,
+          joinDate: joinDate.trim() || undefined,
+          isSenior: parseBool(isSenior),
+          isMale: parseBool(isMale),
+          hasCaringHours: parseBool(hasCaringHours),
+          maxMorning: parseNum(maxMorning, 0),
+          maxEvening: parseNum(maxEvening, 0),
+          maxNight: parseNum(maxNight, 0),
+          maxOff: parseNum(maxOff, 10),
+          phone: phone ? phone.trim() : '',
+          isWardSupervisor: parseBool(isWardSupervisor),
+          wardId: ward.id
+        });
+      }
     }
     if (importedStaff.length > 0) {
       setStaff(importedStaff);
@@ -1035,12 +1233,7 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
 
     switch (activeTab) {
       case 'Users':
-        return (
-          <Access
-            account={currentUser}
-            onAccountUpdated={patch => setCurrentUser(prev => ({ ...prev, ...patch }))}
-          />
-        );
+        return <Access account={currentUser} />;
       case 'Wards':
         return (
           <WardSettings

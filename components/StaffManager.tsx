@@ -95,7 +95,7 @@ const getExpiryStatus = (dateStr?: string): 'expired' | 'warning' | 'normal' | '
   const target = new Date(dateStr).getTime();
   if (isNaN(target)) return 'none';
   // Use current local date for checking 60-day expiry threshold
-  const now = new Date('2026-08-27').getTime();
+  const now = Date.now();
   const diffDays = (target - now) / (1000 * 60 * 60 * 24);
   if (diffDays < 0) return 'expired';
   if (diffDays <= 60) return 'warning';

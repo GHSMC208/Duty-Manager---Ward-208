@@ -368,7 +368,7 @@ const OnCallPrintView: React.FC<Props> = ({
   // CSV Export for combined on-call list
   const handleExportCSV = () => {
     const wardLabel = config.wardName || activeWard?.code || activeWard?.name || 'Ward';
-    const headers = ['Ward', 'Date', 'Day', 'Shift Code', 'Shift Name', 'Staff Name', 'Staff ID', 'Seniority', 'Phone', 'Email'];
+    const headers = ['Ward', 'Date', 'Day', 'Shift Code', 'Shift Name', 'Staff Name', 'Staff ID', 'Seniority', 'Phone', 'Email', 'License Number', 'License Expiry'];
     const rows: string[][] = [headers];
 
     visibleDays.forEach(dayNum => {
@@ -377,7 +377,7 @@ const OnCallPrintView: React.FC<Props> = ({
       const items = getCombinedOnCallsForDay(dayNum);
 
       if (items.length === 0) {
-        rows.push([wardLabel, dateStr, weekday, '-', 'None', '-', '-', '-', '-', '-']);
+        rows.push([wardLabel, dateStr, weekday, '-', 'None', '-', '-', '-', '-', '-', '-', '-']);
       } else {
         items.forEach(item => {
           const s = item.staff;
@@ -392,6 +392,8 @@ const OnCallPrintView: React.FC<Props> = ({
             s.isSenior ? 'Senior' : 'Regular',
             s.phone || '',
             s.email || '',
+            s.licenseNumber || '',
+            s.licenseExpiry || '',
           ]);
         });
       }
