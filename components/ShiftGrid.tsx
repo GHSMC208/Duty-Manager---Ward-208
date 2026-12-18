@@ -574,10 +574,15 @@ const ShiftGrid: React.FC<Props> = ({
   const headerBg = {
     Professional: "bg-slate-50",
     Colorful: "bg-slate-50",
-    Attractive: "bg-indigo-50/50",
-    Day: "bg-amber-50/50",
+    Attractive: "bg-indigo-50",
+    Day: "bg-amber-50",
     Night: "bg-[#161b22]"
   };
+
+  const stickyHeaderShadow =
+    theme === 'Night'
+      ? 'shadow-[inset_0_-1px_0_0_rgba(51,65,85,0.9)] print:shadow-none'
+      : 'shadow-[inset_0_-1px_0_0_rgba(148,163,184,0.45)] print:shadow-none';
 
   const textPrimary = theme === 'Night' ? 'text-slate-300' : 'text-slate-900';
 
@@ -946,11 +951,11 @@ const ShiftGrid: React.FC<Props> = ({
         </div>
       )}
 
-      <div className={`overflow-x-auto border w-full transition-all duration-700 ${tableClasses[theme]}`}>
+      <div className={`overflow-auto max-h-[78vh] print:max-h-none print:overflow-visible border w-full transition-all duration-700 ${tableClasses[theme]}`}>
         <table className="shift-grid-table w-full text-[9px] border-collapse table-fixed select-none print:text-[7px]">
-          <thead>
+          <thead className="sticky top-0 z-30 print:static">
             <tr className={`${headerBg[theme]} border-b border-gray-200/20 print:bg-slate-100`}>
-              <th className={`sticky left-0 ${headerBg[theme]} z-30 p-2 border-r border-gray-200/20 w-36 sm:w-44 font-black text-slate-500 uppercase tracking-tighter text-left print:static print:w-24 print-header-personnel`}>
+              <th className={`sticky top-0 left-0 ${headerBg[theme]} ${stickyHeaderShadow} z-40 p-2 border-r border-gray-200/20 w-36 sm:w-44 font-black text-slate-500 uppercase tracking-tighter text-left print:static print:w-24 print-header-personnel`}>
                 <div className="flex items-center justify-between gap-1.5">
                   <div className="flex items-center gap-1.5">
                     <input
@@ -981,12 +986,18 @@ const ShiftGrid: React.FC<Props> = ({
               </th>
               {allVisibleDays.map((d, idx) => {
                 const isHoliday = config.holidays?.includes(d.dateStr);
+                const dayHeaderBg = isHoliday
+                  ? (theme === 'Night' ? 'bg-[#2a1520]' : 'bg-rose-50')
+                  : d.isWeekend
+                  ? (theme === 'Night' ? 'bg-[#261f12]' : 'bg-amber-50')
+                  : d.isContext
+                  ? (theme === 'Night' ? 'bg-[#1b222c]' : 'bg-slate-100')
+                  : headerBg[theme];
                 return (
                   <th 
                     key={d.dateStr} 
-                    className={`p-1 border-r border-gray-200/20 min-w-[24px] text-center relative print-header-day
-                      ${isHoliday ? (theme === 'Night' ? 'bg-rose-950/30' : 'bg-rose-50/80') : d.isWeekend ? (theme === 'Night' ? 'bg-amber-950/20' : 'bg-amber-50') : ''}
-                      ${d.isContext ? (theme === 'Night' ? 'bg-slate-800/50' : 'bg-slate-100/50') : ''} 
+                    className={`sticky top-0 z-30 print:static p-1 border-r border-gray-200/20 min-w-[24px] text-center print-header-day
+                      ${dayHeaderBg} ${stickyHeaderShadow}
                       ${!hideContextDays && idx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-gray-400') : ''}`}
                     title={isHoliday ? "Public Holiday" : d.isWeekend ? "Weekend" : "Weekday"}
                   >
@@ -998,13 +1009,13 @@ const ShiftGrid: React.FC<Props> = ({
                   </th>
                 );
               })}
-              <th className={`p-1 border-r border-gray-200/20 ${theme === 'Night' ? 'bg-emerald-950/30' : 'bg-emerald-100'} font-black w-6 text-emerald-600`}>M</th>
-              <th className={`p-1 border-r border-gray-200/20 ${theme === 'Night' ? 'bg-blue-950/30' : 'bg-blue-100'} font-black w-6 text-blue-600`}>E</th>
-              <th className={`p-1 border-r border-gray-200/20 ${theme === 'Night' ? 'bg-indigo-950/30' : 'bg-indigo-100'} font-black w-6 text-indigo-400`}>N</th>
-              <th className={`p-1 border-r border-gray-200/20 ${theme === 'Night' ? 'bg-slate-800' : 'bg-gray-200'} font-black w-6 text-gray-500`}>W</th>
-              <th className={`p-1 border-r border-gray-200/20 ${theme === 'Night' ? 'bg-amber-950/30' : 'bg-amber-100'} font-black w-6 text-amber-600`}>P</th>
-              <th className={`p-1 border-r border-gray-200/20 ${theme === 'Night' ? 'bg-red-950/30' : 'bg-red-100'} font-black w-6 text-red-500`}>L</th>
-              <th className={`p-1 ${theme === 'Night' ? 'bg-purple-950/30' : 'bg-purple-100'} font-black w-6 text-purple-600`} title="Other Leave (O)">O</th>
+              <th className={`sticky top-0 z-30 print:static ${stickyHeaderShadow} p-1 border-r border-gray-200/20 ${theme === 'Night' ? 'bg-[#0d281f]' : 'bg-emerald-100'} font-black w-6 text-emerald-600`}>M</th>
+              <th className={`sticky top-0 z-30 print:static ${stickyHeaderShadow} p-1 border-r border-gray-200/20 ${theme === 'Night' ? 'bg-[#10203a]' : 'bg-blue-100'} font-black w-6 text-blue-600`}>E</th>
+              <th className={`sticky top-0 z-30 print:static ${stickyHeaderShadow} p-1 border-r border-gray-200/20 ${theme === 'Night' ? 'bg-[#171a3a]' : 'bg-indigo-100'} font-black w-6 text-indigo-400`}>N</th>
+              <th className={`sticky top-0 z-30 print:static ${stickyHeaderShadow} p-1 border-r border-gray-200/20 ${theme === 'Night' ? 'bg-slate-800' : 'bg-gray-200'} font-black w-6 text-gray-500`}>W</th>
+              <th className={`sticky top-0 z-30 print:static ${stickyHeaderShadow} p-1 border-r border-gray-200/20 ${theme === 'Night' ? 'bg-[#2b1f0e]' : 'bg-amber-100'} font-black w-6 text-amber-600`}>P</th>
+              <th className={`sticky top-0 z-30 print:static ${stickyHeaderShadow} p-1 border-r border-gray-200/20 ${theme === 'Night' ? 'bg-[#2d1318]' : 'bg-red-100'} font-black w-6 text-red-500`}>L</th>
+              <th className={`sticky top-0 z-30 print:static ${stickyHeaderShadow} p-1 ${theme === 'Night' ? 'bg-[#221333]' : 'bg-purple-100'} font-black w-6 text-purple-600`} title="Other Leave (O)">O</th>
             </tr>
           </thead>
           <tbody className={`divide-y ${theme === 'Night' ? 'divide-slate-800' : 'divide-gray-100'}`}>
@@ -1013,7 +1024,7 @@ const ShiftGrid: React.FC<Props> = ({
               const isCP = member.isCounterPart;
               const isSelected = selectedStaffIds.includes(member.id);
               return (
-                <tr key={member.id} className={`group transition-colors ${
+                <tr key={member.id} className={`group scroll-mt-10 transition-colors ${
                   isSelected
                     ? (theme === 'Night' ? 'bg-cyan-950/30' : 'bg-blue-50/50')
                     : isCP ? (theme === 'Night' ? 'bg-violet-950/10 hover:bg-violet-950/20' : 'bg-violet-50/20 hover:bg-violet-50/35')
@@ -1083,7 +1094,7 @@ const ShiftGrid: React.FC<Props> = ({
                       return (
                         <td 
                           key={d.dateStr} 
-                          className="p-0 border-r border-blue-400 text-center h-8 print:h-6 bg-blue-100 ring-2 ring-blue-600 z-30 relative shadow-md min-w-[28px]"
+                          className="p-0 border-r border-blue-400 text-center h-8 print:h-6 bg-blue-100 ring-2 ring-blue-600 z-20 relative shadow-md min-w-[28px]"
                         >
                           <input
                             ref={inputRef}

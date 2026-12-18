@@ -37,6 +37,15 @@ export default function Cloud() {
   const [busy, wait] = useState(false);
   const [forgotMode, setForgotMode] = useState(false);
   const [emailInput, setEmailInput] = useState('');
+  const [resetCooldown, setResetCooldown] = useState(0);
+
+  useEffect(() => {
+    if (resetCooldown <= 0) return;
+    const t = window.setInterval(() => {
+      setResetCooldown(prev => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [resetCooldown]);
 
   useEffect(() => {
     if (readAuthUrlError()) {
@@ -80,6 +89,7 @@ export default function Cloud() {
 
   async function requestPasswordReset(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (resetCooldown > 0) return;
     const cleanEmail = emailInput.trim();
     if (!cleanEmail) {
       msg('Please enter your ward email address.');
@@ -91,9 +101,17 @@ export default function Cloud() {
     try {
       const client = requireDb();
       await run(client.auth.resetPasswordForEmail(cleanEmail, { redirectTo: PASSWORD_RESET_REDIRECT_URL }));
+      setResetCooldown(60);
       setNotice('If an account exists for that email, a password reset link has been sent. Check your inbox and spam folder.');
     } catch (err: any) {
-      msg(err?.message || 'Unable to send password reset email. Please try again.');
+      const raw = String(err?.message || '');
+      if (/rate limit|over_email_send_rate_limit|429/i.test(raw)) {
+        msg(
+          'Email sending limit reached (Supabase default allows 2 reset emails per hour). Wait about an hour, configure custom SMTP in Supabase Auth settings, or ask a Ward 208 administrator to set your password directly in User Control.'
+        );
+      } else {
+        msg(raw || 'Unable to send password reset email. Please try again.');
+      }
     } finally {
       wait(false);
     }
@@ -109,7 +127,7 @@ export default function Cloud() {
           <p className="font-bold text-teal-700 tracking-widest text-xs">CARDIAC CARE / WARD 208</p>
           <h1 className="text-2xl font-bold">Reset password</h1>
           <p className="text-sm text-slate-600">
-            Enter your <span className="font-mono">@hospitals.gov.bh</span> email address and we will send you a link to set a new password.
+            Enter your registered email address and we will send you a link to set a new password.
           </p>
           <label className="block">
             Email
@@ -120,12 +138,12 @@ export default function Cloud() {
               autoComplete="username"
               value={emailInput}
               onChange={e => setEmailInput(e.target.value)}
-              placeholder="name@hospitals.gov.bh"
+              placeholder="Enter your email address"
               required
             />
           </label>
-          <button type="submit" className={button + ' w-full'} disabled={!db || busy}>
-            {busy ? 'Sending link…' : 'Send reset link'}
+          <button type="submit" className={button + ' w-full'} disabled={!db || busy || resetCooldown > 0}>
+            {busy ? 'Sending link…' : resetCooldown > 0 ? `Wait ${resetCooldown}s before resending` : 'Send reset link'}
           </button>
           <button
             type="button"
@@ -248,13 +266,18 @@ function Staff() {
               </option>
             ))}
           </select>
-          <div className="overflow-auto">
-            <table className="text-sm">
+          <div className="overflow-auto max-h-[75vh]">
+            <table className="text-sm border-collapse">
               <thead>
                 <tr>
-                  <th>Staff</th>
+                  <th className="sticky top-0 left-0 z-20 bg-slate-100 text-left p-2 shadow-[inset_0_-1px_0_0_rgba(148,163,184,0.45)]">
+                    Staff
+                  </th>
                   {Array.from({ length: days }, (_, i) => (
-                    <th className="bg-slate-100 p-2" key={i}>
+                    <th
+                      className="sticky top-0 z-10 bg-slate-100 p-2 shadow-[inset_0_-1px_0_0_rgba(148,163,184,0.45)]"
+                      key={i}
+                    >
                       {i + 1}
                     </th>
                   ))}

@@ -865,9 +865,19 @@ export function Access({ account }: { account: any }) {
                       runAction: async () => {
                         await perform(async () => {
                           const client = requireDb();
-                          await run(
-                            client.auth.resetPasswordForEmail(email, { redirectTo: PASSWORD_RESET_REDIRECT_URL })
-                          );
+                          try {
+                            await run(
+                              client.auth.resetPasswordForEmail(email, { redirectTo: PASSWORD_RESET_REDIRECT_URL })
+                            );
+                          } catch (err: any) {
+                            const raw = String(err?.message || '');
+                            if (/rate limit|over_email_send_rate_limit|429/i.test(raw)) {
+                              throw new Error(
+                                'Email rate limit exceeded (Supabase default allows 2 emails/hour). Use "Set password" instead to update their password immediately.'
+                              );
+                            }
+                            throw err;
+                          }
                           return 'Reset requested. Check the email inbox and spam folder.';
                         });
                       }
