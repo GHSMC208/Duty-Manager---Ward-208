@@ -1251,19 +1251,19 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
   };
 
   const themeClasses = {
-    Professional: 'bg-gray-50 text-gray-900',
-    Colorful: 'bg-emerald-50 text-gray-900',
-    Attractive: 'bg-indigo-50/30 text-indigo-950',
-    Day: 'bg-yellow-50 text-amber-900',
-    Night: 'bg-[#0b0e14] text-slate-200'
+    Professional: 'bg-[#f8fafc] text-slate-900',
+    Colorful: 'bg-[#f5f9f7] text-slate-900',
+    Attractive: 'bg-[#f6f7fb] text-slate-900',
+    Day: 'bg-[#faf8f4] text-stone-900',
+    Night: 'bg-[#11161f] text-slate-100'
   };
 
   const containerClasses = {
-    Professional: 'bg-white rounded-xl shadow-lg border border-gray-100 p-2 sm:p-6',
-    Colorful: 'bg-white rounded-2xl shadow-xl border-2 border-emerald-100 p-2 sm:p-6',
-    Attractive: 'bg-white/80 backdrop-blur-md rounded-[2.5rem] shadow-2xl border border-white p-2 sm:p-8',
-    Day: 'bg-white rounded-3xl shadow-xl border-4 border-amber-100 p-2 sm:p-6',
-    Night: 'bg-[#161b22] rounded-xl shadow-2xl border border-slate-700/50 p-2 sm:p-6'
+    Professional: 'bg-white rounded-2xl shadow-sm border border-slate-200/90 p-2 sm:p-6',
+    Colorful: 'bg-white rounded-2xl shadow-sm border border-emerald-200/70 p-2 sm:p-6',
+    Attractive: 'bg-white rounded-2xl shadow-sm border border-indigo-200/60 p-2 sm:p-6',
+    Day: 'bg-[#fffefb] rounded-2xl shadow-sm border border-stone-200/90 p-2 sm:p-6',
+    Night: 'bg-[#18202c] rounded-2xl shadow-lg border border-slate-700/70 p-2 sm:p-6'
   };
 
   // Single-ward role navigation tabs
@@ -1315,92 +1315,136 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
       <header className="flex flex-col items-center mb-8 no-print gap-4">
         <div className="text-center">
           <h1
-            className={`text-4xl font-black mb-1 tracking-tight transition-all duration-500 ${
+            className={`text-3xl sm:text-4xl font-extrabold mb-1 tracking-tight transition-colors duration-300 ${
               theme === 'Attractive'
-                ? 'bg-clip-text text-transparent bg-gradient-to-r from-indigo-600 to-fuchsia-600'
+                ? 'text-slate-900'
                 : theme === 'Night'
-                ? 'text-white'
+                ? 'text-slate-100'
                 : theme === 'Day'
-                ? 'text-amber-600'
-                : ''
+                ? 'text-stone-800'
+                : theme === 'Colorful'
+                ? 'text-teal-950'
+                : 'text-slate-900'
             }`}
           >
             AI Staff Rota Manager
           </h1>
-          <p className={`${theme === 'Night' ? 'text-slate-400' : 'text-gray-500'} font-medium flex flex-wrap items-center justify-center gap-2`}>
-            <span className="px-2.5 py-0.5 bg-indigo-100 text-indigo-800 rounded-md text-xs font-mono font-black">
+          <p className={`${theme === 'Night' ? 'text-slate-400' : 'text-slate-500'} text-sm font-medium flex flex-wrap items-center justify-center gap-2`}>
+            <span className={`font-mono font-semibold ${theme === 'Night' ? 'text-sky-300' : 'text-slate-700'}`}>
               {ward.wardNumber ? `Ward ${ward.wardNumber}` : ward.code}
             </span>
+            <span aria-hidden="true">·</span>
             <span>{ward.name} — Duty Scheduling &amp; Shift Control</span>
           </p>
         </div>
 
         {/* User Role & Session Header Bar */}
-        <div className="flex flex-wrap items-center justify-center gap-3 bg-white/95 dark:bg-slate-800/95 backdrop-blur-md px-5 py-2.5 rounded-2xl shadow-md border border-slate-200/80 dark:border-slate-700">
-          <div className="flex items-center gap-2">
+        <div
+          className={`flex flex-wrap items-center justify-center gap-3 px-4 py-2 rounded-xl border transition-colors ${
+            theme === 'Night'
+              ? 'bg-[#18202c] border-slate-700/80 text-slate-100'
+              : 'bg-white border-slate-200/90 text-slate-800 shadow-2xs'
+          }`}
+        >
+          <div className="flex items-center gap-2.5">
             {isCurrentUserAdmin ? (
-              <span className="px-3 py-1 bg-violet-700 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-sm">
-                <Crown size={14} />
+              <span className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 border ${
+                theme === 'Night'
+                  ? 'bg-violet-950/60 text-violet-200 border-violet-800/60'
+                  : 'bg-violet-50 text-violet-800 border-violet-200/80'
+              }`}>
+                <Crown size={13} />
                 System Admin
               </span>
             ) : isCurrentUserNurseSupervisor ? (
-              <span className="px-3 py-1 bg-cyan-600 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-sm">
-                <Activity size={14} />
+              <span className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 border ${
+                theme === 'Night'
+                  ? 'bg-sky-950/60 text-sky-200 border-sky-800/60'
+                  : 'bg-sky-50 text-sky-800 border-sky-200/80'
+              }`}>
+                <Activity size={13} />
                 Nurse Supervisor (NS)
               </span>
             ) : isCurrentUserHeadNurse ? (
-              <span className="px-3 py-1 bg-amber-600 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-sm">
-                <ShieldCheck size={14} />
+              <span className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 border ${
+                theme === 'Night'
+                  ? 'bg-amber-950/60 text-amber-200 border-amber-800/60'
+                  : 'bg-amber-50 text-amber-800 border-amber-200/80'
+              }`}>
+                <ShieldCheck size={13} />
                 Head Nurse (HN)
               </span>
             ) : (
-              <span className="px-3 py-1 bg-emerald-700 text-white rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-sm">
-                <UserCheck size={14} />
+              <span className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 border ${
+                theme === 'Night'
+                  ? 'bg-emerald-950/60 text-emerald-200 border-emerald-800/60'
+                  : 'bg-emerald-50 text-emerald-800 border-emerald-200/80'
+              }`}>
+                <UserCheck size={13} />
                 {currentUser.nurseDesignation === 'MSA' || currentUser.nurseDesignation === 'HA'
                   ? 'Medical Service Aid (MSA)'
                   : 'Staff Nurse (SN)'}
               </span>
             )}
 
-            <div className="text-xs font-extrabold text-slate-800 dark:text-slate-100 flex items-center gap-1">
+            <div className={`text-xs font-semibold flex items-center gap-1.5 ${theme === 'Night' ? 'text-slate-100' : 'text-slate-800'}`}>
               <span>{currentUser.name}</span>
-              <span className="text-[10px] font-mono text-slate-400 font-normal">({currentUser.email})</span>
+              <span className={`text-[11px] font-mono font-normal ${theme === 'Night' ? 'text-slate-400' : 'text-slate-500'}`}>({currentUser.email})</span>
             </div>
           </div>
 
-          <div className="h-4 w-[1px] bg-slate-200 dark:bg-slate-700 hidden sm:block" />
-
+          <div className={`h-4 w-px hidden sm:block ${theme === 'Night' ? 'bg-slate-700' : 'bg-slate-200'}`} />
 
           {/* Log Out Button */}
           <button
             onClick={handleLogout}
-            className="px-3.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-black transition flex items-center gap-1.5 border border-rose-200 uppercase tracking-wider cursor-pointer"
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 border cursor-pointer ${
+              theme === 'Night'
+                ? 'bg-rose-950/40 hover:bg-rose-950/70 text-rose-200 border-rose-800/50'
+                : 'bg-rose-50/80 hover:bg-rose-100 text-rose-800 border-rose-200/80'
+            }`}
             title="Log out and return to sign-in page"
           >
-            <LogOut size={14} />
+            <LogOut size={13} />
             Log Out
           </button>
         </div>
 
         {/* Theme Selector */}
         <div
-          className={`flex p-1 rounded-full items-center gap-1 border transition-colors duration-500 ${
-            theme === 'Night' ? 'bg-slate-800 border-slate-700' : 'bg-gray-200/50 border-gray-200'
+          className={`flex flex-wrap justify-center p-1 rounded-xl items-center gap-1 border transition-colors duration-300 ${
+            theme === 'Night'
+              ? 'bg-[#18202c] border-slate-700/80'
+              : theme === 'Day'
+              ? 'bg-stone-100/90 border-stone-200'
+              : theme === 'Colorful'
+              ? 'bg-emerald-50/80 border-emerald-200/70'
+              : theme === 'Attractive'
+              ? 'bg-indigo-50/60 border-indigo-200/60'
+              : 'bg-slate-100/90 border-slate-200/90'
           }`}
         >
-          <div className="px-3 py-1 text-[10px] font-black uppercase text-gray-400">Theme:</div>
+          <span className={`px-2.5 py-1 text-[11px] font-semibold ${theme === 'Night' ? 'text-slate-400' : 'text-slate-500'}`}>
+            Theme
+          </span>
           {(['Professional', 'Colorful', 'Attractive', 'Day', 'Night'] as ThemeType[]).map(t => (
             <button
               key={t}
               onClick={() => setTheme(t)}
-              className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
                 theme === t
                   ? theme === 'Night'
-                    ? 'bg-slate-700 text-cyan-400 shadow-sm'
-                    : 'bg-white text-blue-600 shadow-sm'
+                    ? 'bg-slate-700/90 text-sky-200 shadow-2xs'
+                    : theme === 'Colorful'
+                    ? 'bg-white text-emerald-800 shadow-2xs border border-emerald-200/80'
+                    : theme === 'Attractive'
+                    ? 'bg-white text-indigo-800 shadow-2xs border border-indigo-200/80'
+                    : theme === 'Day'
+                    ? 'bg-white text-stone-900 shadow-2xs border border-stone-200/90'
+                    : 'bg-white text-slate-900 shadow-2xs border border-slate-200/80'
                   : theme === 'Night'
-                  ? 'text-slate-500 hover:text-slate-300'
-                  : 'text-gray-500 hover:text-gray-700'
+                  ? 'text-slate-400 hover:text-slate-200'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               {t}
@@ -1425,60 +1469,58 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
       </div>
 
       {/* Navigation Bar */}
-      <nav className="flex justify-center mb-8 no-print">
-        <div className="p-2 bg-slate-900/95 backdrop-blur-md rounded-3xl border border-slate-800/90 shadow-2xl flex flex-wrap sm:flex-nowrap gap-2 w-full xl:w-5/6 mx-auto transition-all duration-500">
+      <nav className="flex justify-center mb-6 no-print">
+        <div
+          className={`p-1.5 rounded-2xl border flex flex-wrap sm:flex-nowrap gap-1.5 w-full xl:w-5/6 mx-auto transition-colors duration-300 ${
+            theme === 'Night'
+              ? 'bg-[#18202c] border-slate-700/80 shadow-md'
+              : theme === 'Day'
+              ? 'bg-stone-100/90 border-stone-200/90 shadow-2xs'
+              : theme === 'Colorful'
+              ? 'bg-emerald-50/70 border-emerald-200/70 shadow-2xs'
+              : theme === 'Attractive'
+              ? 'bg-indigo-50/50 border-indigo-200/60 shadow-2xs'
+              : 'bg-slate-100/90 border-slate-200/90 shadow-2xs'
+          }`}
+        >
           {visibleTabs.map(tab => {
             const isActive = activeTab === tab.id;
 
-            let activeClass =
-              'bg-gradient-to-r from-indigo-600 via-indigo-500 to-violet-600 text-white shadow-lg shadow-indigo-600/30 border-indigo-400/40';
-            let inactiveClass =
-              'bg-slate-800/80 hover:bg-slate-700/90 text-slate-300 hover:text-white border-slate-700/60';
-            let iconColor = isActive ? 'text-white' : 'text-slate-400';
+            const activeClass =
+              theme === 'Night'
+                ? 'bg-[#253348] text-sky-100 border-sky-400/30 shadow-xs'
+                : theme === 'Colorful'
+                ? 'bg-emerald-700 text-white border-emerald-700 shadow-xs'
+                : theme === 'Attractive'
+                ? 'bg-indigo-700 text-white border-indigo-700 shadow-xs'
+                : theme === 'Day'
+                ? 'bg-stone-800 text-stone-50 border-stone-800 shadow-xs'
+                : 'bg-slate-800 text-white border-slate-800 shadow-xs';
 
-            if (tab.id === 'StaffPortal') {
-              activeClass = 'bg-gradient-to-r from-indigo-600 via-indigo-500 to-violet-600 text-white shadow-lg shadow-indigo-600/30 border-indigo-300/40';
-              inactiveClass = 'bg-indigo-950/70 hover:bg-indigo-900/90 text-indigo-200 hover:text-white border-indigo-800/60 shadow-xs';
-              iconColor = isActive ? 'text-white' : 'text-indigo-400';
-            } else if (tab.id === 'Calendar') {
-              activeClass = 'bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 text-white shadow-lg shadow-blue-600/30 border-blue-300/40';
-              inactiveClass = 'bg-slate-800/90 hover:bg-slate-700/90 text-slate-200 hover:text-white border-slate-700/60 shadow-xs';
-              iconColor = isActive ? 'text-white' : 'text-blue-400';
-            } else if (tab.id === 'Wards') {
-              activeClass = 'bg-gradient-to-r from-blue-600 via-indigo-600 to-cyan-600 text-white shadow-lg shadow-blue-600/30 border-blue-300/40';
-              inactiveClass = 'bg-blue-950/70 hover:bg-blue-900/90 text-blue-200 hover:text-white border-blue-800/60 shadow-xs';
-              iconColor = isActive ? 'text-white' : 'text-blue-400';
-            } else if (tab.id === 'Staff') {
-              activeClass = 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-lg shadow-emerald-600/30 border-emerald-300/40';
-              inactiveClass = 'bg-emerald-950/70 hover:bg-emerald-900/90 text-emerald-200 hover:text-white border-emerald-800/60 shadow-xs';
-              iconColor = isActive ? 'text-white' : 'text-emerald-400';
-            } else if (tab.id === 'Rules') {
-              activeClass = 'bg-gradient-to-r from-amber-600 to-orange-600 text-white shadow-lg shadow-amber-600/30 border-amber-300/40';
-              inactiveClass = 'bg-amber-950/70 hover:bg-amber-900/90 text-amber-200 hover:text-white border-amber-800/60 shadow-xs';
-              iconColor = isActive ? 'text-white' : 'text-amber-400';
-            } else if (tab.id === 'Generate') {
-              activeClass = 'bg-gradient-to-r from-teal-500 via-cyan-600 to-blue-600 text-white shadow-lg shadow-cyan-600/30 border-cyan-300/40';
-              inactiveClass = 'bg-teal-950/70 hover:bg-teal-900/90 text-teal-200 hover:text-white border-teal-800/60 shadow-xs';
-              iconColor = isActive ? 'text-white' : 'text-teal-400';
-            } else if (tab.id === 'OnCall') {
-              activeClass = 'bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 text-white shadow-lg shadow-emerald-600/30 border-emerald-300/40';
-              inactiveClass = 'bg-emerald-950/70 hover:bg-emerald-900/90 text-emerald-200 hover:text-white border-emerald-800/60 shadow-xs';
-              iconColor = isActive ? 'text-white' : 'text-emerald-400';
-            } else if (tab.id === 'Users') {
-              activeClass = 'bg-gradient-to-r from-violet-600 via-purple-600 to-indigo-600 text-white shadow-lg shadow-violet-600/30 border-violet-300/40';
-              inactiveClass = 'bg-violet-950/70 hover:bg-violet-900/90 text-violet-200 hover:text-white border-violet-800/60 shadow-xs';
-              iconColor = isActive ? 'text-white' : 'text-violet-400';
-            }
+            const inactiveClass =
+              theme === 'Night'
+                ? 'bg-transparent hover:bg-slate-800/80 text-slate-300 hover:text-slate-100 border-transparent'
+                : theme === 'Day'
+                ? 'bg-transparent hover:bg-white/80 text-stone-700 hover:text-stone-900 border-transparent'
+                : 'bg-transparent hover:bg-white/85 text-slate-600 hover:text-slate-900 border-transparent';
+
+            const iconColor = isActive
+              ? theme === 'Night'
+                ? 'text-sky-300'
+                : 'text-white'
+              : theme === 'Night'
+              ? 'text-slate-400'
+              : 'text-slate-500';
 
             return (
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id as TabType)}
-                className={`flex-1 flex items-center justify-center gap-2 py-3 px-3 sm:px-5 rounded-2xl transition-all duration-200 text-xs sm:text-sm font-black uppercase tracking-wider border active:scale-98 cursor-pointer ${
+                className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-3 sm:px-4 rounded-xl transition-all duration-150 text-xs sm:text-sm font-semibold border cursor-pointer whitespace-nowrap ${
                   isActive ? activeClass : inactiveClass
                 }`}
               >
-                <span className={`shrink-0 transition-transform duration-200 ${isActive ? 'scale-110' : ''} ${iconColor}`}>
+                <span className={`shrink-0 ${iconColor}`}>
                   {tab.icon}
                 </span>
                 <span className="truncate">{tab.label}</span>

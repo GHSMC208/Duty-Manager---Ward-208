@@ -351,16 +351,16 @@ function Staff() {
               </select>
             )}
           </div>
-          <div className="overflow-auto max-h-[75vh]">
-            <table className="text-sm border-collapse">
+          <div className="overflow-auto max-h-[75vh] print:max-h-none print:overflow-visible">
+            <table className="shift-grid-table text-sm border-collapse w-full">
               <thead>
                 <tr>
-                  <th className="sticky top-0 left-0 z-20 bg-slate-100 text-left p-2 shadow-[inset_0_-1px_0_0_rgba(148,163,184,0.45)]">
+                  <th className="sticky top-0 left-0 z-20 print:static bg-slate-100 text-slate-800 text-left p-2 shadow-[inset_0_-1px_0_0_rgba(148,163,184,0.45)] print:shadow-none print-header-personnel">
                     Staff
                   </th>
                   {Array.from({ length: days }, (_, i) => (
                     <th
-                      className="sticky top-0 z-10 bg-slate-100 p-2 shadow-[inset_0_-1px_0_0_rgba(148,163,184,0.45)]"
+                      className="sticky top-0 z-10 print:static bg-slate-100 text-slate-800 p-2 tabular-nums shadow-[inset_0_-1px_0_0_rgba(148,163,184,0.45)] print:shadow-none print-header-day"
                       key={i}
                     >
                       {i + 1}
@@ -370,13 +370,37 @@ function Staff() {
               </thead>
               <tbody>
                 {roster.rows.map((row: any, i: number) => (
-                  <tr className="border-t" key={i}>
-                    <th className="sticky left-0 bg-white text-left whitespace-nowrap p-2">{row.name}</th>
-                    {Array.from({ length: days }, (_, j) => (
-                      <td className="text-center border p-2" key={j}>
-                        {row.days[String(j + 1).padStart(2, '0')] || '–'}
-                      </td>
-                    ))}
+                  <tr className="border-t border-slate-200" key={i}>
+                    <th className="sticky left-0 print:static bg-white text-slate-900 text-left whitespace-nowrap p-2 font-semibold print-cell-personnel">{row.name}</th>
+                    {Array.from({ length: days }, (_, j) => {
+                      const code = row.days[String(j + 1).padStart(2, '0')] || '';
+                      const softTint =
+                        code === '1' || code === '1S' || code === 'R1'
+                          ? 'bg-sky-50 text-sky-950'
+                          : code === '2' || code === 'R2'
+                          ? 'bg-amber-100/75 text-amber-950'
+                          : code === '3' || code === 'R3'
+                          ? 'bg-slate-200/90 text-slate-950 font-bold'
+                          : code === 'L'
+                          ? 'bg-rose-100/80 text-rose-900'
+                          : code === 'O'
+                          ? 'bg-violet-100/75 text-violet-900'
+                          : code === 'H'
+                          ? 'bg-rose-50 text-rose-800'
+                          : code === 'P'
+                          ? 'bg-teal-100/70 text-teal-900'
+                          : code === 'W' || code === 'RW'
+                          ? 'bg-white text-slate-500'
+                          : 'bg-white text-slate-400';
+                      return (
+                        <td
+                          className={`text-center border border-slate-200/90 p-2 font-semibold tabular-nums ${softTint} ${code ? `shift-cell-${code}` : 'shift-cell--'}`}
+                          key={j}
+                        >
+                          {code || '–'}
+                        </td>
+                      );
+                    })}
                   </tr>
                 ))}
               </tbody>

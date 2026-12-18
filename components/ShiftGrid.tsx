@@ -564,27 +564,27 @@ const ShiftGrid: React.FC<Props> = ({
   }, [assignments, allVisibleDays, displayStaff]);
 
   const tableClasses = {
-    Professional: "border-gray-200 shadow-md rounded-xl bg-white",
-    Colorful: "border-emerald-200 shadow-xl rounded-2xl bg-white",
-    Attractive: "border-white/50 shadow-2xl rounded-[2rem] border-2 bg-white/90",
-    Day: "border-amber-100 shadow-xl rounded-3xl bg-white",
-    Night: "border-slate-700/50 shadow-2xl rounded-xl bg-[#0d1117]"
+    Professional: "border-slate-200/90 shadow-2xs rounded-xl bg-white print:border-slate-400 print:shadow-none print:rounded-none",
+    Colorful: "border-emerald-200/80 shadow-2xs rounded-xl bg-white print:border-slate-400 print:shadow-none print:rounded-none",
+    Attractive: "border-indigo-200/70 shadow-2xs rounded-xl bg-white print:border-slate-400 print:shadow-none print:rounded-none",
+    Day: "border-stone-200/90 shadow-2xs rounded-xl bg-[#fffefb] print:bg-white print:border-slate-400 print:shadow-none print:rounded-none",
+    Night: "border-slate-700/80 shadow-md rounded-xl bg-[#151b24] print:bg-white print:border-slate-400 print:shadow-none print:rounded-none"
   };
 
   const headerBg = {
-    Professional: "bg-slate-50",
-    Colorful: "bg-slate-50",
-    Attractive: "bg-indigo-50",
-    Day: "bg-amber-50",
-    Night: "bg-[#161b22]"
+    Professional: "bg-slate-100/90",
+    Colorful: "bg-emerald-50/70",
+    Attractive: "bg-indigo-50/70",
+    Day: "bg-stone-100/90",
+    Night: "bg-[#1c2432]"
   };
 
   const stickyHeaderShadow =
     theme === 'Night'
-      ? 'shadow-[inset_0_-1px_0_0_rgba(51,65,85,0.9)] print:shadow-none'
+      ? 'shadow-[inset_0_-1px_0_0_rgba(71,85,105,0.85)] print:shadow-none'
       : 'shadow-[inset_0_-1px_0_0_rgba(148,163,184,0.45)] print:shadow-none';
 
-  const textPrimary = theme === 'Night' ? 'text-slate-300' : 'text-slate-900';
+  const textPrimary = theme === 'Night' ? 'text-slate-200' : 'text-slate-800';
 
   const categoryLabels: Record<StaffCategoryFilter, string> = {
     ALL: 'All Staff',
@@ -638,18 +638,18 @@ const ShiftGrid: React.FC<Props> = ({
   return (
     <div ref={gridContainerRef} className="space-y-4 relative w-full">
       {/* Staff Category Filter & Entry Mode Controls Bar */}
-      <div className={`p-3 rounded-xl border shadow-sm no-print space-y-2.5 transition-all ${
-        theme === 'Night' ? 'bg-slate-900/80 border-slate-700 text-slate-200' :
-        theme === 'Day' ? 'bg-amber-50/80 border-amber-200 text-amber-950' :
-        theme === 'Colorful' ? 'bg-emerald-50/60 border-emerald-200 text-emerald-950' :
-        theme === 'Attractive' ? 'bg-indigo-50/40 border-indigo-100 text-indigo-950' :
-        'bg-slate-50 border-slate-200 text-slate-800'
+      <div className={`p-3 rounded-xl border no-print space-y-2.5 transition-colors ${
+        theme === 'Night' ? 'bg-[#18202c] border-slate-700/80 text-slate-200' :
+        theme === 'Day' ? 'bg-stone-50/90 border-stone-200/90 text-stone-900' :
+        theme === 'Colorful' ? 'bg-emerald-50/45 border-emerald-200/70 text-slate-800' :
+        theme === 'Attractive' ? 'bg-indigo-50/40 border-indigo-200/60 text-slate-800' :
+        'bg-slate-50/80 border-slate-200/90 text-slate-800'
       }`}>
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-2">
               <div className={`p-1.5 rounded-lg ${
-                theme === 'Night' ? 'bg-blue-900/50 text-cyan-400' : 'bg-blue-100 text-blue-700'
+                theme === 'Night' ? 'bg-slate-800 text-sky-300' : 'bg-sky-50 text-sky-800 border border-sky-200/70'
               }`}>
                 <ICONS.Users size={16} />
               </div>
@@ -987,38 +987,43 @@ const ShiftGrid: React.FC<Props> = ({
               {allVisibleDays.map((d, idx) => {
                 const isHoliday = config.holidays?.includes(d.dateStr);
                 const dayHeaderBg = isHoliday
-                  ? (theme === 'Night' ? 'bg-[#2a1520]' : 'bg-rose-50')
+                  ? (theme === 'Night' ? 'bg-[#2c1c24]' : 'bg-rose-50')
                   : d.isWeekend
-                  ? (theme === 'Night' ? 'bg-[#261f12]' : 'bg-amber-50')
+                  ? (theme === 'Night' ? 'bg-[#27231c]' : 'bg-amber-50/80')
                   : d.isContext
-                  ? (theme === 'Night' ? 'bg-[#1b222c]' : 'bg-slate-100')
+                  ? (theme === 'Night' ? 'bg-[#1a212e]' : 'bg-slate-100')
                   : headerBg[theme];
+                const printHeaderClass = isHoliday
+                  ? 'print-header-holiday'
+                  : d.isWeekend
+                  ? 'print-header-weekend'
+                  : 'print-header-day';
                 return (
                   <th 
                     key={d.dateStr} 
-                    className={`sticky top-0 z-30 print:static p-1 border-r border-gray-200/20 min-w-[24px] text-center print-header-day
+                    className={`sticky top-0 z-30 print:static p-1 border-r border-slate-200/60 dark:border-slate-700/40 min-w-[24px] text-center tabular-nums ${printHeaderClass}
                       ${dayHeaderBg} ${stickyHeaderShadow}
-                      ${!hideContextDays && idx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-gray-400') : ''}`}
+                      ${!hideContextDays && idx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-slate-400') : ''}`}
                     title={isHoliday ? "Public Holiday" : d.isWeekend ? "Weekend" : "Weekday"}
                   >
-                    <div className={`font-black ${d.isContext ? 'text-gray-400' : textPrimary} ${isHoliday ? 'text-rose-600' : d.isWeekend ? 'text-amber-600' : ''}`}>
+                    <div className={`font-black ${d.isContext ? 'text-slate-400' : textPrimary} ${isHoliday ? (theme === 'Night' ? 'text-rose-300' : 'text-rose-700') : d.isWeekend ? (theme === 'Night' ? 'text-amber-300' : 'text-amber-800') : ''}`}>
                       {d.day}
-                      {isHoliday && <span className="absolute top-0.5 right-0.5 w-1 h-1 bg-rose-500 rounded-full" />}
+                      {isHoliday && <span className="absolute top-0.5 right-0.5 w-1 h-1 bg-rose-500 rounded-full print:hidden" />}
                     </div>
-                    <div className={`text-[5px] font-bold uppercase print:text-[4px] ${isHoliday ? 'text-rose-500' : d.isWeekend ? 'text-amber-500' : 'text-gray-400'}`}>{getDayName(d.year, d.month, d.day)}</div>
+                    <div className={`text-[5px] font-bold uppercase print:text-[4.5px] ${isHoliday ? (theme === 'Night' ? 'text-rose-300' : 'text-rose-600') : d.isWeekend ? (theme === 'Night' ? 'text-amber-300' : 'text-amber-700') : 'text-slate-400'}`}>{getDayName(d.year, d.month, d.day)}</div>
                   </th>
                 );
               })}
-              <th className={`sticky top-0 z-30 print:static ${stickyHeaderShadow} p-1 border-r border-gray-200/20 ${theme === 'Night' ? 'bg-[#0d281f]' : 'bg-emerald-100'} font-black w-6 text-emerald-600`}>M</th>
-              <th className={`sticky top-0 z-30 print:static ${stickyHeaderShadow} p-1 border-r border-gray-200/20 ${theme === 'Night' ? 'bg-[#10203a]' : 'bg-blue-100'} font-black w-6 text-blue-600`}>E</th>
-              <th className={`sticky top-0 z-30 print:static ${stickyHeaderShadow} p-1 border-r border-gray-200/20 ${theme === 'Night' ? 'bg-[#171a3a]' : 'bg-indigo-100'} font-black w-6 text-indigo-400`}>N</th>
-              <th className={`sticky top-0 z-30 print:static ${stickyHeaderShadow} p-1 border-r border-gray-200/20 ${theme === 'Night' ? 'bg-slate-800' : 'bg-gray-200'} font-black w-6 text-gray-500`}>W</th>
-              <th className={`sticky top-0 z-30 print:static ${stickyHeaderShadow} p-1 border-r border-gray-200/20 ${theme === 'Night' ? 'bg-[#2b1f0e]' : 'bg-amber-100'} font-black w-6 text-amber-600`}>P</th>
-              <th className={`sticky top-0 z-30 print:static ${stickyHeaderShadow} p-1 border-r border-gray-200/20 ${theme === 'Night' ? 'bg-[#2d1318]' : 'bg-red-100'} font-black w-6 text-red-500`}>L</th>
-              <th className={`sticky top-0 z-30 print:static ${stickyHeaderShadow} p-1 ${theme === 'Night' ? 'bg-[#221333]' : 'bg-purple-100'} font-black w-6 text-purple-600`} title="Other Leave (O)">O</th>
+              <th className={`sticky top-0 z-30 print:static ${stickyHeaderShadow} p-1 border-r border-slate-200/60 print-total-col ${theme === 'Night' ? 'bg-[#1a2838] text-sky-200' : 'bg-sky-50 text-sky-900'} font-black w-6`}>M</th>
+              <th className={`sticky top-0 z-30 print:static ${stickyHeaderShadow} p-1 border-r border-slate-200/60 print-total-col ${theme === 'Night' ? 'bg-[#2b241c] text-amber-200' : 'bg-amber-50 text-amber-900'} font-black w-6`}>E</th>
+              <th className={`sticky top-0 z-30 print:static ${stickyHeaderShadow} p-1 border-r border-slate-200/60 print-total-col ${theme === 'Night' ? 'bg-[#232740] text-indigo-200' : 'bg-slate-200/80 text-slate-900'} font-black w-6`}>N</th>
+              <th className={`sticky top-0 z-30 print:static ${stickyHeaderShadow} p-1 border-r border-slate-200/60 print-total-col ${theme === 'Night' ? 'bg-[#1c2330] text-slate-300' : 'bg-slate-100 text-slate-600'} font-black w-6`}>W</th>
+              <th className={`sticky top-0 z-30 print:static ${stickyHeaderShadow} p-1 border-r border-slate-200/60 print-total-col ${theme === 'Night' ? 'bg-[#192b2c] text-teal-200' : 'bg-teal-50 text-teal-900'} font-black w-6`}>P</th>
+              <th className={`sticky top-0 z-30 print:static ${stickyHeaderShadow} p-1 border-r border-slate-200/60 print-total-col ${theme === 'Night' ? 'bg-[#2e1e26] text-rose-200' : 'bg-rose-50 text-rose-900'} font-black w-6`}>L</th>
+              <th className={`sticky top-0 z-30 print:static ${stickyHeaderShadow} p-1 print-total-col ${theme === 'Night' ? 'bg-[#261f36] text-violet-200' : 'bg-violet-50 text-violet-900'} font-black w-6`} title="Other Leave (O)">O</th>
             </tr>
           </thead>
-          <tbody className={`divide-y ${theme === 'Night' ? 'divide-slate-800' : 'divide-gray-100'}`}>
+          <tbody className={`divide-y ${theme === 'Night' ? 'divide-slate-800/90' : 'divide-slate-200/70'}`}>
             {displayStaff.map((member, sIdx) => {
               const totals = getStaffTotals(member.id);
               const isCP = member.isCounterPart;
@@ -1118,13 +1123,13 @@ const ShiftGrid: React.FC<Props> = ({
                       <td 
                         key={d.dateStr} 
                         onClick={(e) => handleCellClick(e, member, sIdx, d.dateStr, dIdx)}
-                        className={`p-1 border-r border-gray-200/10 text-center transition-all h-8 print:h-6 shift-cell-${shift} relative
-                          ${details.bg} ${details.color} font-black text-[10px] print:text-[8px]
-                          ${isActivePicker ? 'ring-2 ring-blue-500 z-20 relative scale-110 shadow-xl' : ''}
-                          ${isRequested ? 'ring-2 ring-red-500 ring-inset print:ring-0' : ''}
-                          ${isSeqInvalid ? 'ring-2 ring-rose-500 ring-inset bg-rose-500/20 font-extrabold print:ring-0' : ''}
-                          ${d.isContext ? 'opacity-30 grayscale' : ''}
-                          ${!hideContextDays && dIdx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-gray-400') : ''}
+                        className={`p-1 border-r ${theme === 'Night' ? 'border-slate-700/50' : 'border-slate-200/80'} text-center transition-colors h-8 print:h-6 shift-cell-${shift} relative tabular-nums
+                          ${details.bg} ${details.color} font-bold text-[10px] print:text-[8px]
+                          ${isActivePicker ? 'ring-2 ring-sky-600 z-20 relative shadow-md' : ''}
+                          ${isRequested ? (theme === 'Night' ? 'ring-1 ring-rose-400/80 ring-inset print:ring-0' : 'ring-1 ring-rose-500/75 ring-inset print:ring-0') : ''}
+                          ${isSeqInvalid ? 'ring-2 ring-rose-500 ring-inset bg-rose-100/70 font-extrabold print:ring-0' : ''}
+                          ${d.isContext ? 'opacity-45 grayscale' : ''}
+                          ${!hideContextDays && dIdx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-slate-400') : ''}
                           ${isCP ? 'cursor-not-allowed opacity-90' : readOnly ? 'cursor-default' : 'cursor-pointer'}`}
                         title={isSeqInvalid ? `⚠ Sequence Violation: ${seqVal.message}` : (isCP ? "Counterpart Duty (Mirrored)" : (readOnly ? "Protected Rota (View-Only) • Duty rota editing is authorized solely for Nurse Supervisors (NS)" : undefined))}
                       >
@@ -1132,7 +1137,7 @@ const ShiftGrid: React.FC<Props> = ({
                           {shift === ShiftType.None ? '·' : displayValue}
                           {isSeqInvalid && (
                             <span 
-                              className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-rose-600 text-white rounded-full flex items-center justify-center text-[7px] font-black shadow-xs print:hidden animate-pulse" 
+                              className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-rose-600 text-white rounded-full flex items-center justify-center text-[7px] font-black shadow-xs print:hidden" 
                               title={`Sequence Violation: ${seqVal.message}`}
                             >
                               !
@@ -1142,13 +1147,13 @@ const ShiftGrid: React.FC<Props> = ({
                       </td>
                     );
                   })}
-                  <td className={`p-1 border-r border-gray-200/20 text-center ${theme === 'Night' ? 'bg-emerald-950/20 text-emerald-400' : 'bg-emerald-50 text-emerald-900'} font-black`}>{totals.morning}</td>
-                  <td className={`p-1 border-r border-gray-200/20 text-center ${theme === 'Night' ? 'bg-blue-950/20 text-blue-400' : 'bg-blue-50 text-blue-900'} font-black`}>{totals.evening}</td>
-                  <td className={`p-1 border-r border-gray-200/20 text-center ${theme === 'Night' ? 'bg-indigo-950/20 text-indigo-400' : 'bg-indigo-50 text-indigo-900'} font-black`}>{totals.night}</td>
-                  <td className={`p-1 border-r border-gray-200/20 text-center ${theme === 'Night' ? 'bg-slate-800 text-slate-400' : 'bg-gray-100 text-gray-900'} font-black`}>{totals.off}</td>
-                  <td className={`p-1 border-r border-gray-200/20 text-center ${theme === 'Night' ? 'bg-amber-950/20 text-amber-400' : 'bg-amber-50 text-amber-900'} font-black`}>{totals.compLeave}</td>
-                  <td className={`p-1 border-r border-gray-200/20 text-center ${theme === 'Night' ? 'bg-red-950/20 text-red-400' : 'bg-red-50 text-red-900'} font-black`}>{totals.leave}</td>
-                  <td className={`p-1 text-center ${theme === 'Night' ? 'bg-purple-950/20 text-purple-400' : 'bg-purple-50 text-purple-900'} font-black`}>{totals.otherLeave}</td>
+                  <td className={`p-1 border-r border-slate-200/60 text-center tabular-nums print-total-col ${theme === 'Night' ? 'bg-[#182332] text-sky-200' : 'bg-sky-50/70 text-sky-950'} font-bold`}>{totals.morning}</td>
+                  <td className={`p-1 border-r border-slate-200/60 text-center tabular-nums print-total-col ${theme === 'Night' ? 'bg-[#262018] text-amber-200' : 'bg-amber-50/70 text-amber-950'} font-bold`}>{totals.evening}</td>
+                  <td className={`p-1 border-r border-slate-200/60 text-center tabular-nums print-total-col ${theme === 'Night' ? 'bg-[#20233a] text-indigo-200' : 'bg-slate-100 text-slate-900'} font-bold`}>{totals.night}</td>
+                  <td className={`p-1 border-r border-slate-200/60 text-center tabular-nums print-total-col ${theme === 'Night' ? 'bg-[#171d28] text-slate-300' : 'bg-white text-slate-600'} font-bold`}>{totals.off}</td>
+                  <td className={`p-1 border-r border-slate-200/60 text-center tabular-nums print-total-col ${theme === 'Night' ? 'bg-[#162627] text-teal-200' : 'bg-teal-50/60 text-teal-900'} font-bold`}>{totals.compLeave}</td>
+                  <td className={`p-1 border-r border-slate-200/60 text-center tabular-nums print-total-col ${theme === 'Night' ? 'bg-[#291a21] text-rose-200' : 'bg-rose-50/70 text-rose-900'} font-bold`}>{totals.leave}</td>
+                  <td className={`p-1 text-center tabular-nums print-total-col ${theme === 'Night' ? 'bg-[#221c30] text-violet-200' : 'bg-violet-50/60 text-violet-900'} font-bold`}>{totals.otherLeave}</td>
                 </tr>
               );
             })}
@@ -1179,10 +1184,10 @@ const ShiftGrid: React.FC<Props> = ({
               </tr>
             )}
           </tbody>
-          <tfoot className={`no-print print:hidden border-t-2 ${theme === 'Night' ? 'border-slate-700' : 'border-slate-400'}`}>
+          <tfoot className={`no-print print:hidden border-t-2 ${theme === 'Night' ? 'border-slate-700' : 'border-slate-300'}`}>
              {/* Detailed Morning Shift Totals */}
-             <tr className={`${SHIFT_DETAILS[ShiftType.Morning].bg} text-white print-total-row-M`}>
-                <td className={`sticky left-0 ${theme === 'Night' ? 'bg-slate-900' : 'bg-black/10'} z-10 p-1 border-r border-white/20 font-black text-[7px] uppercase print:static print-header-personnel`}>
+             <tr className={`${SHIFT_DETAILS[ShiftType.Morning].bg} ${SHIFT_DETAILS[ShiftType.Morning].color} border-b ${theme === 'Night' ? 'border-slate-700/60' : 'border-slate-200'} print-total-row-M`}>
+                <td className={`sticky left-0 ${SHIFT_DETAILS[ShiftType.Morning].bg} z-10 p-1.5 border-r ${theme === 'Night' ? 'border-slate-700/60' : 'border-slate-200'} font-black text-[7px] uppercase print:static print-header-personnel`}>
                   {isAllSelected 
                     ? 'Morning Total' 
                     : activeCategories.length === 1 
@@ -1194,24 +1199,24 @@ const ShiftGrid: React.FC<Props> = ({
                   const targetMin = isHoliday ? (config.minMorningHoliday ?? config.minMorning) : s.isWeekend ? (config.minMorningWeekend ?? config.minMorning) : config.minMorning;
                   const isShort = isAllSelected && s.m.total < targetMin;
                   return (
-                    <td key={idx} className={`text-center font-black text-[11px] ${!hideContextDays && idx === contextDays.length - 1 ? 'border-r-2 border-r-white/30' : 'border-r border-white/20'} ${isShort ? 'text-red-300 animate-pulse font-extrabold' : 'text-white'}`} title={isHoliday ? `Holiday Min Requirement: ${targetMin}` : s.isWeekend ? `Weekend Min Requirement: ${targetMin}` : `Weekday Min Requirement: ${targetMin}`}>
+                    <td key={idx} className={`text-center font-black text-[11px] tabular-nums ${!hideContextDays && idx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-slate-400') : (theme === 'Night' ? 'border-r border-slate-700/50' : 'border-r border-slate-200/80')} ${isShort ? (theme === 'Night' ? 'text-rose-300 underline decoration-rose-400 font-extrabold' : 'text-rose-700 bg-rose-100/70 font-extrabold') : ''}`} title={isHoliday ? `Holiday Min Requirement: ${targetMin}` : s.isWeekend ? `Weekend Min Requirement: ${targetMin}` : `Weekday Min Requirement: ${targetMin}`}>
                       {s.m.total}
                     </td>
                   );
                 })}
-                <td colSpan={7} className="bg-black/20"></td>
+                <td colSpan={7} className={theme === 'Night' ? 'bg-slate-900/40' : 'bg-slate-100/60'}></td>
              </tr>
-             <tr className={`${theme === 'Night' ? 'bg-[#0d1117] text-slate-400' : 'bg-slate-50 text-slate-900'}`}>
-                <td className={`sticky left-0 ${theme === 'Night' ? 'bg-slate-800' : 'bg-slate-100'} z-10 p-1 border-r border-gray-200/10 font-black text-[6px] uppercase print:static print-header-personnel`}>M Seniors/Males/CH</td>
+             <tr className={`${theme === 'Night' ? 'bg-[#141a23] text-slate-400' : 'bg-slate-50/80 text-slate-700'} border-b ${theme === 'Night' ? 'border-slate-800' : 'border-slate-200/70'}`}>
+                <td className={`sticky left-0 ${theme === 'Night' ? 'bg-[#1a2230]' : 'bg-slate-100/90'} z-10 p-1 border-r ${theme === 'Night' ? 'border-slate-700/60' : 'border-slate-200'} font-bold text-[6.5px] uppercase print:static print-header-personnel`}>M Seniors/Males/CH</td>
                 {stats.map((s, idx) => (
-                  <td key={idx} className={`text-center text-[6.5px] font-bold ${s.isWeekend ? (theme === 'Night' ? 'bg-amber-950/10' : 'bg-amber-50/40') : ''} ${!hideContextDays && idx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-gray-400') : 'border-r border-gray-200/10'}`}>
-                    <span className={s.m.seniors < config.minSenior ? (theme === 'Night' ? 'text-rose-400' : 'text-red-600') : ''}>S{s.m.seniors}</span>
-                    <span className="mx-0.5 opacity-30">/</span>
-                    <span className={s.m.males > config.maxMale ? (theme === 'Night' ? 'text-rose-400 font-black' : 'text-red-600 font-black') : ''}>M{s.m.males}</span>
+                  <td key={idx} className={`text-center text-[6.5px] font-bold tabular-nums ${s.isWeekend ? (theme === 'Night' ? 'bg-amber-950/15' : 'bg-amber-50/40') : ''} ${!hideContextDays && idx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-slate-400') : (theme === 'Night' ? 'border-r border-slate-800' : 'border-r border-slate-200/60')}`}>
+                    <span className={s.m.seniors < config.minSenior ? (theme === 'Night' ? 'text-rose-400' : 'text-rose-700') : ''}>S{s.m.seniors}</span>
+                    <span className="mx-0.5 opacity-35">/</span>
+                    <span className={s.m.males > config.maxMale ? (theme === 'Night' ? 'text-rose-400 font-black' : 'text-rose-700 font-black') : ''}>M{s.m.males}</span>
                     {s.m.caringHours > 0 && (
                       <>
-                        <span className="mx-0.5 opacity-30">/</span>
-                        <span className={s.m.caringHours > (config.maxCaringHoursPerShift ?? 2) ? (theme === 'Night' ? 'text-pink-400 font-black ring-1 ring-pink-500' : 'text-pink-600 font-black bg-pink-100 px-0.5 rounded') : 'text-pink-500 font-bold'}>C{s.m.caringHours}</span>
+                        <span className="mx-0.5 opacity-35">/</span>
+                        <span className={s.m.caringHours > (config.maxCaringHoursPerShift ?? 2) ? (theme === 'Night' ? 'text-pink-300 font-black ring-1 ring-pink-400/60' : 'text-rose-700 font-black bg-rose-100 px-0.5 rounded') : 'text-pink-600 font-bold'}>C{s.m.caringHours}</span>
                       </>
                     )}
                   </td>
@@ -1220,8 +1225,8 @@ const ShiftGrid: React.FC<Props> = ({
              </tr>
 
              {/* Detailed Evening Shift Totals */}
-             <tr className={`${SHIFT_DETAILS[ShiftType.Evening].bg} text-white print-total-row-E`}>
-                <td className={`sticky left-0 ${theme === 'Night' ? 'bg-slate-900' : 'bg-black/10'} z-10 p-1 border-r border-white/20 font-black text-[7px] uppercase print:static print-header-personnel`}>
+             <tr className={`${SHIFT_DETAILS[ShiftType.Evening].bg} ${SHIFT_DETAILS[ShiftType.Evening].color} border-b ${theme === 'Night' ? 'border-slate-700/60' : 'border-slate-200'} print-total-row-E`}>
+                <td className={`sticky left-0 ${SHIFT_DETAILS[ShiftType.Evening].bg} z-10 p-1.5 border-r ${theme === 'Night' ? 'border-slate-700/60' : 'border-slate-200'} font-black text-[7px] uppercase print:static print-header-personnel`}>
                   {isAllSelected 
                     ? 'Evening Total' 
                     : activeCategories.length === 1 
@@ -1233,24 +1238,24 @@ const ShiftGrid: React.FC<Props> = ({
                   const targetMin = isHoliday ? (config.minEveningHoliday ?? config.minEvening) : s.isWeekend ? (config.minEveningWeekend ?? config.minEvening) : config.minEvening;
                   const isShort = isAllSelected && s.e.total < targetMin;
                   return (
-                    <td key={idx} className={`text-center font-black text-[11px] ${!hideContextDays && idx === contextDays.length - 1 ? 'border-r-2 border-r-white/30' : 'border-r border-white/20'} ${isShort ? 'text-red-300 animate-pulse font-extrabold' : 'text-white'}`} title={isHoliday ? `Holiday Min Requirement: ${targetMin}` : s.isWeekend ? `Weekend Min Requirement: ${targetMin}` : `Weekday Min Requirement: ${targetMin}`}>
+                    <td key={idx} className={`text-center font-black text-[11px] tabular-nums ${!hideContextDays && idx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-slate-400') : (theme === 'Night' ? 'border-r border-slate-700/50' : 'border-r border-slate-200/80')} ${isShort ? (theme === 'Night' ? 'text-rose-300 underline decoration-rose-400 font-extrabold' : 'text-rose-700 bg-rose-100/70 font-extrabold') : ''}`} title={isHoliday ? `Holiday Min Requirement: ${targetMin}` : s.isWeekend ? `Weekend Min Requirement: ${targetMin}` : `Weekday Min Requirement: ${targetMin}`}>
                       {s.e.total}
                     </td>
                   );
                 })}
-                <td colSpan={7} className="bg-black/20"></td>
+                <td colSpan={7} className={theme === 'Night' ? 'bg-slate-900/40' : 'bg-slate-100/60'}></td>
              </tr>
-             <tr className={`${theme === 'Night' ? 'bg-[#0d1117] text-slate-400' : 'bg-slate-50 text-slate-900'}`}>
-                <td className={`sticky left-0 ${theme === 'Night' ? 'bg-slate-800' : 'bg-slate-100'} z-10 p-1 border-r border-gray-200/10 font-black text-[6px] uppercase print:static print-header-personnel`}>E Seniors/Males/CH</td>
+             <tr className={`${theme === 'Night' ? 'bg-[#141a23] text-slate-400' : 'bg-slate-50/80 text-slate-700'} border-b ${theme === 'Night' ? 'border-slate-800' : 'border-slate-200/70'}`}>
+                <td className={`sticky left-0 ${theme === 'Night' ? 'bg-[#1a2230]' : 'bg-slate-100/90'} z-10 p-1 border-r ${theme === 'Night' ? 'border-slate-700/60' : 'border-slate-200'} font-bold text-[6.5px] uppercase print:static print-header-personnel`}>E Seniors/Males/CH</td>
                 {stats.map((s, idx) => (
-                  <td key={idx} className={`text-center text-[6.5px] font-bold ${s.isWeekend ? (theme === 'Night' ? 'bg-amber-950/10' : 'bg-amber-50/40') : ''} ${!hideContextDays && idx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-gray-400') : 'border-r border-gray-200/10'}`}>
-                    <span className={s.e.seniors < config.minSenior ? (theme === 'Night' ? 'text-rose-400' : 'text-red-600') : ''}>S{s.e.seniors}</span>
-                    <span className="mx-0.5 opacity-30">/</span>
-                    <span className={s.e.males > config.maxMale ? (theme === 'Night' ? 'text-rose-400 font-black' : 'text-red-600 font-black') : ''}>M{s.e.males}</span>
+                  <td key={idx} className={`text-center text-[6.5px] font-bold tabular-nums ${s.isWeekend ? (theme === 'Night' ? 'bg-amber-950/15' : 'bg-amber-50/40') : ''} ${!hideContextDays && idx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-slate-400') : (theme === 'Night' ? 'border-r border-slate-800' : 'border-r border-slate-200/60')}`}>
+                    <span className={s.e.seniors < config.minSenior ? (theme === 'Night' ? 'text-rose-400' : 'text-rose-700') : ''}>S{s.e.seniors}</span>
+                    <span className="mx-0.5 opacity-35">/</span>
+                    <span className={s.e.males > config.maxMale ? (theme === 'Night' ? 'text-rose-400 font-black' : 'text-rose-700 font-black') : ''}>M{s.e.males}</span>
                     {s.e.caringHours > 0 && (
                       <>
-                        <span className="mx-0.5 opacity-30">/</span>
-                        <span className={s.e.caringHours > (config.maxCaringHoursPerShift ?? 2) ? (theme === 'Night' ? 'text-pink-400 font-black ring-1 ring-pink-500' : 'text-pink-600 font-black bg-pink-100 px-0.5 rounded') : 'text-pink-500 font-bold'}>C{s.e.caringHours}</span>
+                        <span className="mx-0.5 opacity-35">/</span>
+                        <span className={s.e.caringHours > (config.maxCaringHoursPerShift ?? 2) ? (theme === 'Night' ? 'text-pink-300 font-black ring-1 ring-pink-400/60' : 'text-rose-700 font-black bg-rose-100 px-0.5 rounded') : 'text-pink-600 font-bold'}>C{s.e.caringHours}</span>
                       </>
                     )}
                   </td>
@@ -1259,8 +1264,8 @@ const ShiftGrid: React.FC<Props> = ({
              </tr>
 
              {/* Detailed Night Shift Totals */}
-             <tr className={`${SHIFT_DETAILS[ShiftType.Night].bg} text-white print-total-row-N`}>
-                <td className={`sticky left-0 ${theme === 'Night' ? 'bg-[#0d1117]' : 'bg-black/10'} z-10 p-1 border-r border-white/20 font-black text-[7px] uppercase print:static print-header-personnel`}>
+             <tr className={`${SHIFT_DETAILS[ShiftType.Night].bg} ${SHIFT_DETAILS[ShiftType.Night].color} border-b ${theme === 'Night' ? 'border-slate-700/60' : 'border-slate-200'} print-total-row-N`}>
+                <td className={`sticky left-0 ${SHIFT_DETAILS[ShiftType.Night].bg} z-10 p-1.5 border-r ${theme === 'Night' ? 'border-slate-700/60' : 'border-slate-300/80'} font-black text-[7px] uppercase print:static print-header-personnel`}>
                   {isAllSelected 
                     ? 'Night Total' 
                     : activeCategories.length === 1 
@@ -1272,24 +1277,24 @@ const ShiftGrid: React.FC<Props> = ({
                   const targetMin = isHoliday ? (config.minNightHoliday ?? config.minNight) : s.isWeekend ? (config.minNightWeekend ?? config.minNight) : config.minNight;
                   const isShort = isAllSelected && s.n.total < targetMin;
                   return (
-                    <td key={idx} className={`text-center font-black text-[11px] ${!hideContextDays && idx === contextDays.length - 1 ? 'border-r-2 border-r-white/30' : 'border-r border-white/20'} ${isShort ? 'text-red-300 animate-pulse font-extrabold' : 'text-white'}`} title={isHoliday ? `Holiday Min Requirement: ${targetMin}` : s.isWeekend ? `Weekend Min Requirement: ${targetMin}` : `Weekday Min Requirement: ${targetMin}`}>
+                    <td key={idx} className={`text-center font-black text-[11px] tabular-nums ${!hideContextDays && idx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-slate-400') : (theme === 'Night' ? 'border-r border-slate-700/50' : 'border-r border-slate-300/70')} ${isShort ? (theme === 'Night' ? 'text-rose-300 underline decoration-rose-400 font-extrabold' : 'text-rose-700 bg-rose-100/70 font-extrabold') : ''}`} title={isHoliday ? `Holiday Min Requirement: ${targetMin}` : s.isWeekend ? `Weekend Min Requirement: ${targetMin}` : `Weekday Min Requirement: ${targetMin}`}>
                       {s.n.total}
                     </td>
                   );
                 })}
-                <td colSpan={7} className="bg-black/20"></td>
+                <td colSpan={7} className={theme === 'Night' ? 'bg-slate-900/40' : 'bg-slate-200/50'}></td>
              </tr>
-             <tr className={`${theme === 'Night' ? 'bg-[#0d1117] text-slate-400' : 'bg-slate-50 text-slate-900'}`}>
-                <td className={`sticky left-0 ${theme === 'Night' ? 'bg-slate-800' : 'bg-slate-100'} z-10 p-1 border-r border-gray-200/10 font-black text-[6px] uppercase print:static print-header-personnel`}>N Seniors/Males/CH</td>
+             <tr className={`${theme === 'Night' ? 'bg-[#141a23] text-slate-400' : 'bg-slate-50/80 text-slate-700'}`}>
+                <td className={`sticky left-0 ${theme === 'Night' ? 'bg-[#1a2230]' : 'bg-slate-100/90'} z-10 p-1 border-r ${theme === 'Night' ? 'border-slate-700/60' : 'border-slate-200'} font-bold text-[6.5px] uppercase print:static print-header-personnel`}>N Seniors/Males/CH</td>
                 {stats.map((s, idx) => (
-                  <td key={idx} className={`text-center text-[6.5px] font-bold ${s.isWeekend ? (theme === 'Night' ? 'bg-amber-950/10' : 'bg-amber-50/40') : ''} ${!hideContextDays && idx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-gray-400') : 'border-r border-gray-200/10'}`}>
-                    <span className={s.n.seniors < config.minSenior ? (theme === 'Night' ? 'text-rose-400' : 'text-red-600') : ''}>S{s.n.seniors}</span>
-                    <span className="mx-0.5 opacity-30">/</span>
-                    <span className={s.n.males > config.maxMale ? (theme === 'Night' ? 'text-rose-400 font-black' : 'text-red-600 font-black') : ''}>M{s.n.males}</span>
+                  <td key={idx} className={`text-center text-[6.5px] font-bold tabular-nums ${s.isWeekend ? (theme === 'Night' ? 'bg-amber-950/15' : 'bg-amber-50/40') : ''} ${!hideContextDays && idx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-slate-400') : (theme === 'Night' ? 'border-r border-slate-800' : 'border-r border-slate-200/60')}`}>
+                    <span className={s.n.seniors < config.minSenior ? (theme === 'Night' ? 'text-rose-400' : 'text-rose-700') : ''}>S{s.n.seniors}</span>
+                    <span className="mx-0.5 opacity-35">/</span>
+                    <span className={s.n.males > config.maxMale ? (theme === 'Night' ? 'text-rose-400 font-black' : 'text-rose-700 font-black') : ''}>M{s.n.males}</span>
                     {s.n.caringHours > 0 && (
                       <>
-                        <span className="mx-0.5 opacity-30">/</span>
-                        <span className={s.n.caringHours > (config.maxCaringHoursPerShift ?? 2) ? (theme === 'Night' ? 'text-pink-400 font-black ring-1 ring-pink-500' : 'text-pink-600 font-black bg-pink-100 px-0.5 rounded') : 'text-pink-500 font-bold'}>C{s.n.caringHours}</span>
+                        <span className="mx-0.5 opacity-35">/</span>
+                        <span className={s.n.caringHours > (config.maxCaringHoursPerShift ?? 2) ? (theme === 'Night' ? 'text-pink-300 font-black ring-1 ring-pink-400/60' : 'text-rose-700 font-black bg-rose-100 px-0.5 rounded') : 'text-pink-600 font-bold'}>C{s.n.caringHours}</span>
                       </>
                     )}
                   </td>
@@ -1587,28 +1592,28 @@ const ShiftGrid: React.FC<Props> = ({
         </div>
       )}
 
-      <div className={`p-4 rounded-xl border shadow-sm no-print transition-all duration-700 ${
-        theme === 'Attractive' ? 'bg-white/50 backdrop-blur-md border-white rounded-3xl' : 
-        theme === 'Night' ? 'bg-slate-800/40 border-slate-700/50 rounded-xl' :
-        theme === 'Day' ? 'bg-amber-50/50 border-amber-100 rounded-3xl' :
-        'bg-slate-50 border-gray-100'
+      <div className={`p-4 rounded-xl border no-print transition-colors duration-300 ${
+        theme === 'Attractive' ? 'bg-indigo-50/35 border-indigo-200/60' : 
+        theme === 'Night' ? 'bg-[#18202c] border-slate-700/70' :
+        theme === 'Day' ? 'bg-stone-50/90 border-stone-200/80' :
+        theme === 'Colorful' ? 'bg-emerald-50/35 border-emerald-200/60' :
+        'bg-slate-50/80 border-slate-200/80'
       }`}>
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h4 className="font-black text-slate-400 mb-2 text-[8px] uppercase tracking-widest flex items-center gap-2">
-              <div className={`w-1.5 h-1.5 rounded-full animate-pulse ${theme === 'Night' ? 'bg-cyan-400' : 'bg-blue-500'}`} />
-              Shift Legend ({theme})
+            <h4 className={`font-semibold mb-2 text-xs ${theme === 'Night' ? 'text-slate-300' : 'text-slate-600'}`}>
+              Shift Legend · {theme}
             </h4>
             <div className="flex flex-wrap gap-x-4 gap-y-2">
               {(Object.keys(SHIFT_DETAILS) as ShiftType[]).map((key) => {
                 const details = SHIFT_DETAILS[key];
                 return (
                   key !== ShiftType.None && (
-                    <div key={key} className="flex items-center gap-2 text-[8px]">
-                      <div className={`w-6 h-4 flex items-center justify-center rounded shadow-sm ${details.bg} ${details.color} font-black text-[7px] ${(key as string).startsWith('R') ? 'ring-1 ring-red-500 ring-inset' : ''}`}>
+                    <div key={key} className="flex items-center gap-1.5 text-[10px]">
+                      <div className={`w-6 h-4 flex items-center justify-center rounded border ${theme === 'Night' ? 'border-slate-700/70' : 'border-slate-300/70'} ${details.bg} ${details.color} font-bold text-[8px] ${(key as string).startsWith('R') ? 'ring-1 ring-rose-500/70 ring-inset' : ''}`}>
                         {(key as string).startsWith('R') ? (key === 'RW' ? 'W' : (key as string).charAt(1)) : key}
                       </div>
-                      <span className={`${theme === 'Night' ? 'text-slate-400' : 'text-slate-600'} font-black uppercase`}>{details.label}</span>
+                      <span className={`${theme === 'Night' ? 'text-slate-300' : 'text-slate-600'} font-medium`}>{details.label}</span>
                     </div>
                   )
                 );
@@ -1616,16 +1621,19 @@ const ShiftGrid: React.FC<Props> = ({
             </div>
           </div>
 
-          {/* Sequence rules reminder badge */}
-          <div className="p-2.5 rounded-xl bg-slate-900/90 text-white border border-slate-700/80 text-[9px] font-mono space-y-1">
-            <div className="flex items-center gap-1.5 font-sans font-bold text-slate-300 text-[10px]">
-              <span className="p-0.5 bg-blue-500 text-white rounded text-[8px]">⚡</span>
-              <span>Sequence Rules (Shift After Previous Day)</span>
+          {/* Sequence rules reminder */}
+          <div className={`px-3 py-2 rounded-lg border text-[10px] space-y-1 ${
+            theme === 'Night'
+              ? 'bg-[#141a23] text-slate-300 border-slate-700/80'
+              : 'bg-white text-slate-600 border-slate-200/90'
+          }`}>
+            <div className={`font-semibold ${theme === 'Night' ? 'text-slate-200' : 'text-slate-800'}`}>
+              Sequence Rules (Shift After Previous Day)
             </div>
-            <div className="flex flex-wrap items-center gap-3 text-slate-300">
-              <span>Morning (1): <strong className="text-blue-400 font-extrabold">W, L, O, P, 1</strong></span>
-              <span>Evening (2): <strong className="text-purple-400 font-extrabold">W, L, O, P, 1, 2</strong></span>
-              <span>Night (3): <strong className="text-indigo-400 font-extrabold">W, L, O, P, 1, 2, 3</strong></span>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10px]">
+              <span>Morning (1): <strong className={theme === 'Night' ? 'text-sky-300' : 'text-sky-900'}>W, L, O, H, P, 1</strong></span>
+              <span>Evening (2): <strong className={theme === 'Night' ? 'text-amber-300' : 'text-amber-900'}>W, L, O, H, P, 1, 2</strong></span>
+              <span>Night (3): <strong className={theme === 'Night' ? 'text-indigo-200' : 'text-slate-900'}>W, L, O, H, P, 1, 2, 3</strong></span>
             </div>
           </div>
         </div>

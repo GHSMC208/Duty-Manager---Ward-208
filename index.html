@@ -40,7 +40,7 @@
           font-size: 7px !important; /* Extremely compact for A4 Landscape */
         }
         table.shift-grid-table th, table.shift-grid-table td {
-          border: 0.5pt solid #cbd5e1 !important;
+          border: 0.5pt solid #94a3b8 !important;
           padding: 2px 1px !important;
           height: auto !important;
         }
@@ -50,82 +50,87 @@
         .sticky {
           position: static !important;
         }
-        
-        /* Clean print aesthetics for ShiftGrid headers and personnel */
+
+        /* Clean print aesthetics for ShiftGrid headers, personnel, and right-side totals (both color & B&W) */
         .print-header-personnel {
-          background-color: #f1f5f9 !important; /* Slate-100 */
-          color: #0f172a !important; /* Slate-900 */
-          font-weight: 900 !important;
+          background-color: #f1f5f9 !important;
+          color: #0f172a !important;
+          font-weight: 800 !important;
         }
         .print-cell-personnel {
           background-color: #ffffff !important;
           color: #0f172a !important;
-          font-weight: 800 !important;
+          font-weight: 700 !important;
         }
         .print-header-day {
           background-color: #f8fafc !important;
           color: #0f172a !important;
         }
-        
-        /* Fix background colors in print with clean contrast */
-        .bg-green-600 { background-color: #16a34a !important; }
-        .bg-blue-500 { background-color: #3b82f6 !important; }
-        .bg-indigo-900 { background-color: #1e1b4b !important; }
-        .bg-red-400 { background-color: #f87171 !important; }
-        .bg-gray-100 { background-color: #f3f4f6 !important; }
+        .print-header-weekend {
+          background-color: #f1f5f9 !important;
+          color: #0f172a !important;
+        }
+        .print-header-holiday {
+          background-color: #ffe4e6 !important;
+          color: #881337 !important;
+        }
+        .print-total-col {
+          background-color: #f8fafc !important;
+          color: #0f172a !important;
+          font-weight: 800 !important;
+        }
 
-        /* Specific high-contrast, ink-friendly print styling for shifts in the grid */
-        .shift-cell-M, .shift-cell-RM {
-          background-color: #f1f5f9 !important; /* Slate-100 */
-          color: #0f172a !important; /* Slate-900 */
+        /* Soft, ink-friendly shift colors with stepped luminance for BOTH color and B&W (grayscale) printouts */
+        .shift-cell-1, .shift-cell-1S, .shift-cell-R1 {
+          background-color: #eff6ff !important; /* Very light tint (luminance ~96% in B&W) */
+          color: #0f172a !important;
         }
-        .shift-cell-E, .shift-cell-RE {
-          background-color: #dbeafe !important; /* Light Blue-100 */
-          color: #1e40af !important; /* Blue-800 */
+        .shift-cell-2, .shift-cell-R2 {
+          background-color: #fef3c7 !important; /* Soft warm sand (luminance ~92% in B&W) */
+          color: #1c1917 !important;
         }
-        .shift-cell-N, .shift-cell-RN {
-          background-color: #e2e8f0 !important; /* Slate-200 */
-          color: #0f172a !important; /* Slate-900 */
+        .shift-cell-3, .shift-cell-R3 {
+          background-color: #dbe4f0 !important; /* Cool medium-light slate (luminance ~84% in B&W — clearly distinct from 1, 2, W) */
+          color: #0f172a !important;
+          font-weight: 900 !important;
         }
-        .shift-cell-Off, .shift-cell-W, .shift-cell-RW {
-          background-color: #ffffff !important;
-          color: #475569 !important; /* Slate-600 */
+        .shift-cell-W, .shift-cell-RW {
+          background-color: #ffffff !important; /* Pure white (luminance 100% in B&W) */
+          color: #475569 !important;
         }
         .shift-cell-L {
-          background-color: #fee2e2 !important; /* Light Red-100 */
-          color: #991b1b !important; /* Red-800 */
+          background-color: #ffe4e6 !important;
+          color: #881337 !important;
+        }
+        .shift-cell-O {
+          background-color: #ede9fe !important;
+          color: #4c1d95 !important;
         }
         .shift-cell-H {
-          background-color: #fef3c7 !important; /* Light Amber-100 */
-          color: #92400e !important; /* Amber-800 */
+          background-color: #fff1f2 !important;
+          color: #9f1239 !important;
         }
-        .shift-cell-MS {
-          background-color: #f1f5f9 !important;
-          color: #334155 !important;
+        .shift-cell-P {
+          background-color: #ccfbf1 !important;
+          color: #115e59 !important;
         }
-        .shift-cell-MO, .shift-cell-EO, .shift-cell-NO {
-          background-color: #fef3c7 !important;
-          color: #b45309 !important;
-        }
-
-        /* Totals rows styling in print */
-        .print-total-row-M {
-          background-color: #f1f5f9 !important;
+        .shift-cell-O1, .shift-cell-O2, .shift-cell-O3 {
+          background-color: #f8fafc !important;
           color: #0f172a !important;
+          box-shadow: inset 0 0 0 0.75pt #64748b !important;
         }
-        .print-total-row-E {
-          background-color: #dbeafe !important;
-          color: #1e40af !important;
+        .shift-cell-R1, .shift-cell-R2, .shift-cell-R3, .shift-cell-RW {
+          box-shadow: inset 0 0 0 0.85pt #475569 !important;
         }
-        .print-total-row-N {
-          background-color: #cbd5e1 !important;
-          color: #0f172a !important;
+        .shift-cell-- {
+          background-color: #ffffff !important;
+          color: #94a3b8 !important;
         }
       }
     </style>
 <link rel="stylesheet" href="/index.css">
 </head>
-  <body class="bg-gray-50 text-gray-900 min-h-screen">
+  <body class="bg-[#f8fafc] text-slate-900 min-h-screen antialiased">
     <div id="root"></div>
   <script type="module" src="/index.tsx"></script>
 </body>

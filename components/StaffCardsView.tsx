@@ -495,12 +495,12 @@ export const CardLayout: React.FC<CardLayoutProps> = ({
   // Style class maps
   const isRetro = colorMode === 'ClassicRetro';
 
-  // Card theme classes
+  // Card theme classes (print-safe even when viewing in Night mode)
   const outerBorderClass = isRetro 
-    ? 'border-[3px] border-black bg-white text-black rounded-xl shadow-none'
+    ? 'border-[2px] border-slate-900 bg-white text-slate-950 rounded-xl shadow-none'
     : appTheme === 'Night' 
-      ? 'border border-slate-700 bg-slate-950 text-slate-100 shadow-md rounded-2xl'
-      : 'border border-slate-200 bg-white text-slate-800 shadow-md rounded-2xl';
+      ? 'border border-slate-700 bg-[#18202c] text-slate-100 shadow-sm rounded-2xl print:bg-white print:text-slate-900 print:border-slate-400 print:shadow-none'
+      : 'border border-slate-200 bg-white text-slate-800 shadow-sm rounded-2xl print:border-slate-400 print:shadow-none';
 
   return (
     <div className={`${outerBorderClass} w-[240px] h-[180px] overflow-hidden select-none flex p-1.5 relative font-sans`}>
@@ -508,52 +508,54 @@ export const CardLayout: React.FC<CardLayoutProps> = ({
       <div className="flex-1 h-full flex flex-col justify-between p-1">
         
         {/* Calendar Title with Staff Member Name and Seniority */}
-        <div className="flex justify-between items-center border-b border-slate-200/60 dark:border-slate-800/80 pb-1">
+        <div className={`flex justify-between items-center border-b pb-1 ${appTheme === 'Night' ? 'border-slate-700/80 print:border-slate-300' : 'border-slate-200/80'}`}>
           <div className="flex items-center gap-1.5 overflow-hidden">
             <div className="flex flex-col text-left overflow-hidden">
               {(() => {
                 const isHa = member.name.trim().startsWith('HA') || member.name.trim().startsWith('(HA)') || member.name.trim().startsWith('MSA') || member.name.trim().startsWith('(MSA)') || !!member.isHa;
                 return (
-                  <span className={`text-[10px] font-black uppercase tracking-tight leading-none truncate max-w-[130px] ${isHa ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-800 dark:text-slate-100'}`}>
+                  <span className={`text-[10px] font-extrabold uppercase tracking-tight leading-none truncate max-w-[130px] ${isHa ? (appTheme === 'Night' ? 'text-emerald-300 print:text-slate-900' : 'text-emerald-800 print:text-slate-900') : (appTheme === 'Night' ? 'text-slate-100 print:text-slate-900' : 'text-slate-900')}`}>
                     {member.name || 'Anonymous'}
                   </span>
                 );
               })()}
-              <span className="text-[6px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider leading-none mt-0.5 flex items-center gap-1 truncate">
-                <span>{member.jobTitle ? member.jobTitle : (member.name.trim().startsWith('HA') || member.name.trim().startsWith('(HA)') || member.name.trim().startsWith('MSA') || member.name.trim().startsWith('(MSA)') || !!member.isHa ? 'MSA Staff' : (member.isSenior ? 'Senior' : 'Junior'))} • {config.month}</span>
+              <span className="text-[6px] font-bold text-slate-500 uppercase tracking-wider leading-none mt-0.5 flex items-center gap-1 truncate">
+                <span>{member.jobTitle ? member.jobTitle : (member.name.trim().startsWith('HA') || member.name.trim().startsWith('(HA)') || member.name.trim().startsWith('MSA') || member.name.trim().startsWith('(MSA)') || !!member.isHa ? 'MSA Staff' : (member.isSenior ? 'Senior' : 'Junior'))} · {config.month}</span>
                 {!member.isMale && member.hasCaringHours && (
-                  <span className="text-pink-600 font-extrabold text-[5.5px] bg-pink-50 dark:bg-pink-950/60 px-1 py-0.2 rounded border border-pink-200 dark:border-pink-800 shrink-0">
+                  <span className="text-rose-700 font-extrabold text-[5.5px] bg-rose-50 px-1 py-0.2 rounded border border-rose-200 shrink-0">
                     Caring
                   </span>
                 )}
               </span>
             </div>
           </div>
-          <span className="text-[6.5px] font-black px-1.5 py-0.5 bg-slate-100 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400 rounded uppercase tracking-widest font-mono shrink-0">
+          <span className={`text-[6.5px] font-bold px-1.5 py-0.5 rounded uppercase tracking-wider font-mono shrink-0 ${appTheme === 'Night' ? 'bg-slate-800 text-slate-300 print:bg-slate-100 print:text-slate-700' : 'bg-slate-100 text-slate-600'}`}>
             {rosterTitle || 'DUTY'}
           </span>
         </div>
 
         {/* Calendar Weekdays Row */}
-        <div className="grid grid-cols-7 text-[7px] font-black uppercase text-center text-slate-400 dark:text-slate-500 border-b border-slate-200/50 dark:border-slate-800/50 py-0.5">
+        <div className={`grid grid-cols-7 text-[7px] font-extrabold uppercase text-center border-b py-0.5 ${appTheme === 'Night' ? 'text-slate-400 border-slate-700/70 print:text-slate-600 print:border-slate-300' : 'text-slate-500 border-slate-200/70'}`}>
           <span>S</span>
           <span>M</span>
           <span>T</span>
           <span>W</span>
           <span>T</span>
-          <span className="text-amber-500 dark:text-amber-400 font-extrabold">F</span>
-          <span className="text-amber-500 dark:text-amber-400 font-extrabold">S</span>
+          <span className="text-amber-700 font-extrabold print:text-slate-900">F</span>
+          <span className="text-amber-700 font-extrabold print:text-slate-900">S</span>
         </div>
 
         {/* 7-Column Grid Cells */}
-        <div className="grid grid-cols-7 gap-[1px] bg-slate-200/60 dark:bg-slate-800/60 rounded overflow-hidden border border-slate-200/50 dark:border-slate-800/50">
+        <div className={`grid grid-cols-7 gap-[1px] rounded overflow-hidden border ${appTheme === 'Night' ? 'bg-slate-700/70 border-slate-700/70 print:bg-slate-300 print:border-slate-400' : 'bg-slate-200/80 border-slate-200/80 print:bg-slate-300 print:border-slate-400'}`}>
           {gridCells.map((cell, idx) => {
             const isPadding = cell.isPadding;
 
             if (isPadding || !cell.dateStr) {
               const cellBgClass = isRetro
                 ? 'bg-white'
-                : 'bg-transparent';
+                : appTheme === 'Night'
+                  ? 'bg-[#151b24] print:bg-white'
+                  : 'bg-slate-50/50 print:bg-white';
               return (
                 <div 
                   key={`padding-${idx}`} 
@@ -569,20 +571,20 @@ export const CardLayout: React.FC<CardLayoutProps> = ({
             const shiftCode = assignment ? assignment.shift : '';
 
             // Formatting backgrounds for retro vs colored theme
-            let cellBg = 'bg-white dark:bg-slate-950';
-            let shiftTextColor = 'text-slate-800 dark:text-slate-100';
-            let dayNumColor = 'text-slate-400 dark:text-slate-500';
+            let cellBg = appTheme === 'Night' ? 'bg-[#18202c] print:bg-white' : 'bg-white';
+            let shiftTextColor = appTheme === 'Night' ? 'text-slate-100 print:text-slate-900' : 'text-slate-900';
+            let dayNumColor = appTheme === 'Night' ? 'text-slate-400 print:text-slate-500' : 'text-slate-500';
 
             const isWeekend = (idx % 7 === 5) || (idx % 7 === 6); // Fri or Sat
             const isHoliday = config.holidays?.includes(cell.dateStr);
 
             if (isRetro) {
               if (shiftCode === ShiftType.Off || shiftCode === ShiftType.RequestedOff) {
-                cellBg = 'bg-gray-200 font-bold';
+                cellBg = 'bg-slate-100 font-bold';
               } else if (isHoliday) {
-                cellBg = 'bg-rose-100 font-bold';
+                cellBg = 'bg-rose-50 font-bold';
               } else if (isWeekend) {
-                cellBg = 'bg-amber-100 font-bold';
+                cellBg = 'bg-amber-50 font-bold';
               }
             } else {
               if (shiftCode && shiftCode !== ShiftType.None) {
@@ -591,21 +593,21 @@ export const CardLayout: React.FC<CardLayoutProps> = ({
                   cellBg = shiftStyles.bg;
                   shiftTextColor = shiftStyles.color;
                 } else {
-                  cellBg = 'bg-slate-100 dark:bg-slate-800';
+                  cellBg = 'bg-slate-100';
                 }
 
                 if (isHoliday) {
-                  cellBg += ' ring-1 ring-inset ring-rose-500/50';
+                  cellBg += ' ring-1 ring-inset ring-rose-400/70';
                 } else if (isWeekend) {
-                  cellBg += ' ring-1 ring-inset ring-amber-500/30';
+                  cellBg += ' ring-1 ring-inset ring-amber-400/50';
                 }
               } else {
                 if (isHoliday) {
-                  cellBg = 'bg-rose-50/50 dark:bg-rose-950/20';
-                  dayNumColor = 'text-rose-500 dark:text-rose-400 font-bold';
+                  cellBg = appTheme === 'Night' ? 'bg-[#2c1c24] print:bg-rose-50' : 'bg-rose-50/70';
+                  dayNumColor = 'text-rose-700 font-bold';
                 } else if (isWeekend) {
-                  cellBg = 'bg-amber-50/50 dark:bg-amber-950/20';
-                  dayNumColor = 'text-amber-500 dark:text-amber-400 font-bold';
+                  cellBg = appTheme === 'Night' ? 'bg-[#27231c] print:bg-amber-50' : 'bg-amber-50/60';
+                  dayNumColor = 'text-amber-700 font-bold';
                 }
               }
             }
@@ -613,18 +615,15 @@ export const CardLayout: React.FC<CardLayoutProps> = ({
             return (
               <div 
                 key={cell.dateStr} 
-                className={`${cellBg} h-[15.5px] flex items-center justify-between px-1 relative select-none`}
+                className={`${cellBg} ${!isRetro && shiftCode ? `shift-cell-${shiftCode}` : ''} h-[15.5px] flex items-center justify-between px-1 relative select-none tabular-nums`}
               >
-                <span className={`text-[6.5px] font-bold leading-none ${dayNumColor}`}>
+                <span className={`text-[6.5px] font-semibold leading-none ${dayNumColor}`}>
                   {cell.dayNum}
                 </span>
                 {shiftCode && shiftCode !== ShiftType.None && (
                   <span className={`text-[8px] font-black font-mono leading-none tracking-tighter ${shiftTextColor}`}>
                     {shiftCode}
                   </span>
-                )}
-                {!isRetro && isHoliday && (
-                  <span className="absolute top-0.5 right-0.5 w-0.5 h-0.5 bg-rose-500 rounded-full" />
                 )}
               </div>
             );
