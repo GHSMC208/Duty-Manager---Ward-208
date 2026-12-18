@@ -51,20 +51,29 @@ const Generator: React.FC<Props> = ({
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [lastStats, setLastStats] = useState<SolverResult['stats'] | null>(null);
 
-  const currentIdx = MONTHS.indexOf(config.month);
-  const validIdx = currentIdx === -1 ? 11 : currentIdx;
-  const nextMonthInfo = validIdx === 11 
-    ? { month: 'January', year: config.year + 1, monthIdx: 0 }
-    : { month: MONTHS[validIdx + 1], year: config.year, monthIdx: validIdx + 1 };
+  const now = new Date();
+  const currentMonthInfo = {
+    month: MONTHS[now.getMonth()],
+    year: now.getFullYear(),
+    monthIdx: now.getMonth()
+  };
+  const nextDate = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+  const nextMonthInfo = {
+    month: MONTHS[nextDate.getMonth()],
+    year: nextDate.getFullYear(),
+    monthIdx: nextDate.getMonth()
+  };
 
-  const defaultDeployDate = config.nextMonthDeployDate || `${config.year}-${(validIdx + 1).toString().padStart(2, '0')}-25`;
+  const defaultDeployDate =
+    config.nextMonthDeployDate ||
+    `${currentMonthInfo.year}-${(currentMonthInfo.monthIdx + 1).toString().padStart(2, '0')}-25`;
 
   const [targetPeriod, setTargetPeriod] = useState<'current' | 'next'>('next');
   const [deployDate, setDeployDate] = useState<string>(defaultDeployDate);
   const [autoDeploy, setAutoDeploy] = useState<boolean>(!!config.isNextMonthDeployed);
 
-  const targetMonth = targetPeriod === 'next' ? nextMonthInfo.month : config.month;
-  const targetYear = targetPeriod === 'next' ? nextMonthInfo.year : config.year;
+  const targetMonth = targetPeriod === 'next' ? nextMonthInfo.month : currentMonthInfo.month;
+  const targetYear = targetPeriod === 'next' ? nextMonthInfo.year : currentMonthInfo.year;
 
   const handleApiKeyChange=setApiKeyInput;
 
@@ -86,8 +95,7 @@ const Generator: React.FC<Props> = ({
         ...config,
         month: targetMonth,
         year: targetYear,
-        nextMonthDeployDate: targetPeriod === 'next' ? deployDate : config.nextMonthDeployDate,
-        isNextMonthDeployed: targetPeriod === 'next' ? (autoDeploy || !!config.isNextMonthDeployed) : config.isNextMonthDeployed
+        nextMonthDeployDate: targetPeriod === 'next' ? deployDate : config.nextMonthDeployDate
       };
 
       let newGenerated: Assignment[] = [];
@@ -116,8 +124,8 @@ const Generator: React.FC<Props> = ({
       const engineName = selectedEngine === 'local' ? 'Local System Solver' : 'Gemini AI Engine';
       setSuccessMessage(
         targetPeriod === 'next'
-          ? "Draft generated. Review before using Save and publish."
-          : `Successfully generated Current Month (${targetMonth} ${targetYear}) schedule using ${engineName}!`
+          ? `Next Scheduling Month (${targetMonth} ${targetYear}) draft generated using Shift Rules. Review in Rota Schedule and click Release to Staff when ready.`
+          : `Successfully generated Current Ongoing Month (${targetMonth} ${targetYear}) schedule using ${engineName}.`
       );
     } catch (err: any) {
       setError(err.message || 'Failed to generate schedule. Please check your configuration and try again.');
@@ -293,9 +301,14 @@ const Generator: React.FC<Props> = ({
 
         {/* Target Month Selector Tabs */}
         <div className="p-6 bg-white border-b border-slate-100 space-y-3">
-          <label className="text-xs font-black uppercase text-slate-600 tracking-wider block">
-            2. Select Target Schedule Period
-          </label>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="text-xs font-black uppercase text-slate-600 tracking-wider block">
+              2. Select Target Schedule Period
+            </label>
+            <span className="text-xs font-semibold text-indigo-700">
+              Shift Rules &amp; Public Holidays are configured for {nextMonthInfo.month} {nextMonthInfo.year}
+            </span>
+          </div>
           <div className="flex flex-wrap gap-3">
             <button
               type="button"
@@ -307,9 +320,9 @@ const Generator: React.FC<Props> = ({
               }`}
             >
               <Sparkles size={16} className={targetPeriod === 'next' ? 'text-amber-300' : 'text-indigo-500'} />
-              <span>Next Month ({nextMonthInfo.month} {nextMonthInfo.year})</span>
+              <span>Next Scheduling Month ({nextMonthInfo.month} {nextMonthInfo.year})</span>
               <span className="px-2 py-0.5 bg-amber-400 text-amber-950 text-[10px] font-black rounded-md uppercase">
-                Recommended
+                Shift Rules Target
               </span>
             </button>
 
@@ -323,7 +336,7 @@ const Generator: React.FC<Props> = ({
               }`}
             >
               <CalendarIcon size={16} />
-              <span>Current Month ({config.month} {config.year})</span>
+              <span>Current Ongoing Month ({currentMonthInfo.month} {currentMonthInfo.year})</span>
             </button>
           </div>
         </div>

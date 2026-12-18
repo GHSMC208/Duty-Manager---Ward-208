@@ -1,7 +1,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { RosterConfig, StaffMember, Assignment, ShiftType } from '../types';
-import { ICONS, MONTHS, YEARS } from '../constants';
+import { ICONS, MONTHS } from '../constants';
 
 interface Props {
   config: RosterConfig;
@@ -12,6 +12,22 @@ interface Props {
 
 const RulesManager: React.FC<Props> = ({ config, onUpdate, staff, assignments }) => {
   const [activeCategory, setActiveCategory] = useState<'regular' | 'ha'>('regular');
+
+  // Shift Rules always target the Next Scheduling Month (for scheduling & AI generation)
+  const nextScheduling = useMemo(() => {
+    const now = new Date();
+    const d = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+    const year = d.getFullYear();
+    const monthIdx = d.getMonth();
+    const month = MONTHS[monthIdx];
+    const prefix = `${year}-${String(monthIdx + 1).padStart(2, '0')}-`;
+    return { year, monthIdx, month, prefix };
+  }, []);
+
+  const scheduleYear = nextScheduling.year;
+  const scheduleMonthIdx = nextScheduling.monthIdx;
+  const scheduleMonth = nextScheduling.month;
+  const schedulePrefix = nextScheduling.prefix;
 
   const handleChange = (key: keyof RosterConfig, value: any) => {
     onUpdate({ ...config, [key]: value });
@@ -35,8 +51,7 @@ const RulesManager: React.FC<Props> = ({ config, onUpdate, staff, assignments })
   };
 
   const toggleHoliday = (dayNum: number) => {
-    const monthIdx = MONTHS.indexOf(config.month);
-    const dateStr = `${config.year}-${(monthIdx + 1).toString().padStart(2, '0')}-${dayNum.toString().padStart(2, '0')}`;
+    const dateStr = `${scheduleYear}-${(scheduleMonthIdx + 1).toString().padStart(2, '0')}-${dayNum.toString().padStart(2, '0')}`;
     const currentHolidays = config.holidays || [];
     let updatedHolidays: string[];
     if (currentHolidays.includes(dateStr)) {
@@ -47,13 +62,16 @@ const RulesManager: React.FC<Props> = ({ config, onUpdate, staff, assignments })
     handleChange('holidays', updatedHolidays);
   };
 
+  const daysInMonth = useMemo(() => {
+    return new Date(scheduleYear, scheduleMonthIdx + 1, 0).getDate();
+  }, [scheduleYear, scheduleMonthIdx]);
+
   const renderHolidayPicker = () => {
     const days = [];
-    const monthIdx = MONTHS.indexOf(config.month);
     for (let d = 1; d <= daysInMonth; d++) {
-      const dateObj = new Date(config.year, monthIdx, d);
+      const dateObj = new Date(scheduleYear, scheduleMonthIdx, d);
       const dayOfWeekName = dateObj.toLocaleDateString('en-US', { weekday: 'short' });
-      const dateStr = `${config.year}-${(monthIdx + 1).toString().padStart(2, '0')}-${d.toString().padStart(2, '0')}`;
+      const dateStr = `${scheduleYear}-${(scheduleMonthIdx + 1).toString().padStart(2, '0')}-${d.toString().padStart(2, '0')}`;
       const isSelected = config.holidays?.includes(dateStr);
       const dayOfWeek = dateObj.getDay();
       const isWeekend = dayOfWeek === 5 || dayOfWeek === 6; // Friday & Saturday
@@ -84,13 +102,7 @@ const RulesManager: React.FC<Props> = ({ config, onUpdate, staff, assignments })
     );
   };
 
-  const daysInMonth = useMemo(() => {
-    const monthIdx = MONTHS.indexOf(config.month);
-    return new Date(config.year, monthIdx + 1, 0).getDate();
-  }, [config.month, config.year]);
-
   const smartAnalysis = useMemo(() => {
-    const monthIdx = MONTHS.indexOf(config.month);
     let totalSlotsRequired = 0;
 
     const isHA = activeCategory === 'ha';
@@ -117,10 +129,10 @@ const RulesManager: React.FC<Props> = ({ config, onUpdate, staff, assignments })
     const minNHoliday = isHA ? (config.haMinNightHoliday ?? config.minNightHoliday ?? config.minNight) : (config.minNightHoliday ?? config.minNight);
 
     for (let dNum = 1; dNum <= daysInMonth; dNum++) {
-      const dateObj = new Date(config.year, monthIdx, dNum);
+      const dateObj = new Date(scheduleYear, scheduleMonthIdx, dNum);
       const dayOfWeek = dateObj.getDay();
       const isWeekend = dayOfWeek === 5 || dayOfWeek === 6; // Friday & Saturday
-      const dateStr = `${config.year}-${(monthIdx + 1).toString().padStart(2, '0')}-${dNum.toString().padStart(2, '0')}`;
+      const dateStr = `${scheduleYear}-${(scheduleMonthIdx + 1).toString().padStart(2, '0')}-${dNum.toString().padStart(2, '0')}`;
       const isHoliday = config.holidays?.includes(dateStr);
       
       let mm = minM;
@@ -148,7 +160,9 @@ const RulesManager: React.FC<Props> = ({ config, onUpdate, staff, assignments })
     const minStaffNeeded = Math.ceil(totalSlotsRequired / slotsPerStaffMember);
 
     const workingStaffCount = targetStaff.length;
-    const leaveDays = assignments.filter(a => a.shift === ShiftType.Leave && targetStaff.some(s => s.id === a.staffId)).length;
+    const leaveDays = assignments.filter(
+      a => a.date.startsWith(schedulePrefix) && a.shift === ShiftType.Leave && targetStaff.some(s => s.id === a.staffId)
+    ).length;
     
     // Net effective capacity of current team
     const totalPossibleSlots = workingStaffCount * daysInMonth;
@@ -174,16 +188,23 @@ const RulesManager: React.FC<Props> = ({ config, onUpdate, staff, assignments })
       maxLeaveAllowed,
       workingStaffCount
     };
-  }, [config, staff, assignments, daysInMonth, activeCategory]);
+  }, [config, staff, assignments, daysInMonth, activeCategory, scheduleYear, scheduleMonthIdx, schedulePrefix]);
 
   return (
     <div className="space-y-8 animate-in fade-in duration-500">
-      <div className="flex items-center gap-3 mb-6">
-        <ICONS.Settings className="text-blue-500" size={28} />
-        <div>
-          <h2 className="text-2xl font-bold text-gray-800">Configuration & Rules</h2>
-          <p className="text-sm text-gray-500">Optimize staffing levels and AI constraints</p>
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+        <div className="flex items-center gap-3">
+          <ICONS.Settings className="text-blue-500" size={28} />
+          <div>
+            <h2 className="text-2xl font-bold text-gray-800">Configuration &amp; Rules</h2>
+            <p className="text-sm text-gray-500">
+              Configured for Next Scheduling Month ({scheduleMonth} {scheduleYear}) &amp; AI Generation
+            </p>
+          </div>
         </div>
+        <span className="px-3.5 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs font-black uppercase tracking-wider">
+          Next Month Target: {scheduleMonth} {scheduleYear}
+        </span>
       </div>
 
       {/* Smart Manpower Insight Card */}
@@ -202,7 +223,7 @@ const RulesManager: React.FC<Props> = ({ config, onUpdate, staff, assignments })
           </div>
           <div className="flex-1">
             <h3 className="font-black text-xl text-gray-900 uppercase tracking-tight">Smart Manpower Insight</h3>
-            <p className="text-sm text-gray-600 font-medium">Monthly Analysis for {config.month} {config.year}</p>
+            <p className="text-sm text-gray-600 font-medium">Next Scheduling Month Analysis for {scheduleMonth} {scheduleYear}</p>
             
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 mt-6">
               <div className="bg-white p-4 rounded-xl border border-gray-100 shadow-sm">
@@ -305,27 +326,16 @@ const RulesManager: React.FC<Props> = ({ config, onUpdate, staff, assignments })
                   className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl font-bold focus:ring-2 focus:ring-blue-500 outline-none"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="text-[10px] font-black text-gray-400 uppercase block mb-2">Year</label>
-                  <select 
-                    value={config.year} 
-                    onChange={(e) => handleChange('year', parseInt(e.target.value))}
-                    className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl font-bold focus:ring-2 focus:ring-blue-500 outline-none"
-                  >
-                    {YEARS.map(y => <option key={y} value={y}>{y}</option>)}
-                  </select>
+              <div className="p-3.5 bg-indigo-50/70 border border-indigo-200 rounded-xl space-y-1">
+                <span className="text-[10px] font-black text-indigo-600 uppercase tracking-wider block">
+                  Scheduling &amp; AI Target Period
+                </span>
+                <div className="text-lg font-black text-indigo-950">
+                  {scheduleMonth} {scheduleYear}
                 </div>
-                <div>
-                  <label className="text-[10px] font-black text-gray-400 uppercase block mb-2">Month</label>
-                  <select 
-                    value={config.month} 
-                    onChange={(e) => handleChange('month', e.target.value)}
-                    className="w-full p-3 bg-gray-50 border border-gray-200 rounded-xl font-bold focus:ring-2 focus:ring-blue-500 outline-none"
-                  >
-                    {MONTHS.map(m => <option key={m} value={m}>{m}</option>)}
-                  </select>
-                </div>
+                <p className="text-[11px] text-indigo-800/80 font-medium leading-snug">
+                  Shift rules and public holidays automatically apply to the Next Scheduling Month for manual scheduling and AI rota generation.
+                </p>
               </div>
             </div>
           </div>
@@ -335,10 +345,10 @@ const RulesManager: React.FC<Props> = ({ config, onUpdate, staff, assignments })
               <span className="p-1 bg-rose-500 text-white rounded-lg flex items-center justify-center">
                 <ICONS.Sparkles size={14} />
               </span>
-              Public Holidays
+              Public Holidays ({scheduleMonth} {scheduleYear})
             </h3>
             <p className="text-xs text-gray-500 font-medium leading-relaxed">
-              Click on the days below to designate them as public holidays for this month.
+              Click on the days below to designate public holidays for {scheduleMonth} {scheduleYear}.
             </p>
             {renderHolidayPicker()}
           </div>
