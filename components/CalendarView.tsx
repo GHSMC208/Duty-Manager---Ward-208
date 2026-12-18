@@ -18,7 +18,10 @@ import {
   Layers, 
   ChevronDown, 
   SlidersHorizontal,
-  Lock 
+  Lock,
+  Send,
+  Clock,
+  History
 } from 'lucide-react';
 import ShiftGrid from './ShiftGrid';
 import StaffCardsView from './StaffCardsView';
@@ -44,6 +47,8 @@ interface Props {
   isTopAdmin?: boolean;
   currentUserRole?: UserRole;
   currentUser?: UserAccount;
+  publishedMonths?: Record<string, string>;
+  onReleaseMonth?: (year: number, monthName: string) => Promise<{ ok: boolean; error?: string }>;
 }
 
 const CalendarView: React.FC<Props> = ({ 
@@ -64,7 +69,9 @@ const CalendarView: React.FC<Props> = ({
   onUpdateConfig,
   isTopAdmin = false,
   currentUserRole,
-  currentUser
+  currentUser,
+  publishedMonths = {},
+  onReleaseMonth
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -113,9 +120,47 @@ const CalendarView: React.FC<Props> = ({
   const [showContextDays, setShowContextDays] = useState<boolean>(false);
   const [confirmModal, setConfirmModal] = useState<'PREV_5' | 'CURRENT' | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
+  const [releaseError, setReleaseError] = useState<string | null>(null);
   const [isToolsOpen, setIsToolsOpen] = useState<boolean>(false);
+  const [localPeriod, setLocalPeriod] = useState<{ year: number; month: string } | null>(null);
+  const [releaseConfirmOpen, setReleaseConfirmOpen] = useState<boolean>(false);
+  const [isReleasing, setIsReleasing] = useState<boolean>(false);
+
+  // 3 operational rotas: Previous Month, Current Ongoing Month (released), Next Scheduling Month (requires release to staff)
+  const rotaSlots = useMemo(() => {
+    const now = new Date();
+    const makeSlot = (offset: -1 | 0 | 1) => {
+      const d = new Date(now.getFullYear(), now.getMonth() + offset, 1);
+      const year = d.getFullYear();
+      const monthIdx = d.getMonth();
+      const month = MONTHS[monthIdx];
+      const key = `${year}-${String(monthIdx + 1).padStart(2, '0')}`;
+      return {
+        id: offset === -1 ? ('previous' as const) : offset === 0 ? ('current' as const) : ('next' as const),
+        title:
+          offset === -1
+            ? 'Previous Month'
+            : offset === 0
+            ? 'Current Ongoing Month'
+            : 'Next Scheduling Month',
+        year,
+        month,
+        monthIdx,
+        key
+      };
+    };
+    return [makeSlot(-1), makeSlot(0), makeSlot(1)] as const;
+  }, []);
+
+  const effectiveConfig = useMemo<RosterConfig>(() => {
+    if (!canEdit && localPeriod) {
+      return { ...config, year: localPeriod.year, month: localPeriod.month };
+    }
+    return config;
+  }, [canEdit, localPeriod, config]);
 
   const showFeedback = (msg: string) => {
+    setReleaseError(null);
     setFeedbackMsg(msg);
     setTimeout(() => {
       setFeedbackMsg(null);
@@ -127,28 +172,89 @@ const CalendarView: React.FC<Props> = ({
   };
 
   const monthIdx = useMemo(() => {
-    const idx = MONTHS.indexOf(config.month);
+    const idx = MONTHS.indexOf(effectiveConfig.month);
     return idx >= 0 ? idx : 0;
-  }, [config.month]);
+  }, [effectiveConfig.month]);
+
+  const activePeriodKey = useMemo(
+    () => `${effectiveConfig.year}-${String(monthIdx + 1).padStart(2, '0')}`,
+    [effectiveConfig.year, monthIdx]
+  );
+
+  const activeSlot = useMemo(
+    () => rotaSlots.find(s => s.key === activePeriodKey) || null,
+    [rotaSlots, activePeriodKey]
+  );
+
+  const slotShiftCounts = useMemo(() => {
+    const staffIds = new Set(staff.map(s => s.id));
+    const counts: Record<string, number> = {};
+    for (const slot of rotaSlots) counts[slot.key] = 0;
+    for (const a of assignments) {
+      if (a.shift === ShiftType.None || !staffIds.has(a.staffId)) continue;
+      const prefix = a.date.slice(0, 7);
+      if (prefix in counts) counts[prefix] += 1;
+    }
+    return counts;
+  }, [assignments, rotaSlots, staff]);
+
+  const isPeriodReleased = (periodKey: string) => Boolean(publishedMonths[periodKey]);
+
+  const activePeriodReleased = isPeriodReleased(activePeriodKey);
+  const activePublishedAt = publishedMonths[activePeriodKey];
+
+  const handleSelectRotaSlot = (slot: (typeof rotaSlots)[number]) => {
+    setReleaseConfirmOpen(false);
+    setReleaseError(null);
+    setIsEditMode(false);
+    if (canEdit && onUpdateConfig) {
+      onUpdateConfig(prev => ({
+        ...prev,
+        year: slot.year,
+        month: slot.month
+      }));
+    } else {
+      setLocalPeriod({ year: slot.year, month: slot.month });
+    }
+  };
+
+  const handleConfirmRelease = async () => {
+    if (!onReleaseMonth || isReleasing) return;
+    setIsReleasing(true);
+    setReleaseError(null);
+    try {
+      const res = await onReleaseMonth(effectiveConfig.year, effectiveConfig.month);
+      if (res.ok) {
+        setReleaseConfirmOpen(false);
+        showFeedback(`${effectiveConfig.month} ${effectiveConfig.year} rota has been released to staff.`);
+      } else {
+        setReleaseError(res.error || 'Unable to release rota to staff.');
+      }
+    } catch (err: any) {
+      setReleaseError(err?.message || 'Unable to release rota to staff.');
+    } finally {
+      setIsReleasing(false);
+    }
+  };
 
   const prevMonthLast5Days = useMemo(() => {
     return [-4, -3, -2, -1, 0].map(offset => {
-      const d = new Date(config.year, monthIdx, offset);
+      const d = new Date(effectiveConfig.year, monthIdx, offset);
       const y = d.getFullYear();
       const m = (d.getMonth() + 1).toString().padStart(2, '0');
       const day = d.getDate().toString().padStart(2, '0');
       return `${y}-${m}-${day}`;
     });
-  }, [config.year, monthIdx]);
+  }, [effectiveConfig.year, monthIdx]);
 
   const currentMonthDays = useMemo(() => {
-    const totalDays = new Date(config.year, monthIdx + 1, 0).getDate();
+    const totalDays = new Date(effectiveConfig.year, monthIdx + 1, 0).getDate();
     return Array.from({ length: totalDays }, (_, i) => {
       const day = (i + 1).toString().padStart(2, '0');
       const m = (monthIdx + 1).toString().padStart(2, '0');
-      return `${config.year}-${m}-${day}`;
+      return `${effectiveConfig.year}-${m}-${day}`;
     });
-  }, [config.year, monthIdx]);
+  }, [effectiveConfig.year, monthIdx]);
 
   const prev5AssignmentsCount = useMemo(() => {
     const datesSet = new Set(prevMonthLast5Days);
@@ -191,7 +297,7 @@ const CalendarView: React.FC<Props> = ({
       onUpdateBatch(updates);
     }
     setConfirmModal(null);
-    showFeedback(`Current month (${config.month} ${config.year}) duty entries have been successfully reset.`);
+    showFeedback(`Current month (${effectiveConfig.month} ${effectiveConfig.year}) duty entries have been successfully reset.`);
   };
 
   const handleImportFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -214,9 +320,179 @@ const CalendarView: React.FC<Props> = ({
       ? 'table'
       : viewMode;
 
+  const isNextUnreleasedForStaff = isStaffOrMsa && activeSlot?.id === 'next' && !activePeriodReleased;
+
   return (
-    <div className="space-y-6" id="print-root">
+    <div className="space-y-5" id="print-root">
       <input type="file" ref={fileInputRef} onChange={handleImportFileChange} accept=".csv" className="hidden" />
+
+      {/* 3 Operational Rotas Switcher: Previous Month, Current Ongoing Month (Released), Next Scheduling Month (Requires Release) */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 no-print">
+        {rotaSlots.map(slot => {
+          const isActive = activePeriodKey === slot.key;
+          const released = isPeriodReleased(slot.key);
+          const count = slotShiftCounts[slot.key] || 0;
+
+          let statusLabel = '';
+          let statusClasses = '';
+          if (slot.id === 'previous') {
+            statusLabel = released ? 'Previous · Released' : 'Previous Month';
+            statusClasses = released
+              ? 'bg-slate-100 text-slate-700 border border-slate-200'
+              : 'bg-slate-100 text-slate-600 border border-slate-200';
+          } else if (slot.id === 'current') {
+            statusLabel = released ? 'Released to Staff' : 'Ongoing · Ready to Sync';
+            statusClasses = released
+              ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+              : 'bg-teal-50 text-teal-800 border border-teal-200';
+          } else {
+            statusLabel = released ? 'Released to Staff' : 'Requires Release to Staff';
+            statusClasses = released
+              ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+              : 'bg-amber-100 text-amber-900 border border-amber-200';
+          }
+
+          return (
+            <button
+              key={slot.key}
+              type="button"
+              onClick={() => handleSelectRotaSlot(slot)}
+              className={`text-left p-4 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between gap-2.5 ${
+                isActive
+                  ? slot.id === 'next' && !released
+                    ? 'bg-amber-50/70 border-amber-400 ring-2 ring-amber-400/25 shadow-sm'
+                    : slot.id === 'current'
+                    ? 'bg-emerald-50/70 border-emerald-500 ring-2 ring-emerald-500/25 shadow-sm'
+                    : 'bg-blue-50/70 border-blue-500 ring-2 ring-blue-500/25 shadow-sm'
+                  : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50/60 shadow-2xs'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-slate-500">
+                  {slot.id === 'previous' ? (
+                    <History size={12} className="text-slate-400" />
+                  ) : slot.id === 'current' ? (
+                    <CheckCircle2 size={12} className="text-emerald-600" />
+                  ) : (
+                    <Clock size={12} className={released ? 'text-emerald-600' : 'text-amber-600'} />
+                  )}
+                  {slot.title}
+                </span>
+                <span className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold ${statusClasses}`}>
+                  {statusLabel}
+                </span>
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-lg font-black text-slate-900 tracking-tight">
+                  {slot.month} {slot.year}
+                </span>
+                <span className="text-[11px] font-semibold text-slate-500">
+                  {count > 0 ? `${count} shifts` : 'No shifts yet'}
+                </span>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Release / Publication Status Strip for Active Rota */}
+      {canEdit && onReleaseMonth && (
+        <div
+          className={`p-3.5 rounded-2xl border flex flex-col gap-3 no-print ${
+            activeSlot?.id === 'next' && !activePeriodReleased
+              ? 'bg-amber-50 border-amber-200 text-amber-950'
+              : activePeriodReleased
+              ? 'bg-emerald-50/80 border-emerald-200 text-emerald-950'
+              : 'bg-slate-50 border-slate-200 text-slate-800'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 text-xs">
+              {activePeriodReleased ? (
+                <CheckCircle2 size={16} className="text-emerald-600 shrink-0" />
+              ) : (
+                <Clock size={16} className="text-amber-600 shrink-0" />
+              )}
+              <div>
+                <span className="font-black">
+                  {effectiveConfig.month} {effectiveConfig.year}
+                  {activeSlot ? ` (${activeSlot.title})` : ''}:{' '}
+                </span>
+                {activePeriodReleased ? (
+                  <span className="font-medium">
+                    Already released to staff
+                    {activePublishedAt ? ` · Last published ${new Date(activePublishedAt).toLocaleString()}` : ''}.
+                  </span>
+                ) : activeSlot?.id === 'next' ? (
+                  <span className="font-medium">
+                    Scheduling draft — not yet visible to staff. Release this rota when finalized.
+                  </span>
+                ) : activeSlot?.id === 'current' ? (
+                  <span className="font-medium">
+                    Current ongoing month — click Release to Staff to publish/sync the latest schedule to staff logins.
+                  </span>
+                ) : (
+                  <span className="font-medium">Not yet published to staff archive.</span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {!releaseConfirmOpen && (
+                <button
+                  type="button"
+                  disabled={isReleasing}
+                  onClick={() => {
+                    setReleaseError(null);
+                    setReleaseConfirmOpen(true);
+                  }}
+                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer disabled:opacity-50 ${
+                    !activePeriodReleased
+                      ? 'bg-teal-700 hover:bg-teal-800 text-white shadow-sm'
+                      : 'bg-white hover:bg-emerald-100/70 text-emerald-900 border border-emerald-300'
+                  }`}
+                >
+                  <Send size={13} />
+                  <span>{activePeriodReleased ? 'Re-release Updates' : 'Release to Staff'}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {releaseConfirmOpen && (
+            <div className="bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-800">
+              <span>
+                Release <strong>{effectiveConfig.month} {effectiveConfig.year}</strong> ({currentMonthAssignmentsCount}{' '}
+                assigned shifts) to all Ward 208 staff members?
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isReleasing}
+                  onClick={handleConfirmRelease}
+                  className="px-3.5 py-1.5 bg-teal-700 hover:bg-teal-800 text-white rounded-lg font-bold transition cursor-pointer disabled:opacity-50"
+                >
+                  {isReleasing ? 'Releasing…' : 'Confirm release'}
+                </button>
+                <button
+                  type="button"
+                  disabled={isReleasing}
+                  onClick={() => setReleaseConfirmOpen(false)}
+                  className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-bold transition cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
+          {releaseError && (
+            <p role="alert" className="text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+              {releaseError}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* Top Controls & Action Bar */}
       <div className="p-4 sm:p-5 bg-white rounded-2xl border border-slate-200/90 shadow-sm flex flex-col xl:flex-row items-start xl:items-center justify-between gap-4 no-print">
@@ -230,7 +506,7 @@ const CalendarView: React.FC<Props> = ({
             <div>
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight">
-                  {config.wardName ? `${config.wardName} — ` : ''}{config.month} {config.year}
+                  {effectiveConfig.wardName ? `${effectiveConfig.wardName} — ` : ''}{effectiveConfig.month} {effectiveConfig.year}
                 </h2>
               </div>
               <p className="text-xs font-medium text-slate-500">
@@ -458,7 +734,7 @@ const CalendarView: React.FC<Props> = ({
                 </div>
                 <div>
                   <h3 className="text-base font-bold text-slate-900">
-                    {confirmModal === 'PREV_5' ? 'Reset Previous Month (Last 5 Days)?' : `Reset Current Month (${config.month} ${config.year})?`}
+                    {confirmModal === 'PREV_5' ? 'Reset Previous Month (Last 5 Days)?' : `Reset Current Month (${effectiveConfig.month} ${effectiveConfig.year})?`}
                   </h3>
                   <p className="text-xs text-slate-500">This action clears duty shift entries for active staff.</p>
                 </div>
@@ -475,7 +751,7 @@ const CalendarView: React.FC<Props> = ({
               {confirmModal === 'PREV_5' ? (
                 <>
                   <p>
-                    You are about to reset shift entries across the <strong className="text-slate-900">5 context days</strong> preceding {config.month} 1st:
+                    You are about to reset shift entries across the <strong className="text-slate-900">5 context days</strong> preceding {effectiveConfig.month} 1st:
                   </p>
                   <div className="flex flex-wrap gap-1 font-mono text-[11px] text-slate-800 font-bold">
                     {prevMonthLast5Days.map(d => (
@@ -489,7 +765,7 @@ const CalendarView: React.FC<Props> = ({
               ) : (
                 <>
                   <p>
-                    You are about to reset <strong className="text-slate-900">all shift assignments</strong> for the entire month of <strong className="text-slate-900">{config.month} {config.year}</strong> across {staff.length} staff members.
+                    You are about to reset <strong className="text-slate-900">all shift assignments</strong> for the entire month of <strong className="text-slate-900">{effectiveConfig.month} {effectiveConfig.year}</strong> across {staff.length} staff members.
                   </p>
                   <p className="text-rose-800 font-medium">
                     Currently assigned: <strong>{currentMonthAssignmentsCount}</strong> shift entries will be wiped.
@@ -523,74 +799,90 @@ const CalendarView: React.FC<Props> = ({
       )}
 
       {/* Sub-view Content Body */}
-      {activeViewMode === 'cards' && (
-        <StaffCardsView
-          staff={staff}
-          config={config}
-          assignments={assignments}
-          onBack={() => setViewMode('table')}
-          appTheme={theme}
-          showBackButton={false}
-        />
-      )}
-
-      {activeViewMode === 'daily' && (
-        <DailyAssignmentsPrintView
-          staff={staff}
-          config={config}
-          assignments={assignments}
-          onBack={() => setViewMode('table')}
-          appTheme={theme}
-          showBackButton={false}
-        />
-      )}
-
-      {activeViewMode === 'oncall' && (
-        <OnCallPrintView
-          staff={staff}
-          allStaff={allStaff}
-          wards={wards}
-          currentWardId={currentWardId}
-          config={config}
-          assignments={assignments}
-          onBack={() => setViewMode('table')}
-          appTheme={theme}
-          showBackButton={false}
-        />
-      )}
-
-      {activeViewMode === 'table' && (
+      {isNextUnreleasedForStaff ? (
+        <div className="p-8 bg-amber-50/70 border border-amber-200 rounded-2xl text-center space-y-2 no-print">
+          <div className="inline-flex p-3 bg-amber-100 text-amber-700 rounded-xl">
+            <Lock size={22} />
+          </div>
+          <h3 className="text-base font-black text-slate-900">
+            {effectiveConfig.month} {effectiveConfig.year} Rota Not Yet Released
+          </h3>
+          <p className="text-xs text-slate-600 max-w-md mx-auto">
+            The Next Scheduling Month rota is currently being prepared by the Ward Supervisor and will appear here once released to staff.
+          </p>
+        </div>
+      ) : (
         <>
-          <div className="hidden print:block mb-4 text-center">
-            {config.wardName && (
-              <h2 className="text-lg font-black uppercase tracking-widest text-gray-700 mb-0.5">{config.wardName}</h2>
-            )}
-            <h1 className="text-2xl font-black uppercase tracking-widest">{config.month} {config.year} DUTY ROTA</h1>
-            <p className="text-[10px] text-gray-500 font-bold uppercase mt-1">Generated by AI Staff Manager</p>
-          </div>
+          {activeViewMode === 'cards' && (
+            <StaffCardsView
+              staff={staff}
+              config={effectiveConfig}
+              assignments={assignments}
+              onBack={() => setViewMode('table')}
+              appTheme={theme}
+              showBackButton={false}
+            />
+          )}
 
-          <ShiftGrid 
-            staff={staff} 
-            config={config} 
-            assignments={assignments} 
-            onUpdate={onUpdateAssignment}
-            onUpdateBatch={onUpdateBatch}
-            readOnly={!canEdit || !isEditMode} 
-            hideContextDays={!showContextDays}
-            theme={theme}
-          />
-          
-          <div className="hidden print:block mt-8 border-t border-slate-300 pt-4">
-            <div className="flex justify-between items-end">
-              <div className="space-y-4">
-                <div className="w-48 h-px bg-slate-400 mb-1" />
-                <p className="text-[10px] font-bold uppercase text-slate-500">Department Head Signature</p>
+          {activeViewMode === 'daily' && (
+            <DailyAssignmentsPrintView
+              staff={staff}
+              config={effectiveConfig}
+              assignments={assignments}
+              onBack={() => setViewMode('table')}
+              appTheme={theme}
+              showBackButton={false}
+            />
+          )}
+
+          {activeViewMode === 'oncall' && (
+            <OnCallPrintView
+              staff={staff}
+              allStaff={allStaff}
+              wards={wards}
+              currentWardId={currentWardId}
+              config={effectiveConfig}
+              assignments={assignments}
+              onBack={() => setViewMode('table')}
+              appTheme={theme}
+              showBackButton={false}
+            />
+          )}
+
+          {activeViewMode === 'table' && (
+            <>
+              <div className="hidden print:block mb-4 text-center">
+                {effectiveConfig.wardName && (
+                  <h2 className="text-lg font-black uppercase tracking-widest text-gray-700 mb-0.5">{effectiveConfig.wardName}</h2>
+                )}
+                <h1 className="text-2xl font-black uppercase tracking-widest">{effectiveConfig.month} {effectiveConfig.year} DUTY ROTA</h1>
+                <p className="text-[10px] text-gray-500 font-bold uppercase mt-1">Generated by AI Staff Manager</p>
               </div>
-              <div className="text-right">
-                <p className="text-[8px] font-black text-slate-400 uppercase tracking-widest">Printed on {new Date().toLocaleDateString()}</p>
+
+              <ShiftGrid 
+                staff={staff} 
+                config={effectiveConfig} 
+                assignments={assignments} 
+                onUpdate={onUpdateAssignment}
+                onUpdateBatch={onUpdateBatch}
+                readOnly={!canEdit || !isEditMode} 
+                hideContextDays={!showContextDays}
+                theme={theme}
+              />
+              
+              <div className="hidden print:block mt-8 border-t border-slate-300 pt-4">
+                <div className="flex justify-between items-end">
+                  <div className="space-y-4">
+                    <div className="w-48 h-px bg-slate-400 mb-1" />
+                    <p className="text-[10px] font-bold uppercase text-slate-500">Department Head Signature</p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-[8px] font-black text-slate-400 uppercase tracking-widest">Printed on {new Date().toLocaleDateString()}</p>
+                  </div>
+                </div>
               </div>
-            </div>
-          </div>
+            </>
+          )}
         </>
       )}
     </div>

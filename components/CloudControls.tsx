@@ -175,13 +175,17 @@ export function Controls({
   revision,
   shifts,
   restore,
-  flushRef
+  flushRef,
+  publishRef,
+  onPublishedMonthsChange
 }: {
   data: { staff: StaffMember[]; config: RosterConfig; assignments: Assignment[]; ward: any; users: any[] };
   revision: number;
   shifts: Assignment[];
   restore: (s: StaffMember[]) => void;
   flushRef?: React.MutableRefObject<(() => Promise<boolean>) | null>;
+  publishRef?: React.MutableRefObject<((periodOverride?: string) => Promise<{ ok: boolean; error?: string }>) | null>;
+  onPublishedMonthsChange?: (months: Record<string, string>) => void;
 }) {
   const serialized = JSON.stringify(data);
   const [rev, change] = useState(revision);
@@ -200,15 +204,39 @@ export function Controls({
   const shiftsRef = React.useRef(shifts);
   const serializedRef = React.useRef(serialized);
   const savedRef = React.useRef(saved);
-  const inFlightRef = React.useRef<Promise<boolean> | null>(null);
+  const inFlightRef = React.useRef<Promise<{ ok: boolean; error?: string }> | null>(null);
   const queuedSaveRef = React.useRef(false);
   const autoSavePausedRef = React.useRef(false);
   const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const publishedMapRef = React.useRef<Record<string, string>>({});
+  const onPublishedMonthsChangeRef = React.useRef(onPublishedMonthsChange);
 
   dataRef.current = data;
   shiftsRef.current = shifts;
   serializedRef.current = serialized;
   savedRef.current = saved;
+  onPublishedMonthsChangeRef.current = onPublishedMonthsChange;
+
+  const refreshPublishedMonths = React.useCallback(async () => {
+    try {
+      const client = requireDb();
+      const list = await run(client.from('w208_rosters').select('month,published_at').order('month', { ascending: false }));
+      const nextMap: Record<string, string> = {};
+      if (Array.isArray(list)) {
+        for (const item of list) {
+          if (item?.month) nextMap[item.month] = item.published_at || new Date().toISOString();
+        }
+      }
+      publishedMapRef.current = nextMap;
+      onPublishedMonthsChangeRef.current?.(nextMap);
+    } catch {
+      // Ignore non-fatal metadata read errors when offline/unconfigured
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshPublishedMonths();
+  }, [refreshPublishedMonths]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -220,92 +248,101 @@ export function Controls({
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
 
-  const executeSave = React.useCallback(async (publish: boolean, isAuto = false): Promise<boolean> => {
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-
-    if (inFlightRef.current) {
-      if (!publish) {
-        queuedSaveRef.current = true;
-        return inFlightRef.current;
-      }
-      await inFlightRef.current;
-    }
-
-    const runSave = async (): Promise<boolean> => {
-      const snapData = dataRef.current;
-      const snapSerialized = serializedRef.current;
-      const snapShifts = shiftsRef.current;
-      const snapMonth =
-        snapData.config.year + '-' + String(MONTHS.indexOf(snapData.config.month) + 1).padStart(2, '0');
-
-      if (!publish && isAuto && snapSerialized === savedRef.current) {
-        return true;
+  const executeSave = React.useCallback(
+    async (publish: boolean, isAuto = false, periodOverride?: string): Promise<{ ok: boolean; error?: string }> => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
       }
 
-      wait(true);
-      setIsError(false);
-      if (!isAuto) msg('');
-      setPendingAction(null);
+      if (inFlightRef.current) {
+        if (!publish) {
+          queuedSaveRef.current = true;
+          return inFlightRef.current;
+        }
+        await inFlightRef.current;
+      }
 
-      try {
-        const client = requireDb();
-        const rows = snapData.staff
-          .filter(s => !s.isInactive)
-          .map(s => ({
-            name: s.name,
-            days: Object.fromEntries(
-              snapShifts
-                .filter(a => a.staffId === s.id && a.date.startsWith(snapMonth + '-'))
-                .map(a => [a.date.slice(-2), a.shift])
-            )
-          }));
-        if (publish && !rows.some(r => Object.keys(r.days).length)) {
-          throw new Error('No duties to publish for this month.');
+      const runSave = async (): Promise<{ ok: boolean; error?: string }> => {
+        const snapData = dataRef.current;
+        const snapSerialized = serializedRef.current;
+        const snapShifts = shiftsRef.current;
+        const snapMonth =
+          periodOverride ||
+          snapData.config.year + '-' + String(MONTHS.indexOf(snapData.config.month) + 1).padStart(2, '0');
+
+        if (!publish && isAuto && snapSerialized === savedRef.current) {
+          return { ok: true };
         }
-        const next = await run(
-          client.rpc('w208_save', {
-            expected: revRef.current,
-            payload: snapData,
-            period: publish ? snapMonth : null,
-            snapshot: publish ? rows : null
-          })
-        );
-        revRef.current = next;
-        savedRef.current = snapSerialized;
-        autoSavePausedRef.current = false;
-        change(next);
-        mark(snapSerialized);
-        msg(publish ? 'Published ' + snapMonth : isAuto ? 'Auto-saved' : 'Draft saved');
-        return true;
-      } catch (e: any) {
-        const errMsg = e?.message || 'Connection failed. Please try again.';
-        setIsError(true);
-        msg(errMsg);
-        if (isAuto) {
-          autoSavePausedRef.current = true;
-        }
-        return false;
-      } finally {
-        wait(false);
-        inFlightRef.current = null;
-        if (queuedSaveRef.current && !autoSavePausedRef.current) {
-          queuedSaveRef.current = false;
-          if (serializedRef.current !== savedRef.current) {
-            void executeSave(false, true);
+
+        wait(true);
+        setIsError(false);
+        if (!isAuto) msg('');
+        setPendingAction(null);
+
+        try {
+          const client = requireDb();
+          const rows = snapData.staff
+            .filter(s => !s.isInactive)
+            .map(s => ({
+              name: s.name,
+              days: Object.fromEntries(
+                snapShifts
+                  .filter(a => a.staffId === s.id && a.date.startsWith(snapMonth + '-'))
+                  .map(a => [a.date.slice(-2), a.shift])
+              )
+            }));
+          if (publish && !rows.some(r => Object.keys(r.days).length)) {
+            throw new Error(`No duties to release for ${snapMonth}. Assign shifts first.`);
           }
-        } else {
-          queuedSaveRef.current = false;
+          const next = await run(
+            client.rpc('w208_save', {
+              expected: revRef.current,
+              payload: snapData,
+              period: publish ? snapMonth : null,
+              snapshot: publish ? rows : null
+            })
+          );
+          revRef.current = next;
+          savedRef.current = snapSerialized;
+          autoSavePausedRef.current = false;
+          change(next);
+          mark(snapSerialized);
+          if (publish) {
+            const updatedMap = { ...publishedMapRef.current, [snapMonth]: new Date().toISOString() };
+            publishedMapRef.current = updatedMap;
+            onPublishedMonthsChangeRef.current?.(updatedMap);
+          }
+          msg(publish ? 'Released ' + snapMonth + ' to staff' : isAuto ? 'Auto-saved' : 'Draft saved');
+          return { ok: true };
+        } catch (e: any) {
+          const errMsg = e?.message || 'Connection failed. Please try again.';
+          setIsError(true);
+          msg(errMsg);
+          if (isAuto) {
+            autoSavePausedRef.current = true;
+          }
+          return { ok: false, error: errMsg };
+        } finally {
+          wait(false);
+          inFlightRef.current = null;
+          if (queuedSaveRef.current && !autoSavePausedRef.current) {
+            queuedSaveRef.current = false;
+            if (serializedRef.current !== savedRef.current) {
+              void executeSave(false, true);
+            }
+          } else {
+            queuedSaveRef.current = false;
+          }
         }
-      }
-    };
+      };
 
-    const p = runSave();
-    inFlightRef.current = p;
-    return p;
-  }, []);
+      const p = runSave();
+      inFlightRef.current = p;
+      return p;
+    },
+    []
+  );
 
   // Automatically save draft changes shortly after any edit or CSV import
   useEffect(() => {
@@ -335,7 +372,8 @@ export function Controls({
         await inFlightRef.current;
       }
       if (serializedRef.current !== savedRef.current) {
-        return executeSave(false, false);
+        const res = await executeSave(false, false);
+        return res.ok;
       }
       return true;
     };
@@ -343,6 +381,18 @@ export function Controls({
       flushRef.current = null;
     };
   }, [flushRef, executeSave]);
+
+  // Expose publish helper so Rota Schedule can release a month directly to staff
+  useEffect(() => {
+    if (!publishRef) return;
+    publishRef.current = async (periodOverride?: string) => {
+      autoSavePausedRef.current = false;
+      return executeSave(true, false, periodOverride);
+    };
+    return () => {
+      publishRef.current = null;
+    };
+  }, [publishRef, executeSave]);
 
   function save(publish: boolean) {
     autoSavePausedRef.current = false;

@@ -124,8 +124,10 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
   // Duty Exchange & Notification State
   const [exchangeRequests, setExchangeRequests] = useState<DutyExchangeRequest[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [publishedMonths, setPublishedMonths] = useState<Record<string, string>>({});
 
   const flushDraftSaveRef = useRef<(() => Promise<boolean>) | null>(null);
+  const publishMonthRef = useRef<((periodOverride?: string) => Promise<{ ok: boolean; error?: string }>) | null>(null);
 
   // Keep config synced with single ward info without triggering unnecessary initial updates
   useEffect(() => {
@@ -177,6 +179,31 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
   const handleUpdateConfig = (next: React.SetStateAction<RosterConfig>) => {
     if (!hasFullWardAuthority) return;
     setConfig(next);
+  };
+
+  // Release a specific rota month (Previous, Current Ongoing, or Next Scheduling Month) to staff
+  const handleReleaseRotaMonth = async (
+    year: number,
+    monthName: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!hasFullWardAuthority) {
+      return { ok: false, error: 'Only ward administrators or supervisors can release rotas.' };
+    }
+    const idx = MONTHS.indexOf(monthName);
+    if (idx < 0) return { ok: false, error: 'Invalid rota month.' };
+    const periodKey = `${year}-${String(idx + 1).padStart(2, '0')}`;
+    if (!publishMonthRef.current) {
+      return { ok: false, error: 'Cloud publishing service is not connected.' };
+    }
+    const result = await publishMonthRef.current(periodKey);
+    if (result.ok) {
+      const now = new Date();
+      const nextMonthDate = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+      if (year === nextMonthDate.getFullYear() && idx === nextMonthDate.getMonth()) {
+        setConfig(prev => ({ ...prev, isNextMonthDeployed: true }));
+      }
+    }
+    return result;
   };
 
   // Single Ward Update Handler
@@ -1164,6 +1191,8 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
             isTopAdmin={false}
             currentUserRole={currentUser.role}
             currentUser={currentUser}
+            publishedMonths={publishedMonths}
+            onReleaseMonth={hasFullWardAuthority ? handleReleaseRotaMonth : undefined}
           />
         );
       case 'Generate':
@@ -1273,7 +1302,15 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
     <div
       className={`w-full min-h-screen max-w-[100vw] mx-auto px-2 sm:px-4 py-8 overflow-x-hidden transition-all duration-500 print:bg-white print:text-black print:p-0 print:m-0 print:min-h-0 ${themeClasses[theme]}`}
     >
-      <Controls data={{ staff, config, assignments, ward, users }} revision={initial?.revision ?? 0} shifts={resolvedAssignments} restore={setStaff} flushRef={flushDraftSaveRef} />
+      <Controls
+        data={{ staff, config, assignments, ward, users }}
+        revision={initial?.revision ?? 0}
+        shifts={resolvedAssignments}
+        restore={setStaff}
+        flushRef={flushDraftSaveRef}
+        publishRef={publishMonthRef}
+        onPublishedMonthsChange={setPublishedMonths}
+      />
       {/* Header */}
       <header className="flex flex-col items-center mb-8 no-print gap-4">
         <div className="text-center">

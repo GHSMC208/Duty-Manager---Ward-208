@@ -217,23 +217,57 @@ export default function Cloud() {
   );
 }
 
+function getPeriodKey(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function formatPeriodLabel(periodKey: string): string {
+  const [y, m] = periodKey.split('-').map(Number);
+  if (!y || !m) return periodKey;
+  return new Date(y, m - 1, 1).toLocaleString('en-US', { month: 'long', year: 'numeric' });
+}
+
 function Staff() {
   const [months, set] = useState<any[]>([]);
-  const [idx, pick] = useState(0);
+  const [selectedMonthKey, setSelectedMonthKey] = useState<string>('');
   const [error, setError] = useState('');
+
+  const now = new Date();
+  const prevKey = getPeriodKey(new Date(now.getFullYear(), now.getMonth() - 1, 1));
+  const currKey = getPeriodKey(new Date(now.getFullYear(), now.getMonth(), 1));
+  const nextKey = getPeriodKey(new Date(now.getFullYear(), now.getMonth() + 1, 1));
 
   async function load() {
     setError('');
     const client = requireDb();
-    set(await run(client.from('w208_rosters').select('*').order('month', { ascending: false })));
-    pick(0);
+    const list = await run(client.from('w208_rosters').select('*').order('month', { ascending: false }));
+    set(list || []);
+    if (Array.isArray(list) && list.length) {
+      const hasCurr = list.some((r: any) => r.month === currKey);
+      const hasPrev = list.some((r: any) => r.month === prevKey);
+      const hasNext = list.some((r: any) => r.month === nextKey);
+      setSelectedMonthKey(prev => {
+        if (prev && list.some((r: any) => r.month === prev)) return prev;
+        if (hasCurr) return currKey;
+        if (hasNext) return nextKey;
+        if (hasPrev) return prevKey;
+        return list[0].month;
+      });
+    }
   }
 
   useEffect(() => {
     load().catch((e: any) => setError(e?.message || 'Unable to load published rota.'));
   }, []);
 
-  const roster = months[idx];
+  const byMonth = Object.fromEntries(months.map(r => [r.month, r]));
+  const threeSlots = [
+    { key: prevKey, title: 'Previous Month', fallbackStatus: 'Not published' },
+    { key: currKey, title: 'Current Ongoing Month', fallbackStatus: 'Not published yet' },
+    { key: nextKey, title: 'Next Scheduling Month', fallbackStatus: 'Pending release by supervisor' }
+  ];
+
+  const roster = byMonth[selectedMonthKey] || months[0];
   const days = roster ? new Date(+roster.month.slice(0, 4), +roster.month.slice(-2), 0).getDate() : 0;
 
   return (
@@ -257,15 +291,66 @@ function Staff() {
           {error}
         </p>
       )}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        {threeSlots.map(slot => {
+          const available = Boolean(byMonth[slot.key]);
+          const isSelected = roster?.month === slot.key;
+          return (
+            <button
+              key={slot.key}
+              type="button"
+              disabled={!available}
+              onClick={() => available && setSelectedMonthKey(slot.key)}
+              className={`text-left rounded-2xl border p-4 transition ${
+                isSelected
+                  ? 'bg-teal-50 border-teal-500 ring-2 ring-teal-500/20'
+                  : available
+                  ? 'bg-white border-slate-200 hover:border-teal-300 cursor-pointer'
+                  : 'bg-slate-50 border-slate-200/80 opacity-75 cursor-not-allowed'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{slot.title}</span>
+                <span
+                  className={`text-[11px] font-semibold px-2 py-0.5 rounded-md ${
+                    available
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-amber-100 text-amber-800'
+                  }`}
+                >
+                  {available ? 'Released' : slot.fallbackStatus}
+                </span>
+              </div>
+              <div className="text-lg font-bold text-slate-900 mt-1">{formatPeriodLabel(slot.key)}</div>
+            </button>
+          );
+        })}
+      </div>
       {roster ? (
         <section className={card}>
-          <select className={field} value={idx} onChange={e => pick(+e.target.value)}>
-            {months.map((r, i) => (
-              <option key={r.month} value={i}>
-                {r.month}
-              </option>
-            ))}
-          </select>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="font-bold text-lg text-slate-900">{formatPeriodLabel(roster.month)}</h2>
+            {months.length > 0 && (
+              <select
+                className={field}
+                value={roster.month}
+                onChange={e => setSelectedMonthKey(e.target.value)}
+              >
+                {months.map(r => (
+                  <option key={r.month} value={r.month}>
+                    {formatPeriodLabel(r.month)}
+                    {r.month === currKey
+                      ? ' (Current Ongoing)'
+                      : r.month === prevKey
+                      ? ' (Previous)'
+                      : r.month === nextKey
+                      ? ' (Next · Released)'
+                      : ''}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
           <div className="overflow-auto max-h-[75vh]">
             <table className="text-sm border-collapse">
               <thead>
