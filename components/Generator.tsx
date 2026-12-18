@@ -3,6 +3,7 @@ import { StaffMember, RosterConfig, Assignment } from '../types';
 import { ICONS } from '../constants';
 import { generateRoster } from '../services/geminiService';
 import { generateLocalRoster, SolverResult } from '../services/localScheduleSolver';
+import { enforceSequenceCompliance, getBaseShiftCode } from '../utils/sequenceRules';
 import { 
   Cpu, 
   Sparkles, 
@@ -100,19 +101,43 @@ const Generator: React.FC<Props> = ({
 
       let newGenerated: Assignment[] = [];
 
+      const targetMonthIdx = MONTHS.indexOf(targetMonth);
+      const targetPrefix = `${targetYear}-${(targetMonthIdx + 1).toString().padStart(2, '0')}-`;
+
       if (selectedEngine === 'local') {
         // Fast local rule-based solver
         const result = generateLocalRoster(staff, targetConfig, assignments);
         newGenerated = result.assignments;
         setLastStats(result.stats);
       } else {
-        // Gemini AI API generation
+        // Gemini AI API generation (sequence-verified inside generateRoster)
         newGenerated = await generateRoster(staff, targetConfig, assignments, apiKeyInput);
+        const check = enforceSequenceCompliance(staff, targetConfig, newGenerated, assignments, targetYear, targetMonthIdx);
+        let morningCount = 0;
+        let eveningCount = 0;
+        let nightCount = 0;
+        let offCount = 0;
+        let leaveCount = 0;
+        check.assignments.forEach(a => {
+          const base = getBaseShiftCode(a.shift);
+          if (base === '1') morningCount++;
+          else if (base === '2') eveningCount++;
+          else if (base === '3') nightCount++;
+          else if (base === 'W') offCount++;
+          else if (base === 'L' || base === 'P' || base === 'H' || base === 'O') leaveCount++;
+        });
+        setLastStats({
+          totalAssigned: check.assignments.length,
+          morningCount,
+          eveningCount,
+          nightCount,
+          offCount,
+          leaveCount,
+          warnings: check.anchorConflictWarnings
+        });
       }
 
       // Merge generated assignments cleanly with existing assignments from other months
-      const targetMonthIdx = MONTHS.indexOf(targetMonth);
-      const targetPrefix = `${targetYear}-${(targetMonthIdx + 1).toString().padStart(2, '0')}-`;
       const otherAssignments = assignments.filter(a => !a.date.startsWith(targetPrefix));
       const combined = [...otherAssignments, ...newGenerated];
 
@@ -370,8 +395,8 @@ const Generator: React.FC<Props> = ({
           <h3 className="font-bold text-slate-800 text-xs uppercase tracking-wider">Clinical Constraint Logic:</h3>
           <ul className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
             {[
-              "Preserves all manually entered duties and requests (R1, R2, R3, RW, L, P, H) as fixed anchors",
-              "Enforces sequence rules: Morning only after W/L/P/1; Evening only after W/L/P/1/2; Night after any shift",
+              "Preserves all manually entered duties and requests (R1, R2, R3, RW, L, O, P, H) as fixed anchors",
+              "Strictly enforces sequence rules: Morning only after W/L/O/H/P/1; Evening only after W/L/O/H/P/1/2; Night after any shift (including previous-month boundary & forward anchors)",
               "Ensures minimum staffing per shift (Morning, Evening, Night for Weekdays, Weekends, Holidays)",
               "Enforces mandatory recovery days (Off) following any Night shift series",
               "Limits maximum consecutive night/evening shifts and maximum consecutive duty days",
@@ -429,27 +454,51 @@ const Generator: React.FC<Props> = ({
             </div>
 
             {lastStats && (
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-2 border-t border-emerald-200/80 text-xs">
-                <div className="p-2 bg-white/80 rounded-lg">
-                  <div className="text-slate-500 text-[10px] font-bold uppercase">Total Duties</div>
-                  <div className="font-black text-slate-800 text-base">{lastStats.totalAssigned}</div>
+              <div className="space-y-3 pt-2 border-t border-emerald-200/80">
+                <div className="flex items-center gap-2 text-xs font-bold text-emerald-800">
+                  <ShieldCheck size={15} className="text-emerald-600 shrink-0" />
+                  <span>All generated duties verified against shift sequence, night recovery, and consecutive-duty rules.</span>
                 </div>
-                <div className="p-2 bg-white/80 rounded-lg">
-                  <div className="text-slate-500 text-[10px] font-bold uppercase">Morning (M)</div>
-                  <div className="font-black text-blue-700 text-base">{lastStats.morningCount}</div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+                  <div className="p-2 bg-white/80 rounded-lg">
+                    <div className="text-slate-500 text-[10px] font-bold uppercase">Total Duties</div>
+                    <div className="font-black text-slate-800 text-base">{lastStats.totalAssigned}</div>
+                  </div>
+                  <div className="p-2 bg-white/80 rounded-lg">
+                    <div className="text-slate-500 text-[10px] font-bold uppercase">Morning (M)</div>
+                    <div className="font-black text-blue-700 text-base">{lastStats.morningCount}</div>
+                  </div>
+                  <div className="p-2 bg-white/80 rounded-lg">
+                    <div className="text-slate-500 text-[10px] font-bold uppercase">Evening (E)</div>
+                    <div className="font-black text-amber-700 text-base">{lastStats.eveningCount}</div>
+                  </div>
+                  <div className="p-2 bg-white/80 rounded-lg">
+                    <div className="text-slate-500 text-[10px] font-bold uppercase">Night (N)</div>
+                    <div className="font-black text-indigo-900 text-base">{lastStats.nightCount}</div>
+                  </div>
+                  <div className="p-2 bg-white/80 rounded-lg">
+                    <div className="text-slate-500 text-[10px] font-bold uppercase">Off (W) Days</div>
+                    <div className="font-black text-emerald-700 text-base">{lastStats.offCount}</div>
+                  </div>
                 </div>
-                <div className="p-2 bg-white/80 rounded-lg">
-                  <div className="text-slate-500 text-[10px] font-bold uppercase">Evening (E)</div>
-                  <div className="font-black text-amber-700 text-base">{lastStats.eveningCount}</div>
-                </div>
-                <div className="p-2 bg-white/80 rounded-lg">
-                  <div className="text-slate-500 text-[10px] font-bold uppercase">Night (N)</div>
-                  <div className="font-black text-indigo-900 text-base">{lastStats.nightCount}</div>
-                </div>
-                <div className="p-2 bg-white/80 rounded-lg">
-                  <div className="text-slate-500 text-[10px] font-bold uppercase">Off (W) Days</div>
-                  <div className="font-black text-emerald-700 text-base">{lastStats.offCount}</div>
-                </div>
+
+                {lastStats.warnings && lastStats.warnings.length > 0 && (
+                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 space-y-1">
+                    <div className="font-bold flex items-center gap-1.5 text-amber-800">
+                      <AlertCircle size={14} className="text-amber-600 shrink-0" />
+                      <span>Manual Entry Sequence Notes ({lastStats.warnings.length}) — kept as entered:</span>
+                    </div>
+                    <ul className="list-disc pl-5 space-y-0.5 text-[11px]">
+                      {lastStats.warnings.slice(0, 6).map((w, idx) => (
+                        <li key={idx}>{w}</li>
+                      ))}
+                      {lastStats.warnings.length > 6 && (
+                        <li>And {lastStats.warnings.length - 6} more manual anchor notes (highlighted in red on the Rota Schedule).</li>
+                      )}
+                    </ul>
+                  </div>
+                )}
               </div>
             )}
           </div>

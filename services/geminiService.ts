@@ -1,12 +1,13 @@
-
 import { GoogleGenAI, Type } from "@google/genai";
 import { StaffMember, RosterConfig, Assignment, ShiftType } from "../types";
+import { MONTHS } from "../constants";
+import { enforceSequenceCompliance, formatDateYMD } from "../utils/sequenceRules";
 
 /**
- * Generates a full month staff duty roster using Gemini 3 Pro reasoning.
- * Employs thinking budget to ensure complex constraints like senior distribution,
- * gender balance, and recovery periods are handled with high accuracy.
- * Explicitly preserves all manual/requested assignments as absolute anchors.
+ * Generates a full month staff duty roster using Gemini reasoning.
+ * Includes previous-month boundary context, preserves all manual/requested anchors,
+ * and runs a deterministic post-generation sequence compliance pass so 100% of
+ * generated shifts obey clinical sequence and night-recovery rules.
  */
 export const generateRoster = async (
   staff: StaffMember[],
@@ -23,7 +24,7 @@ export const generateRoster = async (
     throw new Error("Missing Gemini API Key. Please provide a valid Gemini API key or use the Local System Generation option (no API key required).");
   }
   const ai = new GoogleGenAI({ apiKey: activeKey });
-  
+
   const isHaStaff = (name: string, member?: StaffMember): boolean => {
     if (member?.isHa) return true;
     const trimmed = name.trim();
@@ -35,13 +36,31 @@ export const generateRoster = async (
     return !!s.isWardSupervisor || s.name.trim().startsWith('WS') || s.name.trim().startsWith('(WS)');
   };
 
+  const parsedIdx = MONTHS.indexOf(config.month);
+  const monthIdx = parsedIdx >= 0 ? parsedIdx : new Date().getMonth();
+  const daysInMonth = new Date(config.year, monthIdx + 1, 0).getDate();
+  const targetPrefix = `${config.year}-${String(monthIdx + 1).padStart(2, '0')}-`;
+
+  const prevBoundaryDates = new Set(
+    [-4, -3, -2, -1, 0].map(offset => {
+      const d = new Date(config.year, monthIdx, offset);
+      return formatDateYMD(d.getFullYear(), d.getMonth(), d.getDate());
+    })
+  );
+
   const normalStaff = staff.filter(s => !s.isCounterPart && !isWsStaff(s));
   const regularNormalStaff = normalStaff.filter(s => !isHaStaff(s.name, s));
   const haNormalStaff = normalStaff.filter(s => isHaStaff(s.name, s));
+  const wsStaffMembers = staff.filter(s => isWsStaff(s));
 
-  const regularManualAssignments = manualAssignments.filter(a => regularNormalStaff.some(s => s.id === a.staffId));
-  const haManualAssignments = manualAssignments.filter(a => haNormalStaff.some(s => s.id === a.staffId));
-  const wsManualAssignments = manualAssignments.filter(a => isWsStaff(staff.find(s => s.id === a.staffId)));
+  const targetMonthManuals = manualAssignments.filter(
+    a => a.date.startsWith(targetPrefix) && a.shift && a.shift !== ShiftType.None
+  );
+  const regularManualAssignments = targetMonthManuals.filter(a => regularNormalStaff.some(s => s.id === a.staffId));
+  const haManualAssignments = targetMonthManuals.filter(a => haNormalStaff.some(s => s.id === a.staffId));
+  const wsManualAssignments = targetMonthManuals.filter(a => wsStaffMembers.some(s => s.id === a.staffId));
+
+  const validShiftValues = new Set<string>(Object.values(ShiftType));
 
   const generateForGroup = async (
     groupStaff: StaffMember[],
@@ -50,14 +69,16 @@ export const generateRoster = async (
   ): Promise<Assignment[]> => {
     if (groupStaff.length === 0) return [];
 
-    const monthIdx = new Date(Date.parse(config.month + " 1, " + config.year)).getMonth();
-    const daysInMonth = new Date(config.year, monthIdx + 1, 0).getDate();
+    const groupIds = new Set(groupStaff.map(s => s.id));
+    const prevContextAssignments = manualAssignments.filter(
+      a => groupIds.has(a.staffId) && prevBoundaryDates.has(a.date) && a.shift && a.shift !== ShiftType.None
+    );
 
     const isHA = groupLabel === "MSA Staff" || groupLabel === "HA Staff";
     const minM = isHA ? (config.haMinMorning ?? config.minMorning) : config.minMorning;
     const minE = isHA ? (config.haMinEvening ?? config.minEvening) : config.minEvening;
     const minN = isHA ? (config.haMinNight ?? config.minNight) : config.minNight;
-    
+
     const minMWeekend = isHA ? (config.haMinMorningWeekend ?? config.minMorningWeekend) : config.minMorningWeekend;
     const minEWeekend = isHA ? (config.haMinEveningWeekend ?? config.minEveningWeekend) : config.minEveningWeekend;
     const minNWeekend = isHA ? (config.haMinNightWeekend ?? config.minNightWeekend) : config.minNightWeekend;
@@ -75,28 +96,28 @@ export const generateRoster = async (
     const balancingRules = isHA
       ? `2. BALANCING RULES:
        - Max Caring Hours staff per shift: ${maxCaringHoursVal}. Do NOT assign more than ${maxCaringHoursVal} female staff with caring hours (hasCaringHours: true) on duty in the same shift on any day.
-       - Recovery: EXACTLY ${offAfterNightVal} Off (W) days MUST follow any Night (3) shift series.
+       - Recovery: AT LEAST ${offAfterNightVal} Off (W) days MUST follow ANY Night (3) shift or Night shift series before returning to work.
        - Max Consecutive Duties: ${maxConsecutiveDutyVal} days max working before a 'W'.
        - Limits: Max ${config.maxConsecutiveEvening} Eve shifts and ${config.maxConsecutiveNight} Night shifts consecutively.`
       : `2. BALANCING RULES:
        - Every shift MUST have at least ${minSeniorVal} Senior staff members (isSenior: true) from this category if available.
        - Max Male staff per shift: ${maxMaleVal}.
        - Max Caring Hours staff per shift: ${maxCaringHoursVal}. Do NOT assign more than ${maxCaringHoursVal} female staff with caring hours (hasCaringHours: true) on duty in the same shift on any day.
-       - Recovery: EXACTLY ${offAfterNightVal} Off (W) days MUST follow any Night (3) shift series.
+       - Recovery: AT LEAST ${offAfterNightVal} Off (W) days MUST follow ANY Night (3) shift or Night shift series before returning to work.
        - Max Consecutive Duties: ${maxConsecutiveDutyVal} days max working before a 'W'.
        - Limits: Max ${config.maxConsecutiveEvening} Eve shifts and ${config.maxConsecutiveNight} Night shifts consecutively.`;
 
     const prompt = `
-    TASK: Generate a complete monthly duty roster for ${config.month} ${config.year} (${daysInMonth} days) for the "${groupLabel}" staff category.
+    TASK: Generate a complete monthly duty rota for ${config.month} ${config.year} (${daysInMonth} days) for the "${groupLabel}" staff category.
     
     CRITICAL INSTRUCTION:
-    Any assignment starting with 'R' (R1, R2, R3, RW), 'L' (Leave), 'P' (Compensation Leave), 'H' (Public Holiday), or 'O' (On-call) in the PROVIDED ASSIGNMENTS list is SACRED. 
-    You MUST NOT change these. You MUST include them in your output exactly as they are.
+    Any assignment in CURRENT MANUAL ASSIGNMENTS (ANCHORS) is SACRED.
+    You MUST NOT change these. You MUST include them in your output exactly as they are AND ensure the days BEFORE and AFTER every anchor obey all shift sequence rules.
 
     STAFF DATABASE (INCLUDING INDIVIDUAL LIMITS) FOR ${groupLabel.toUpperCase()} STAFF:
     ${JSON.stringify(groupStaff)}
 
-    ROSTER RULES (100% ADHERENCE REQUIRED FOR THIS CATEGORY):
+    ROTA RULES (100% ADHERENCE REQUIRED FOR THIS CATEGORY):
     1. OPERATIONAL HEADCOUNT (DAILY MINIMUMS FOR THIS CATEGORY - NOTE: On-call duties O1, O2, O3 are separate standby shifts and are NOT counted towards these shift staff counts):
        - On Holidays (${config.holidays && config.holidays.length > 0 ? `specifically the following dates: ${config.holidays.join(', ')}` : 'None defined'}):
          * Morning (1, R1, 1S): >= ${minMHoliday} staff
@@ -115,20 +136,24 @@ export const generateRoster = async (
 
     3. INDIVIDUAL STAFF CONSTRAINTS:
        - Each staff member has monthly limits for Morning, Evening, Night, and Off shifts (maxMorning, maxEvening, maxNight, maxOff). 
-       - You MUST NOT exceed these monthly totals (including maximum allowed Off 'W' days) for any staff member.
+       - You MUST NOT exceed these monthly totals for any staff member.
        - Female staff members with "hasCaringHours: true" have caring duties: prioritize giving them regular morning/day shifts or off days and minimize irregular night assignments wherever possible to accommodate their caring hours.
 
-    4. STRICT SEQUENCE RULES (SHIFT AFTER PREVIOUS DAY - MANDATORY):
-       - Morning shift (1, 1S, O1, R1) is ALLOWED ONLY AFTER: "W" (off), "L" (leave), "P" (compensation leave), or "1" (morning). NEVER after Evening (2) or Night (3).
-       - Evening shift (2, O2, R2) is ALLOWED ONLY AFTER: "W" (off), "L" (leave), "P" (compensation leave), "1" (morning), or "2" (evening). NEVER after Night (3).
-       - Night shift (3, O3, R3) is ALLOWED AFTER: "W" (off), "L" (leave), "P" (compensation leave), "1" (morning), "2" (evening), or "3" (night).
+    4. STRICT SEQUENCE RULES (SHIFT AFTER PREVIOUS DAY - ZERO VIOLATIONS ALLOWED):
+       - Morning shift (1, 1S, O1, R1) is ALLOWED ONLY AFTER: "W" (off), "L" (leave), "O" (other leave), "H" (holiday), "P" (compensation leave), or "1" (morning). NEVER after Evening (2) or Night (3).
+       - Evening shift (2, O2, R2) is ALLOWED ONLY AFTER: "W", "L", "O", "H", "P", "1" (morning), or "2" (evening). NEVER after Night (3).
+       - Night shift (3, O3, R3) is ALLOWED AFTER: "W", "L", "O", "H", "P", "1", "2", or "3".
+       - You MUST ALSO check Day 1 against PREVIOUS MONTH BOUNDARY CONTEXT below so Day 1 obeys sequence rules, consecutive duty caps, and night recovery!
        - Distribute duties fairly among all staff not on Leave (L) or Compensation Leave (P).
 
-    CURRENT MANUAL ASSIGNMENTS (ANCHORS) FOR ${groupLabel.toUpperCase()} STAFF:
+    PREVIOUS MONTH BOUNDARY CONTEXT (DO NOT OUTPUT THESE DATES — USE ONLY TO VALIDATE DAY 1+ SEQUENCES & NIGHT RECOVERY):
+    ${JSON.stringify(prevContextAssignments)}
+
+    CURRENT MANUAL ASSIGNMENTS (ANCHORS FOR ${config.month} ${config.year}) FOR ${groupLabel.toUpperCase()} STAFF:
     ${JSON.stringify(groupManual)}
 
     OUTPUT:
-    Return a JSON array where every staffId has one entry for every day of the month.
+    Return a JSON array where every staffId has one entry for every day of ${config.month} ${config.year} (${daysInMonth} days).
     Fields: "staffId", "date" (YYYY-MM-DD), "shift" (string code).
   `;
 
@@ -157,21 +182,28 @@ export const generateRoster = async (
       const text = response.text;
       if (!text) throw new Error(`AI returned empty response for ${groupLabel}`);
 
-      let generatedAssignments: Assignment[] = JSON.parse(text.trim());
+      const parsed: Assignment[] = JSON.parse(text.trim());
+      const sanitized: Assignment[] = parsed
+        .filter(a => a && groupIds.has(a.staffId) && typeof a.date === 'string' && a.date.startsWith(targetPrefix))
+        .map(a => ({
+          staffId: a.staffId,
+          date: a.date,
+          shift: (validShiftValues.has(a.shift) ? a.shift : ShiftType.Off) as ShiftType,
+          wardId: config.wardId
+        }));
 
       // FORCED SAFETY LAYER: Re-apply manual overrides for this group
-      const manualMap = new Map();
+      const manualMap = new Map<string, ShiftType>();
       groupManual.forEach(a => manualMap.set(`${a.staffId}|${a.date}`, a.shift));
 
-      const finalAssignments = generatedAssignments.map(a => {
+      const finalAssignments = sanitized.map(a => {
         const key = `${a.staffId}|${a.date}`;
         if (manualMap.has(key)) {
-          return { ...a, shift: manualMap.get(key) };
+          return { ...a, shift: manualMap.get(key)! };
         }
         return a;
       });
 
-      // Ensure all missing days/staff are filled
       const finalKeys = new Set(finalAssignments.map(a => `${a.staffId}|${a.date}`));
       groupManual.forEach(ma => {
         const key = `${ma.staffId}|${ma.date}`;
@@ -180,7 +212,7 @@ export const generateRoster = async (
 
       return finalAssignments;
     } catch (error) {
-      console.error(`Error generating roster for ${groupLabel}:`, error);
+      console.error(`Error generating rota for ${groupLabel}:`, error);
       throw error;
     }
   };
@@ -190,9 +222,41 @@ export const generateRoster = async (
       generateForGroup(regularNormalStaff, regularManualAssignments, "Regular Staff"),
       generateForGroup(haNormalStaff, haManualAssignments, "MSA Staff")
     ]);
-    return [...regularAssignments, ...haAssignments, ...wsManualAssignments];
+
+    // Default weekdays Morning / weekends Off for Ward Supervisors if not manually set
+    const wsAssignments: Assignment[] = [...wsManualAssignments];
+    const wsManualKeys = new Set(wsManualAssignments.map(a => `${a.staffId}|${a.date}`));
+    for (const ws of wsStaffMembers) {
+      for (let day = 1; day <= daysInMonth; day++) {
+        const dateStr = formatDateYMD(config.year, monthIdx, day);
+        if (!wsManualKeys.has(`${ws.id}|${dateStr}`)) {
+          const dow = new Date(config.year, monthIdx, day).getDay();
+          wsAssignments.push({
+            staffId: ws.id,
+            date: dateStr,
+            shift: dow === 5 || dow === 6 ? ShiftType.Off : ShiftType.Morning,
+            wardId: config.wardId
+          });
+        }
+      }
+    }
+
+    const combinedRaw = [...regularAssignments, ...haAssignments, ...wsAssignments];
+
+    // DETERMINISTIC SEQUENCE COMPLIANCE PASS:
+    // Guarantees 0 sequence/recovery/consecutive violations on all AI-generated cells
+    const verified = enforceSequenceCompliance(
+      staff,
+      config,
+      combinedRaw,
+      manualAssignments,
+      config.year,
+      monthIdx
+    );
+
+    return verified.assignments;
   } catch (error) {
-    console.error("Roster Generation Error:", error);
+    console.error("Rota Generation Error:", error);
     throw error;
   }
 };

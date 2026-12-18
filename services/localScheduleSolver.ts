@@ -1,5 +1,15 @@
 import { StaffMember, RosterConfig, Assignment, ShiftType } from "../types";
-import { getBaseShiftCode, validateShiftSequence } from "../utils/sequenceRules";
+import { MONTHS } from "../constants";
+import {
+  advanceSequenceState,
+  computeInitialSequenceState,
+  enforceSequenceCompliance,
+  formatDateYMD,
+  getBaseShiftCode,
+  isShiftSequenceCompatible,
+  StaffSequenceHistoryState,
+  validateShiftSequence
+} from "../utils/sequenceRules";
 
 export interface SolverResult {
   assignments: Assignment[];
@@ -16,8 +26,9 @@ export interface SolverResult {
 
 /**
  * Local System Constraint Solver:
- * Generates an optimal 1-month duty schedule adhering to clinical sequence rules,
- * operational headcounts, mandatory recovery periods, senior quotas, and individual staff limits
+ * Generates an optimal 1-month duty schedule adhering strictly to clinical sequence rules,
+ * previous-month transition history, forward anchor lookahead, operational headcounts,
+ * mandatory night recovery periods, senior/gender/caring-hours balance, and individual limits
  * without requiring any external AI API key or internet connection.
  */
 export const generateLocalRoster = (
@@ -41,8 +52,8 @@ export const generateLocalRoster = (
     return !!s.isWardSupervisor || s.name.trim().startsWith("WS") || s.name.trim().startsWith("(WS)");
   };
 
-  const monthIdx = new Date(Date.parse(`${config.month} 1, ${config.year}`)).getMonth();
-  const validMonthIdx = isNaN(monthIdx) ? 11 : monthIdx;
+  const parsedIdx = MONTHS.indexOf(config.month);
+  const validMonthIdx = parsedIdx >= 0 ? parsedIdx : new Date().getMonth();
   const daysInMonth = new Date(config.year, validMonthIdx + 1, 0).getDate();
 
   // Filter staff pools
@@ -52,11 +63,11 @@ export const generateLocalRoster = (
   const wsStaffMembers = staff.filter(s => isWsStaff(s));
 
   // Map existing/anchored assignments for the target month
-  const targetPrefix = `${config.year}-${(validMonthIdx + 1).toString().padStart(2, "0")}-`;
+  const targetPrefix = `${config.year}-${String(validMonthIdx + 1).padStart(2, "0")}-`;
   const existingMap = new Map<string, ShiftType>(); // key: `${staffId}|${date}`
 
   existingAssignments.forEach(a => {
-    if (a.date.startsWith(targetPrefix)) {
+    if (a.date.startsWith(targetPrefix) && a.shift && a.shift !== ShiftType.None) {
       existingMap.set(`${a.staffId}|${a.date}`, a.shift);
     }
   });
@@ -100,50 +111,48 @@ export const generateLocalRoster = (
     const maxConsecutiveNightVal = config.maxConsecutiveNight || 2;
     const maxConsecutiveEveningVal = config.maxConsecutiveEvening || 2;
 
+    const seqRules = {
+      maxConsecutiveDuty: maxConsecutiveDutyVal,
+      maxConsecutiveEvening: maxConsecutiveEveningVal,
+      maxConsecutiveNight: maxConsecutiveNightVal,
+      offAfterNight: offAfterNightVal
+    };
+
     const holidaysSet = new Set(config.holidays || []);
 
-    // Track state per staff member
     interface StaffState {
       member: StaffMember;
-      shiftCounts: { [key in ShiftType]?: number };
+      baseCounts: { '1': number; '2': number; '3': number; W: number };
       totalDutyDays: number;
-      consecutiveDuty: number;
-      consecutiveEvening: number;
-      consecutiveNight: number;
-      mandatoryOffRemaining: number;
-      prevShift: ShiftType;
+      seq: StaffSequenceHistoryState;
     }
 
     const stateMap = new Map<string, StaffState>();
     groupStaff.forEach(s => {
-      // Find shift from day 0 (previous month's last day) if present in existing assignments
-      const prevDate = new Date(config.year, validMonthIdx, 0);
-      const prevDateStr = `${prevDate.getFullYear()}-${(prevDate.getMonth() + 1).toString().padStart(2, "0")}-${prevDate.getDate().toString().padStart(2, "0")}`;
-      const lastAssignedShift = existingAssignments.find(a => a.staffId === s.id && a.date === prevDateStr)?.shift || ShiftType.None;
-
+      const initialSeq = computeInitialSequenceState(
+        s.id,
+        config.year,
+        validMonthIdx,
+        existingAssignments,
+        seqRules
+      );
       stateMap.set(s.id, {
         member: s,
-        shiftCounts: {},
+        baseCounts: { '1': 0, '2': 0, '3': 0, W: 0 },
         totalDutyDays: 0,
-        consecutiveDuty: 0,
-        consecutiveEvening: 0,
-        consecutiveNight: 0,
-        mandatoryOffRemaining: 0,
-        prevShift: lastAssignedShift,
+        seq: initialSeq
       });
     });
 
-    // Helper to check if staff is on leave or anchored
     const getAnchorShift = (staffId: string, dateStr: string): ShiftType | undefined => {
       const existing = existingMap.get(`${staffId}|${dateStr}`);
       if (existing && existing !== ShiftType.None) return existing;
       return undefined;
     };
 
-    // Helper to evaluate if day is weekend (Fri/Sat in Middle East or Sat/Sun depending on hospital; standard Fri=5, Sat=6)
-    const getDayType = (dateStr: string): 'holiday' | 'weekend' | 'weekday' => {
+    const getDayType = (dayNum: number, dateStr: string): 'holiday' | 'weekend' | 'weekday' => {
       if (holidaysSet.has(dateStr)) return 'holiday';
-      const d = new Date(dateStr);
+      const d = new Date(config.year, validMonthIdx, dayNum);
       const dayOfWeek = d.getDay(); // 0 = Sun, 5 = Fri, 6 = Sat
       if (dayOfWeek === 5 || dayOfWeek === 6) return 'weekend';
       return 'weekday';
@@ -151,8 +160,8 @@ export const generateLocalRoster = (
 
     // Day by day generation
     for (let day = 1; day <= daysInMonth; day++) {
-      const dateStr = `${config.year}-${(validMonthIdx + 1).toString().padStart(2, "0")}-${day.toString().padStart(2, "0")}`;
-      const dayType = getDayType(dateStr);
+      const dateStr = formatDateYMD(config.year, validMonthIdx, day);
+      const dayType = getDayType(day, dateStr);
 
       const targetM = dayType === 'holiday' ? minMHoliday : dayType === 'weekend' ? minMWeekend : minM;
       const targetE = dayType === 'holiday' ? minEHoliday : dayType === 'weekend' ? minEWeekend : minE;
@@ -168,124 +177,152 @@ export const generateLocalRoster = (
         }
       });
 
-      // Count currently locked shifts
-      let currentM = 0;
-      let currentE = 0;
-      let currentN = 0;
+      const shiftMetrics = {
+        '1': { total: 0, seniors: 0, males: 0, caring: 0 },
+        '2': { total: 0, seniors: 0, males: 0, caring: 0 },
+        '3': { total: 0, seniors: 0, males: 0, caring: 0 }
+      };
 
-      dailyAssignments.forEach(shift => {
+      const recordShiftMetric = (member: StaffMember, shift: ShiftType) => {
+        // Standby on-call shifts (O1, O2, O3) are not counted toward regular shift minimums
+        if (
+          shift === ShiftType.MorningOnCall ||
+          shift === ShiftType.EveningOnCall ||
+          shift === ShiftType.NightOnCall
+        ) {
+          return;
+        }
         const base = getBaseShiftCode(shift);
-        if (base === '1') currentM++;
-        else if (base === '2') currentE++;
-        else if (base === '3') currentN++;
+        if (base === '1' || base === '2' || base === '3') {
+          shiftMetrics[base].total++;
+          if (member.isSenior) shiftMetrics[base].seniors++;
+          if (member.isMale) shiftMetrics[base].males++;
+          if (!member.isMale && member.hasCaringHours) shiftMetrics[base].caring++;
+        }
+      };
+
+      groupStaff.forEach(s => {
+        const locked = dailyAssignments.get(s.id);
+        if (locked) recordShiftMetric(s, locked);
       });
 
       // Helper to check eligibility of a staff member for a specific shift
-      const canTakeShift = (s: StaffMember, candidateShift: ShiftType): boolean => {
+      const canTakeShift = (
+        s: StaffMember,
+        candidateShift: ShiftType,
+        options: { ignoreSoftBalance?: boolean; ignoreMonthlyCap?: boolean } = {}
+      ): boolean => {
         if (dailyAssignments.has(s.id)) return false;
         const st = stateMap.get(s.id)!;
 
-        // If in mandatory rest recovery after a night shift, must take Off (W)
-        if (st.mandatoryOffRemaining > 0 && candidateShift !== ShiftType.Off) {
+        const getAnchorForDay = (d: number) => getAnchorShift(s.id, formatDateYMD(config.year, validMonthIdx, d));
+
+        // HARD CONSTRAINT (NEVER RELAXED):
+        // Strict sequence rule, previous-month continuity, night recovery, consecutive limits & forward anchor lookahead
+        if (!isShiftSequenceCompatible(candidateShift, day, daysInMonth, st.seq, getAnchorForDay, seqRules)) {
           return false;
         }
 
-        // Check sequence rule with previous day's shift
-        const seq = validateShiftSequence(st.prevShift, candidateShift);
-        if (!seq.isValid) return false;
+        const candBase = getBaseShiftCode(candidateShift);
 
-        // Check consecutive duties
-        if (candidateShift !== ShiftType.Off) {
-          if (st.consecutiveDuty >= maxConsecutiveDutyVal) return false;
-        }
-
-        // Check consecutive Night limit
-        if (candidateShift === ShiftType.Night) {
-          if (st.consecutiveNight >= maxConsecutiveNightVal) return false;
+        // Soft balance limits per shift (male cap & caring-hours cap)
+        if (!options.ignoreSoftBalance && (candBase === '1' || candBase === '2' || candBase === '3')) {
+          if (s.isMale && maxMaleVal > 0 && shiftMetrics[candBase].males >= maxMaleVal) {
+            return false;
+          }
+          if (!s.isMale && s.hasCaringHours && maxCaringHoursVal > 0 && shiftMetrics[candBase].caring >= maxCaringHoursVal) {
+            return false;
+          }
         }
 
-        // Check consecutive Evening limit
-        if (candidateShift === ShiftType.Evening) {
-          if (st.consecutiveEvening >= maxConsecutiveEveningVal) return false;
-        }
-
-        // Check individual limits
-        if (candidateShift === ShiftType.Morning && s.maxMorning && (st.shiftCounts[ShiftType.Morning] || 0) >= s.maxMorning) {
-          return false;
-        }
-        if (candidateShift === ShiftType.Evening && s.maxEvening && (st.shiftCounts[ShiftType.Evening] || 0) >= s.maxEvening) {
-          return false;
-        }
-        if (candidateShift === ShiftType.Night && s.maxNight && (st.shiftCounts[ShiftType.Night] || 0) >= s.maxNight) {
-          return false;
+        // Individual monthly limits
+        if (!options.ignoreMonthlyCap) {
+          if (candBase === '1' && s.maxMorning && st.baseCounts['1'] >= s.maxMorning) {
+            return false;
+          }
+          if (candBase === '2' && s.maxEvening && st.baseCounts['2'] >= s.maxEvening) {
+            return false;
+          }
+          if (candBase === '3' && s.maxNight && st.baseCounts['3'] >= s.maxNight) {
+            return false;
+          }
         }
 
         return true;
       };
 
-      // 2. Second Pass: Assign Night Shifts (N) - Most restrictive shift requiring recovery
-      while (currentN < targetN) {
-        // Find candidate staff sorted by least nights worked & best sequence
-        const eligible = groupStaff
-          .filter(s => canTakeShift(s, ShiftType.Night))
-          .sort((a, b) => {
-            const stA = stateMap.get(a.id)!;
-            const stB = stateMap.get(b.id)!;
-            // Prioritize staff who haven't worked night as much
-            const nightsA = stA.shiftCounts[ShiftType.Night] || 0;
-            const nightsB = stB.shiftCounts[ShiftType.Night] || 0;
-            if (nightsA !== nightsB) return nightsA - nightsB;
-            // Prioritize staff already on night streak (up to max) for continuity
-            if (stA.consecutiveNight > 0 && stA.consecutiveNight < maxConsecutiveNightVal) return -1;
-            if (stB.consecutiveNight > 0 && stB.consecutiveNight < maxConsecutiveNightVal) return 1;
-            return stA.totalDutyDays - stB.totalDutyDays;
-          });
+      const pickCandidates = (
+        shift: ShiftType,
+        comparator: (a: StaffMember, b: StaffMember, needSenior: boolean) => number
+      ): StaffMember | null => {
+        const base = getBaseShiftCode(shift) as '1' | '2' | '3';
+        const needSenior = !isHA && shiftMetrics[base].seniors < minSeniorVal;
 
-        if (eligible.length === 0) break;
-        const chosen = eligible[0];
+        let eligible = groupStaff.filter(s => canTakeShift(s, shift));
+        // If headcount cannot be met with strict male/caring-hour caps, relax soft balance caps first (NEVER sequence rules)
+        if (eligible.length === 0) {
+          eligible = groupStaff.filter(s => canTakeShift(s, shift, { ignoreSoftBalance: true }));
+        }
+        if (eligible.length === 0) return null;
+
+        eligible.sort((a, b) => comparator(a, b, needSenior));
+        return eligible[0];
+      };
+
+      // 2. Second Pass: Assign Night Shifts (3) - Most restrictive shift requiring recovery
+      while (shiftMetrics['3'].total < targetN) {
+        const chosen = pickCandidates(ShiftType.Night, (a, b, needSenior) => {
+          const stA = stateMap.get(a.id)!;
+          const stB = stateMap.get(b.id)!;
+          if (needSenior && a.isSenior !== b.isSenior) return a.isSenior ? -1 : 1;
+          // Avoid assigning nights to caring-hours staff when other staff are available
+          if (a.hasCaringHours !== b.hasCaringHours) return a.hasCaringHours ? 1 : -1;
+          // Continue active night streak (up to max) for smooth block scheduling
+          const streakA = stA.seq.consecutiveNight > 0 && stA.seq.consecutiveNight < maxConsecutiveNightVal;
+          const streakB = stB.seq.consecutiveNight > 0 && stB.seq.consecutiveNight < maxConsecutiveNightVal;
+          if (streakA !== streakB) return streakA ? -1 : 1;
+          if (stA.baseCounts['3'] !== stB.baseCounts['3']) return stA.baseCounts['3'] - stB.baseCounts['3'];
+          return stA.totalDutyDays - stB.totalDutyDays;
+        });
+
+        if (!chosen) break;
         dailyAssignments.set(chosen.id, ShiftType.Night);
-        currentN++;
+        recordShiftMetric(chosen, ShiftType.Night);
       }
 
-      // 3. Third Pass: Assign Evening Shifts (E)
-      while (currentE < targetE) {
-        const eligible = groupStaff
-          .filter(s => canTakeShift(s, ShiftType.Evening))
-          .sort((a, b) => {
-            const stA = stateMap.get(a.id)!;
-            const stB = stateMap.get(b.id)!;
-            const evesA = stA.shiftCounts[ShiftType.Evening] || 0;
-            const evesB = stB.shiftCounts[ShiftType.Evening] || 0;
-            if (evesA !== evesB) return evesA - evesB;
-            return stA.totalDutyDays - stB.totalDutyDays;
-          });
+      // 3. Third Pass: Assign Evening Shifts (2)
+      while (shiftMetrics['2'].total < targetE) {
+        const chosen = pickCandidates(ShiftType.Evening, (a, b, needSenior) => {
+          const stA = stateMap.get(a.id)!;
+          const stB = stateMap.get(b.id)!;
+          if (needSenior && a.isSenior !== b.isSenior) return a.isSenior ? -1 : 1;
+          // Prefer staff already on evening streak (cannot move to morning anyway) over staff who can cover morning
+          const onEveA = getBaseShiftCode(stA.seq.prevShift) === '2';
+          const onEveB = getBaseShiftCode(stB.seq.prevShift) === '2';
+          if (onEveA !== onEveB) return onEveA ? -1 : 1;
+          if (stA.baseCounts['2'] !== stB.baseCounts['2']) return stA.baseCounts['2'] - stB.baseCounts['2'];
+          return stA.totalDutyDays - stB.totalDutyDays;
+        });
 
-        if (eligible.length === 0) break;
-        const chosen = eligible[0];
+        if (!chosen) break;
         dailyAssignments.set(chosen.id, ShiftType.Evening);
-        currentE++;
+        recordShiftMetric(chosen, ShiftType.Evening);
       }
 
-      // 4. Fourth Pass: Assign Morning Shifts (M)
-      while (currentM < targetM) {
-        const eligible = groupStaff
-          .filter(s => canTakeShift(s, ShiftType.Morning))
-          .sort((a, b) => {
-            const stA = stateMap.get(a.id)!;
-            const stB = stateMap.get(b.id)!;
-            // Respect caring hours preference for morning if needed
-            if (a.hasCaringHours && !b.hasCaringHours) return -1;
-            if (!a.hasCaringHours && b.hasCaringHours) return 1;
-            const mornsA = stA.shiftCounts[ShiftType.Morning] || 0;
-            const mornsB = stB.shiftCounts[ShiftType.Morning] || 0;
-            if (mornsA !== mornsB) return mornsA - mornsB;
-            return stA.totalDutyDays - stB.totalDutyDays;
-          });
+      // 4. Fourth Pass: Assign Morning Shifts (1)
+      while (shiftMetrics['1'].total < targetM) {
+        const chosen = pickCandidates(ShiftType.Morning, (a, b, needSenior) => {
+          const stA = stateMap.get(a.id)!;
+          const stB = stateMap.get(b.id)!;
+          if (needSenior && a.isSenior !== b.isSenior) return a.isSenior ? -1 : 1;
+          if (a.hasCaringHours !== b.hasCaringHours) return a.hasCaringHours ? -1 : 1;
+          if (stA.baseCounts['1'] !== stB.baseCounts['1']) return stA.baseCounts['1'] - stB.baseCounts['1'];
+          return stA.totalDutyDays - stB.totalDutyDays;
+        });
 
-        if (eligible.length === 0) break;
-        const chosen = eligible[0];
+        if (!chosen) break;
         dailyAssignments.set(chosen.id, ShiftType.Morning);
-        currentM++;
+        recordShiftMetric(chosen, ShiftType.Morning);
       }
 
       // 5. Fifth Pass: Remaining unassigned staff get Off (W)
@@ -303,41 +340,14 @@ export const generateLocalRoster = (
         const st = stateMap.get(s.id)!;
         const base = getBaseShiftCode(assigned);
 
-        // Update counts
-        st.shiftCounts[assigned] = (st.shiftCounts[assigned] || 0) + 1;
-
-        if (base === 'W' || base === 'L' || base === 'P' || base === 'H' || base === 'O') {
-          // Off or leave
-          st.consecutiveDuty = 0;
-          st.consecutiveEvening = 0;
-          st.consecutiveNight = 0;
-          if (st.mandatoryOffRemaining > 0) {
-            st.mandatoryOffRemaining--;
-          }
-        } else {
-          // Working shift
+        if (base === '1' || base === '2' || base === '3') {
+          st.baseCounts[base]++;
           st.totalDutyDays++;
-          st.consecutiveDuty++;
-
-          if (base === '3') {
-            st.consecutiveNight++;
-            st.consecutiveEvening = 0;
-            // If completed night block or reaching max, trigger mandatory recovery
-            if (st.consecutiveNight >= maxConsecutiveNightVal) {
-              st.mandatoryOffRemaining = offAfterNightVal;
-            }
-          } else if (base === '2') {
-            st.consecutiveEvening++;
-            st.consecutiveNight = 0;
-            st.mandatoryOffRemaining = 0;
-          } else {
-            st.consecutiveEvening = 0;
-            st.consecutiveNight = 0;
-            st.mandatoryOffRemaining = 0;
-          }
+        } else if (base === 'W') {
+          st.baseCounts.W++;
         }
 
-        st.prevShift = assigned;
+        st.seq = advanceSequenceState(st.seq, assigned, seqRules);
       });
     }
 
@@ -348,19 +358,15 @@ export const generateLocalRoster = (
   const regularAssignmentsMap = solveGroup(regularNormalStaff, false);
   const haAssignmentsMap = solveGroup(haNormalStaff, true);
 
-  // Combine results
-  const allAssignments: Assignment[] = [];
-  const assignedKeys = new Set<string>();
+  const rawAssignments: Assignment[] = [];
 
   const addAssignment = (staffId: string, date: string, shift: ShiftType) => {
-    const key = `${staffId}|${date}`;
-    allAssignments.push({
+    rawAssignments.push({
       staffId,
       date,
       shift,
-      wardId: config.wardId,
+      wardId: config.wardId
     });
-    assignedKeys.add(key);
   };
 
   regularAssignmentsMap.forEach((shift, key) => {
@@ -373,22 +379,42 @@ export const generateLocalRoster = (
     addAssignment(staffId, date, shift);
   });
 
-  // Include existing Ward Supervisor assignments or set regular default
+  // Include existing Ward Supervisor assignments or set sequence-safe regular default
   wsStaffMembers.forEach(ws => {
+    const wsRules = {
+      maxConsecutiveNight: config.maxConsecutiveNight || 2,
+      offAfterNight: config.offAfterNight
+    };
+    let wsState = computeInitialSequenceState(ws.id, config.year, validMonthIdx, existingAssignments, wsRules);
+
     for (let day = 1; day <= daysInMonth; day++) {
-      const dateStr = `${config.year}-${(validMonthIdx + 1).toString().padStart(2, "0")}-${day.toString().padStart(2, "0")}`;
+      const dateStr = formatDateYMD(config.year, validMonthIdx, day);
       const anchor = existingMap.get(`${ws.id}|${dateStr}`);
+      let shift: ShiftType;
       if (anchor) {
-        addAssignment(ws.id, dateStr, anchor);
+        shift = anchor;
       } else {
-        // Standard supervisor schedule: weekdays Morning (1), weekends Off (W)
-        const d = new Date(dateStr);
+        const d = new Date(config.year, validMonthIdx, day);
         const dayOfWeek = d.getDay();
-        const shift = dayOfWeek === 5 || dayOfWeek === 6 ? ShiftType.Off : ShiftType.Morning;
-        addAssignment(ws.id, dateStr, shift);
+        const defaultShift = dayOfWeek === 5 || dayOfWeek === 6 ? ShiftType.Off : ShiftType.Morning;
+        shift = validateShiftSequence(wsState.prevShift, defaultShift).isValid ? defaultShift : ShiftType.Off;
       }
+      addAssignment(ws.id, dateStr, shift);
+      wsState = advanceSequenceState(wsState, shift, wsRules);
     }
   });
+
+  // Final deterministic sequence-compliance safety verification across all generated shifts
+  const verified = enforceSequenceCompliance(
+    staff,
+    config,
+    rawAssignments,
+    existingAssignments,
+    config.year,
+    validMonthIdx
+  );
+
+  warnings.push(...verified.anchorConflictWarnings);
 
   // Calculate statistics
   let morningCount = 0;
@@ -397,7 +423,7 @@ export const generateLocalRoster = (
   let offCount = 0;
   let leaveCount = 0;
 
-  allAssignments.forEach(a => {
+  verified.assignments.forEach(a => {
     const base = getBaseShiftCode(a.shift);
     if (base === '1') morningCount++;
     else if (base === '2') eveningCount++;
@@ -407,15 +433,15 @@ export const generateLocalRoster = (
   });
 
   return {
-    assignments: allAssignments,
+    assignments: verified.assignments,
     stats: {
-      totalAssigned: allAssignments.length,
+      totalAssigned: verified.assignments.length,
       morningCount,
       eveningCount,
       nightCount,
       offCount,
       leaveCount,
-      warnings,
-    },
+      warnings
+    }
   };
 };
