@@ -118,6 +118,13 @@ const CalendarView: React.FC<Props> = ({
     }
   }, [canEdit]);
   const [showContextDays, setShowContextDays] = useState<boolean>(false);
+  const [includeTotalsInPrint, setIncludeTotalsInPrint] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('rota_print_include_totals') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [confirmModal, setConfirmModal] = useState<'PREV_5' | 'CURRENT' | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
   const [releaseError, setReleaseError] = useState<string | null>(null);
@@ -125,6 +132,15 @@ const CalendarView: React.FC<Props> = ({
   const [localPeriod, setLocalPeriod] = useState<{ year: number; month: string } | null>(null);
   const [releaseConfirmOpen, setReleaseConfirmOpen] = useState<boolean>(false);
   const [isReleasing, setIsReleasing] = useState<boolean>(false);
+
+  const toggleIncludeTotalsInPrint = (checked: boolean) => {
+    setIncludeTotalsInPrint(checked);
+    try {
+      localStorage.setItem('rota_print_include_totals', String(checked));
+    } catch {
+      // Ignore storage errors in restricted browsers
+    }
+  };
 
   // 3 operational rotas: Previous Month, Current Ongoing Month (released), Next Scheduling Month (requires release to staff)
   const rotaSlots = useMemo(() => {
@@ -697,15 +713,34 @@ const CalendarView: React.FC<Props> = ({
 
 
 
-            {/* Print / PDF */}
-            <button 
-              onClick={handlePrint}
-              className="flex items-center gap-1.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl transition font-bold text-xs uppercase tracking-wider shadow-sm cursor-pointer active:scale-95"
-              title="Print or Save Rota as PDF Document"
-            >
-              <Printer size={14} />
-              <span>Print / PDF</span>
-            </button>
+            {/* Print Options & Print / PDF */}
+            <div className="flex items-center gap-1.5">
+              <label
+                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition border cursor-pointer select-none ${
+                  includeTotalsInPrint
+                    ? 'bg-sky-50 border-sky-300 text-sky-900'
+                    : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                }`}
+                title="Include the lower daily shift totals and Seniors/Males/CH rows when printing the table grid"
+              >
+                <input
+                  type="checkbox"
+                  checked={includeTotalsInPrint}
+                  onChange={(e) => toggleIncludeTotalsInPrint(e.target.checked)}
+                  className="w-3.5 h-3.5 rounded text-sky-700 focus:ring-sky-500 cursor-pointer accent-sky-700"
+                />
+                <span>Print Totals</span>
+              </label>
+
+              <button 
+                onClick={handlePrint}
+                className="flex items-center gap-1.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl transition font-bold text-xs uppercase tracking-wider shadow-sm cursor-pointer active:scale-95"
+                title={includeTotalsInPrint ? 'Print or Save Rota as PDF Document (including lower totals rows)' : 'Print or Save Rota as PDF Document'}
+              >
+                <Printer size={14} />
+                <span>Print / PDF</span>
+              </button>
+            </div>
           </div>
         )}
       </div>
@@ -867,6 +902,7 @@ const CalendarView: React.FC<Props> = ({
                 onUpdateBatch={onUpdateBatch}
                 readOnly={!canEdit || !isEditMode} 
                 hideContextDays={!showContextDays}
+                includeTotalsInPrint={includeTotalsInPrint}
                 theme={theme}
               />
               

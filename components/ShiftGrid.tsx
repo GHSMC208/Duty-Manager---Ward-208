@@ -53,6 +53,7 @@ interface Props {
   onUpdateBatch?: (updates: Assignment[]) => void;
   readOnly?: boolean;
   hideContextDays?: boolean;
+  includeTotalsInPrint?: boolean;
   theme?: ThemeType;
   selectedCategory?: StaffCategoryFilter | StaffCategoryFilter[];
   selectedCategories?: StaffCategoryFilter[];
@@ -96,6 +97,7 @@ const ShiftGrid: React.FC<Props> = ({
   onUpdateBatch, 
   readOnly = false,
   hideContextDays = false,
+  includeTotalsInPrint = false,
   theme = 'Professional',
   selectedCategory: propCategory,
   selectedCategories: propCategories,
@@ -1399,7 +1401,7 @@ const ShiftGrid: React.FC<Props> = ({
       )}
 
       <div className={`overflow-auto max-h-[78vh] print:max-h-none print:overflow-visible border w-full transition-all duration-700 ${tableClasses[theme]}`}>
-        <table className="shift-grid-table w-full text-[9px] border-collapse table-fixed select-none print:text-[7px]">
+        <table className={`shift-grid-table ${includeTotalsInPrint ? 'print-include-totals' : ''} w-full text-[9px] border-collapse table-fixed select-none print:text-[7px]`}>
           <thead className="sticky top-0 z-30 print:static">
             <tr className={`${headerBg[theme]} border-b border-gray-200/20 print:bg-slate-100`}>
               <th className={`sticky top-0 left-0 ${headerBg[theme]} ${stickyHeaderShadow} z-40 p-2 border-r border-gray-200/20 w-36 sm:w-44 font-black text-slate-500 uppercase tracking-tighter text-left print:static print:w-24 print-header-personnel`}>
@@ -1646,7 +1648,7 @@ const ShiftGrid: React.FC<Props> = ({
               </tr>
             )}
           </tbody>
-          <tfoot className={`no-print print:hidden border-t-2 ${theme === 'Night' ? 'border-slate-700' : 'border-slate-300'}`}>
+          <tfoot className={`${includeTotalsInPrint ? '' : 'no-print print:hidden'} border-t-2 ${theme === 'Night' ? 'border-slate-700' : 'border-slate-300'}`}>
              {/* Detailed Morning Shift Totals */}
              <tr className={`${SHIFT_DETAILS[ShiftType.Morning].bg} ${SHIFT_DETAILS[ShiftType.Morning].color} border-b ${theme === 'Night' ? 'border-slate-700/60' : 'border-slate-200'} print-total-row-M`}>
                 <td className={`sticky left-0 ${SHIFT_DETAILS[ShiftType.Morning].bg} z-10 p-1.5 border-r ${theme === 'Night' ? 'border-slate-700/60' : 'border-slate-200'} font-black text-[7px] uppercase print:static print-header-personnel`}>
@@ -1661,14 +1663,14 @@ const ShiftGrid: React.FC<Props> = ({
                   const targetMin = isHoliday ? (config.minMorningHoliday ?? config.minMorning) : s.isWeekend ? (config.minMorningWeekend ?? config.minMorning) : config.minMorning;
                   const isShort = isAllSelected && s.m.total < targetMin;
                   return (
-                    <td key={idx} className={`text-center font-black text-[11px] tabular-nums ${!hideContextDays && idx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-slate-400') : (theme === 'Night' ? 'border-r border-slate-700/50' : 'border-r border-slate-200/80')} ${isShort ? (theme === 'Night' ? 'text-rose-300 underline decoration-rose-400 font-extrabold' : 'text-rose-700 bg-rose-100/70 font-extrabold') : ''}`} title={isHoliday ? `Holiday Min Requirement: ${targetMin}` : s.isWeekend ? `Weekend Min Requirement: ${targetMin}` : `Weekday Min Requirement: ${targetMin}`}>
+                    <td key={idx} className={`text-center font-black text-[11px] tabular-nums ${!hideContextDays && idx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-slate-400') : (theme === 'Night' ? 'border-r border-slate-700/50' : 'border-r border-slate-200/80')} ${isShort ? `print-total-short ${theme === 'Night' ? 'text-rose-300 underline decoration-rose-400 font-extrabold' : 'text-rose-700 bg-rose-100/70 font-extrabold'}` : ''}`} title={isHoliday ? `Holiday Min Requirement: ${targetMin}` : s.isWeekend ? `Weekend Min Requirement: ${targetMin}` : `Weekday Min Requirement: ${targetMin}`}>
                       {s.m.total}
                     </td>
                   );
                 })}
-                <td colSpan={7} className={theme === 'Night' ? 'bg-slate-900/40' : 'bg-slate-100/60'}></td>
+                <td colSpan={7} className={`print-total-spacer ${theme === 'Night' ? 'bg-slate-900/40' : 'bg-slate-100/60'}`}></td>
              </tr>
-             <tr className={`${theme === 'Night' ? 'bg-[#141a23] text-slate-400' : 'bg-slate-50/80 text-slate-700'} border-b ${theme === 'Night' ? 'border-slate-800' : 'border-slate-200/70'}`}>
+             <tr className={`print-total-subrow ${theme === 'Night' ? 'bg-[#141a23] text-slate-400' : 'bg-slate-50/80 text-slate-700'} border-b ${theme === 'Night' ? 'border-slate-800' : 'border-slate-200/70'}`}>
                 <td className={`sticky left-0 ${theme === 'Night' ? 'bg-[#1a2230]' : 'bg-slate-100/90'} z-10 p-1 border-r ${theme === 'Night' ? 'border-slate-700/60' : 'border-slate-200'} font-bold text-[6.5px] uppercase print:static print-header-personnel`}>M Seniors/Males/CH</td>
                 {stats.map((s, idx) => (
                   <td key={idx} className={`text-center text-[6.5px] font-bold tabular-nums ${s.isWeekend ? (theme === 'Night' ? 'bg-amber-950/15' : 'bg-amber-50/40') : ''} ${!hideContextDays && idx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-slate-400') : (theme === 'Night' ? 'border-r border-slate-800' : 'border-r border-slate-200/60')}`}>
@@ -1683,7 +1685,7 @@ const ShiftGrid: React.FC<Props> = ({
                     )}
                   </td>
                 ))}
-                <td colSpan={7}></td>
+                <td colSpan={7} className="print-total-spacer"></td>
              </tr>
 
              {/* Detailed Evening Shift Totals */}
@@ -1700,14 +1702,14 @@ const ShiftGrid: React.FC<Props> = ({
                   const targetMin = isHoliday ? (config.minEveningHoliday ?? config.minEvening) : s.isWeekend ? (config.minEveningWeekend ?? config.minEvening) : config.minEvening;
                   const isShort = isAllSelected && s.e.total < targetMin;
                   return (
-                    <td key={idx} className={`text-center font-black text-[11px] tabular-nums ${!hideContextDays && idx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-slate-400') : (theme === 'Night' ? 'border-r border-slate-700/50' : 'border-r border-slate-200/80')} ${isShort ? (theme === 'Night' ? 'text-rose-300 underline decoration-rose-400 font-extrabold' : 'text-rose-700 bg-rose-100/70 font-extrabold') : ''}`} title={isHoliday ? `Holiday Min Requirement: ${targetMin}` : s.isWeekend ? `Weekend Min Requirement: ${targetMin}` : `Weekday Min Requirement: ${targetMin}`}>
+                    <td key={idx} className={`text-center font-black text-[11px] tabular-nums ${!hideContextDays && idx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-slate-400') : (theme === 'Night' ? 'border-r border-slate-700/50' : 'border-r border-slate-200/80')} ${isShort ? `print-total-short ${theme === 'Night' ? 'text-rose-300 underline decoration-rose-400 font-extrabold' : 'text-rose-700 bg-rose-100/70 font-extrabold'}` : ''}`} title={isHoliday ? `Holiday Min Requirement: ${targetMin}` : s.isWeekend ? `Weekend Min Requirement: ${targetMin}` : `Weekday Min Requirement: ${targetMin}`}>
                       {s.e.total}
                     </td>
                   );
                 })}
-                <td colSpan={7} className={theme === 'Night' ? 'bg-slate-900/40' : 'bg-slate-100/60'}></td>
+                <td colSpan={7} className={`print-total-spacer ${theme === 'Night' ? 'bg-slate-900/40' : 'bg-slate-100/60'}`}></td>
              </tr>
-             <tr className={`${theme === 'Night' ? 'bg-[#141a23] text-slate-400' : 'bg-slate-50/80 text-slate-700'} border-b ${theme === 'Night' ? 'border-slate-800' : 'border-slate-200/70'}`}>
+             <tr className={`print-total-subrow ${theme === 'Night' ? 'bg-[#141a23] text-slate-400' : 'bg-slate-50/80 text-slate-700'} border-b ${theme === 'Night' ? 'border-slate-800' : 'border-slate-200/70'}`}>
                 <td className={`sticky left-0 ${theme === 'Night' ? 'bg-[#1a2230]' : 'bg-slate-100/90'} z-10 p-1 border-r ${theme === 'Night' ? 'border-slate-700/60' : 'border-slate-200'} font-bold text-[6.5px] uppercase print:static print-header-personnel`}>E Seniors/Males/CH</td>
                 {stats.map((s, idx) => (
                   <td key={idx} className={`text-center text-[6.5px] font-bold tabular-nums ${s.isWeekend ? (theme === 'Night' ? 'bg-amber-950/15' : 'bg-amber-50/40') : ''} ${!hideContextDays && idx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-slate-400') : (theme === 'Night' ? 'border-r border-slate-800' : 'border-r border-slate-200/60')}`}>
@@ -1722,7 +1724,7 @@ const ShiftGrid: React.FC<Props> = ({
                     )}
                   </td>
                 ))}
-                <td colSpan={7}></td>
+                <td colSpan={7} className="print-total-spacer"></td>
              </tr>
 
              {/* Detailed Night Shift Totals */}
@@ -1739,14 +1741,14 @@ const ShiftGrid: React.FC<Props> = ({
                   const targetMin = isHoliday ? (config.minNightHoliday ?? config.minNight) : s.isWeekend ? (config.minNightWeekend ?? config.minNight) : config.minNight;
                   const isShort = isAllSelected && s.n.total < targetMin;
                   return (
-                    <td key={idx} className={`text-center font-black text-[11px] tabular-nums ${!hideContextDays && idx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-slate-400') : (theme === 'Night' ? 'border-r border-slate-700/50' : 'border-r border-slate-300/70')} ${isShort ? (theme === 'Night' ? 'text-rose-300 underline decoration-rose-400 font-extrabold' : 'text-rose-700 bg-rose-100/70 font-extrabold') : ''}`} title={isHoliday ? `Holiday Min Requirement: ${targetMin}` : s.isWeekend ? `Weekend Min Requirement: ${targetMin}` : `Weekday Min Requirement: ${targetMin}`}>
+                    <td key={idx} className={`text-center font-black text-[11px] tabular-nums ${!hideContextDays && idx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-slate-400') : (theme === 'Night' ? 'border-r border-slate-700/50' : 'border-r border-slate-300/70')} ${isShort ? `print-total-short ${theme === 'Night' ? 'text-rose-300 underline decoration-rose-400 font-extrabold' : 'text-rose-700 bg-rose-100/70 font-extrabold'}` : ''}`} title={isHoliday ? `Holiday Min Requirement: ${targetMin}` : s.isWeekend ? `Weekend Min Requirement: ${targetMin}` : `Weekday Min Requirement: ${targetMin}`}>
                       {s.n.total}
                     </td>
                   );
                 })}
-                <td colSpan={7} className={theme === 'Night' ? 'bg-slate-900/40' : 'bg-slate-200/50'}></td>
+                <td colSpan={7} className={`print-total-spacer ${theme === 'Night' ? 'bg-slate-900/40' : 'bg-slate-200/50'}`}></td>
              </tr>
-             <tr className={`${theme === 'Night' ? 'bg-[#141a23] text-slate-400' : 'bg-slate-50/80 text-slate-700'}`}>
+             <tr className={`print-total-subrow ${theme === 'Night' ? 'bg-[#141a23] text-slate-400' : 'bg-slate-50/80 text-slate-700'}`}>
                 <td className={`sticky left-0 ${theme === 'Night' ? 'bg-[#1a2230]' : 'bg-slate-100/90'} z-10 p-1 border-r ${theme === 'Night' ? 'border-slate-700/60' : 'border-slate-200'} font-bold text-[6.5px] uppercase print:static print-header-personnel`}>N Seniors/Males/CH</td>
                 {stats.map((s, idx) => (
                   <td key={idx} className={`text-center text-[6.5px] font-bold tabular-nums ${s.isWeekend ? (theme === 'Night' ? 'bg-amber-950/15' : 'bg-amber-50/40') : ''} ${!hideContextDays && idx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-slate-400') : (theme === 'Night' ? 'border-r border-slate-800' : 'border-r border-slate-200/60')}`}>
@@ -1761,7 +1763,7 @@ const ShiftGrid: React.FC<Props> = ({
                     )}
                   </td>
                 ))}
-                <td colSpan={7}></td>
+                <td colSpan={7} className="print-total-spacer"></td>
              </tr>
           </tfoot>
         </table>

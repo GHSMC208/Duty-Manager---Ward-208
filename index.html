@@ -44,8 +44,16 @@
           padding: 2px 1px !important;
           height: auto !important;
         }
-        table.shift-grid-table tfoot {
+        table.shift-grid-table:not(.print-include-totals) tfoot {
           display: none !important;
+        }
+        table.shift-grid-table.print-include-totals tfoot {
+          display: table-row-group !important;
+          border-top: 1.25pt solid #475569 !important;
+        }
+        table.shift-grid-table.print-include-totals tfoot tr {
+          break-inside: avoid !important;
+          page-break-inside: avoid !important;
         }
         .sticky {
           position: static !important;
@@ -78,6 +86,57 @@
           background-color: #f8fafc !important;
           color: #0f172a !important;
           font-weight: 800 !important;
+        }
+        /* Lower daily totals rows when included in print (color & B&W friendly) */
+        table.shift-grid-table.print-include-totals .print-total-row-M td {
+          background-color: #eff6ff !important;
+          color: #0f172a !important;
+          font-weight: 800 !important;
+          font-size: 7.5px !important;
+        }
+        table.shift-grid-table.print-include-totals .print-total-row-E td {
+          background-color: #fef3c7 !important;
+          color: #1c1917 !important;
+          font-weight: 800 !important;
+          font-size: 7.5px !important;
+        }
+        table.shift-grid-table.print-include-totals .print-total-row-N td {
+          background-color: #dbe4f0 !important;
+          color: #0f172a !important;
+          font-weight: 800 !important;
+          font-size: 7.5px !important;
+        }
+        table.shift-grid-table.print-include-totals .print-total-row-M td:first-child,
+        table.shift-grid-table.print-include-totals .print-total-row-E td:first-child,
+        table.shift-grid-table.print-include-totals .print-total-row-N td:first-child {
+          font-size: 6px !important;
+          text-align: left !important;
+          padding-left: 3px !important;
+        }
+        table.shift-grid-table.print-include-totals .print-total-subrow td {
+          background-color: #ffffff !important;
+          color: #334155 !important;
+          font-size: 5px !important;
+          font-weight: 700 !important;
+          letter-spacing: -0.2px !important;
+          line-height: 1.15 !important;
+          padding: 1.5px 0.5px !important;
+        }
+        table.shift-grid-table.print-include-totals .print-total-subrow td:first-child {
+          background-color: #f8fafc !important;
+          color: #0f172a !important;
+          font-size: 5.5px !important;
+          letter-spacing: 0 !important;
+          text-align: left !important;
+          padding-left: 3px !important;
+        }
+        table.shift-grid-table.print-include-totals tfoot td.print-total-spacer {
+          background-color: #f8fafc !important;
+        }
+        table.shift-grid-table.print-include-totals tfoot td.print-total-short {
+          background-color: #ffe4e6 !important;
+          color: #881337 !important;
+          text-decoration: underline !important;
         }
 
         /* Soft, ink-friendly shift colors with stepped luminance for BOTH color and B&W (grayscale) printouts */
