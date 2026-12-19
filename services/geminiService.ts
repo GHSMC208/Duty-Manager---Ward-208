@@ -1,7 +1,12 @@
 import { GoogleGenAI, Type } from "@google/genai";
 import { StaffMember, RosterConfig, Assignment, ShiftType } from "../types";
 import { MONTHS } from "../constants";
-import { enforceSequenceCompliance, formatDateYMD } from "../utils/sequenceRules";
+import {
+  enforceSequenceCompliance,
+  formatDateYMD,
+  getEffectiveStaffLimits,
+  getStaffLimitBucket
+} from "../utils/sequenceRules";
 
 /**
  * Generates a full month staff duty roster using Gemini reasoning.
@@ -107,6 +112,27 @@ export const generateRoster = async (
        - Max Consecutive Duties: ${maxConsecutiveDutyVal} days max working before a 'W'.
        - Limits: Max ${config.maxConsecutiveEvening} Eve shifts and ${config.maxConsecutiveNight} Night shifts consecutively.`;
 
+    const staffLimitBudgetSummary = groupStaff.map(s => {
+      const lim = getEffectiveStaffLimits(s, config, isHA);
+      const anchored = { M: 0, E: 0, N: 0, W: 0 };
+      groupManual.forEach(a => {
+        if (a.staffId !== s.id) return;
+        const b = getStaffLimitBucket(a.shift);
+        if (b === '1') anchored.M++;
+        else if (b === '2') anchored.E++;
+        else if (b === '3') anchored.N++;
+        else if (b === 'W') anchored.W++;
+      });
+      return {
+        staffId: s.id,
+        maxMorning: lim.maxMorning,
+        maxEvening: lim.maxEvening,
+        maxNight: lim.maxNight,
+        maxOff: lim.maxOff,
+        alreadyAnchored: anchored
+      };
+    });
+
     const prompt = `
     TASK: Generate a complete monthly duty rota for ${config.month} ${config.year} (${daysInMonth} days) for the "${groupLabel}" staff category.
     
@@ -116,6 +142,9 @@ export const generateRoster = async (
 
     STAFF DATABASE (INCLUDING INDIVIDUAL LIMITS) FOR ${groupLabel.toUpperCase()} STAFF:
     ${JSON.stringify(groupStaff)}
+
+    STRICT MONTHLY SHIFT LIMITS PER STAFF (INCLUDING ANCHORS — ZERO VIOLATIONS ALLOWED):
+    ${JSON.stringify(staffLimitBudgetSummary)}
 
     ROTA RULES (100% ADHERENCE REQUIRED FOR THIS CATEGORY):
     1. OPERATIONAL HEADCOUNT (DAILY MINIMUMS FOR THIS CATEGORY - NOTE: Morning Special 1S, Ward Supervisors WS, and on-call duties O1/O2/O3 are NOT counted towards these daily shift totals):
@@ -134,9 +163,10 @@ export const generateRoster = async (
 
     ${balancingRules}
 
-    3. INDIVIDUAL STAFF CONSTRAINTS:
-       - Each staff member has monthly limits for Morning, Evening, Night, and Off shifts (maxMorning, maxEvening, maxNight, maxOff). 
-       - You MUST NOT exceed these monthly totals for any staff member.
+    3. STRICT INDIVIDUAL STAFF SHIFT LIMITS (HARD CONSTRAINTS — NEVER EXCEED):
+       - For EVERY staff member, total monthly Morning (1 + R1 + 1S) <= maxMorning, Evening (2 + R2) <= maxEvening, Night (3 + R3) <= maxNight, and Off (W + RW) <= maxOff.
+       - A limit of 0 (for example, maxNight: 0 or maxEvening: 0) means ZERO shifts of that type may be assigned.
+       - Manual/requested anchors in alreadyAnchored count toward these monthly limits! Never exceed any staff member's maxMorning, maxEvening, maxNight, or maxOff.
        - Female staff members with "hasCaringHours: true" have caring duties: prioritize giving them regular morning/day shifts or off days and minimize irregular night assignments wherever possible to accommodate their caring hours.
 
     4. STRICT SEQUENCE RULES (SHIFT AFTER PREVIOUS DAY - ZERO VIOLATIONS ALLOWED):

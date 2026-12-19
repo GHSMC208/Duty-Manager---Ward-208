@@ -397,10 +397,10 @@ const Generator: React.FC<Props> = ({
             {[
               "Preserves all manually entered duties and requests (R1, R2, R3, RW, L, O, P, H) as fixed anchors",
               "Strictly enforces sequence rules: Morning only after W/L/O/H/P/1; Evening only after W/L/O/H/P/1/2; Night after any shift (including previous-month boundary & forward anchors)",
-              "Ensures minimum staffing per shift (Morning, Evening, Night for Weekdays, Weekends, Holidays)",
-              "Enforces mandatory recovery days (Off) following any Night shift series",
-              "Limits maximum consecutive night/evening shifts and maximum consecutive duty days",
-              "Maintains senior nurse coverage and respects caring hours limits per shift"
+              "Strictly enforces all individual staff shift limits (Max M, Max E, Max N, and Max Off per month — including 0-shift exemptions and anchored reservations)",
+              "Ensures minimum staffing per shift (Morning, Evening, Night for Weekdays, Weekends, Holidays — excluding WS and 1S from daily totals)",
+              "Enforces mandatory recovery days (Off) following any Night shift series and consecutive duty limits",
+              "Maintains senior nurse coverage and respects male and caring hours limits per shift"
             ].map((feature, idx) => (
               <li key={idx} className="flex items-center gap-2.5 text-xs font-semibold text-slate-600 bg-slate-50 p-2.5 rounded-xl border border-slate-100">
                 <CheckCircle2 size={15} className="text-emerald-500 shrink-0" />
@@ -457,7 +457,7 @@ const Generator: React.FC<Props> = ({
               <div className="space-y-3 pt-2 border-t border-emerald-200/80">
                 <div className="flex items-center gap-2 text-xs font-bold text-emerald-800">
                   <ShieldCheck size={15} className="text-emerald-600 shrink-0" />
-                  <span>All generated duties verified against shift sequence, night recovery, and consecutive-duty rules.</span>
+                  <span>All generated duties verified against shift sequence rules, individual staff shift limits (Max M/E/N/Off), night recovery, and consecutive-duty limits.</span>
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">

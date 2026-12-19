@@ -332,9 +332,84 @@ export const isShiftSequenceCompatible = (
   return true;
 };
 
+export type StaffLimitBucket = '1' | '2' | '3' | 'W' | null;
+
+/**
+ * Maps a ShiftType to the monthly staff shift-limit bucket (matching ShiftGrid M / E / N / W totals).
+ * Standby on-call duties (O1, O2, O3) and leaves (L, O, H, P) do not consume M/E/N/W shift caps.
+ */
+export const getStaffLimitBucket = (shift: ShiftType): StaffLimitBucket => {
+  if (
+    shift === ShiftType.Morning ||
+    shift === ShiftType.RequestedMorning ||
+    shift === ShiftType.MorningSpecial
+  ) {
+    return '1';
+  }
+  if (shift === ShiftType.Evening || shift === ShiftType.RequestedEvening) {
+    return '2';
+  }
+  if (shift === ShiftType.Night || shift === ShiftType.RequestedNight) {
+    return '3';
+  }
+  if (shift === ShiftType.Off || shift === ShiftType.RequestedOff) {
+    return 'W';
+  }
+  return null;
+};
+
+export interface StaffShiftLimits {
+  maxMorning: number;
+  maxEvening: number;
+  maxNight: number;
+  maxOff: number;
+}
+
+const normalizeLimit = (value: number | undefined | null): number => {
+  if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+    return Math.floor(value);
+  }
+  return Infinity;
+};
+
+/**
+ * Resolves a staff member's effective monthly shift limits.
+ * Critically, `0` is treated as a strict zero-shift limit (never as unlimited).
+ */
+export const getEffectiveStaffLimits = (
+  member: StaffMember,
+  config: RosterConfig,
+  isHA: boolean
+): StaffShiftLimits => {
+  const maxMorning = normalizeLimit(member.maxMorning);
+  const maxEvening = normalizeLimit(member.maxEvening);
+  const maxNight = normalizeLimit(member.maxNight);
+
+  const configMaxOffRaw = isHA
+    ? (config.haMaxOffPerMonth ?? config.maxOffPerMonth)
+    : config.maxOffPerMonth;
+  const configMaxOff = normalizeLimit(configMaxOffRaw);
+  const memberMaxOff = normalizeLimit(member.maxOff);
+
+  let maxOff: number;
+  if (Number.isFinite(configMaxOff)) {
+    // StaffManager does not edit maxOff directly (defaults to 10); honor custom CSV maxOff if tighter, otherwise Shift Rules maxOffPerMonth
+    if (Number.isFinite(memberMaxOff) && memberMaxOff !== 10) {
+      maxOff = Math.min(memberMaxOff, configMaxOff);
+    } else {
+      maxOff = configMaxOff;
+    }
+  } else {
+    maxOff = memberMaxOff;
+  }
+
+  return { maxMorning, maxEvening, maxNight, maxOff };
+};
+
 /**
  * Deterministic safety pass that guarantees every non-anchored generated assignment
- * strictly obeys all shift sequence rules, night recovery rules, and consecutive duty limits.
+ * strictly obeys ALL shift sequence rules, night recovery rules, consecutive duty limits,
+ * AND individual staff monthly shift limits (maxMorning, maxEvening, maxNight, maxOff).
  */
 export const enforceSequenceCompliance = (
   staff: StaffMember[],
@@ -356,6 +431,11 @@ export const enforceSequenceCompliance = (
       trimmed.startsWith('MSA') ||
       trimmed.startsWith('(MSA)')
     );
+  };
+
+  const isWsMember = (s: StaffMember): boolean => {
+    const trimmed = s.name.trim();
+    return !!s.isWardSupervisor || trimmed.startsWith('WS') || trimmed.startsWith('(WS)');
   };
 
   // Locked manual/requested anchors for the target month
@@ -382,17 +462,64 @@ export const enforceSequenceCompliance = (
     if (member.isCounterPart) continue;
 
     const isHA = isHaMember(member);
+    const isWS = isWsMember(member);
     const rules = {
       maxConsecutiveDuty: isHA ? (config.haMaxConsecutiveDuty ?? config.maxConsecutiveDuty) : config.maxConsecutiveDuty,
       maxConsecutiveEvening: config.maxConsecutiveEvening || 2,
       maxConsecutiveNight: config.maxConsecutiveNight || 2,
       offAfterNight: isHA ? (config.haOffAfterNight ?? config.offAfterNight) : config.offAfterNight
     };
+    const limits = getEffectiveStaffLimits(member, config, isHA);
 
+    // Pre-count all locked manual anchors in this month so generated shifts never crowd out future anchors
+    const remainingAnchors: Record<'1' | '2' | '3' | 'W', number> = { '1': 0, '2': 0, '3': 0, W: 0 };
+    for (let d = 1; d <= daysInMonth; d++) {
+      const a = anchorMap.get(`${member.id}|${formatDateYMD(year, monthIdx, d)}`);
+      if (a) {
+        const b = getStaffLimitBucket(a);
+        if (b) remainingAnchors[b]++;
+      }
+    }
+
+    if (remainingAnchors['1'] > limits.maxMorning) {
+      anchorConflictWarnings.push(
+        `${member.name}: manual entries already exceed Max Morning limit (${remainingAnchors['1']}/${limits.maxMorning}).`
+      );
+    }
+    if (remainingAnchors['2'] > limits.maxEvening) {
+      anchorConflictWarnings.push(
+        `${member.name}: manual entries already exceed Max Evening limit (${remainingAnchors['2']}/${limits.maxEvening}).`
+      );
+    }
+    if (remainingAnchors['3'] > limits.maxNight) {
+      anchorConflictWarnings.push(
+        `${member.name}: manual entries already exceed Max Night limit (${remainingAnchors['3']}/${limits.maxNight}).`
+      );
+    }
+
+    const usedCounts: Record<'1' | '2' | '3' | 'W', number> = { '1': 0, '2': 0, '3': 0, W: 0 };
     let state = computeInitialSequenceState(member.id, year, monthIdx, existingAssignments, rules);
 
     const getAnchorForDay = (d: number): ShiftType | undefined =>
       anchorMap.get(`${member.id}|${formatDateYMD(year, monthIdx, d)}`);
+
+    const fitsWorkingLimit = (cand: ShiftType): boolean => {
+      const b = getStaffLimitBucket(cand);
+      if (b === '1') return usedCounts['1'] + remainingAnchors['1'] < limits.maxMorning;
+      if (b === '2') return usedCounts['2'] + remainingAnchors['2'] < limits.maxEvening;
+      if (b === '3') return usedCounts['3'] + remainingAnchors['3'] < limits.maxNight;
+      return true;
+    };
+
+    const fitsOffLimit = (): boolean => usedCounts.W + remainingAnchors.W < limits.maxOff;
+
+    const getRemainingRoom = (cand: ShiftType): number => {
+      const b = getStaffLimitBucket(cand);
+      if (b === '1') return limits.maxMorning - (usedCounts['1'] + remainingAnchors['1']);
+      if (b === '2') return limits.maxEvening - (usedCounts['2'] + remainingAnchors['2']);
+      if (b === '3') return limits.maxNight - (usedCounts['3'] + remainingAnchors['3']);
+      return 0;
+    };
 
     for (let day = 1; day <= daysInMonth; day++) {
       const dateStr = formatDateYMD(year, monthIdx, day);
@@ -403,6 +530,11 @@ export const enforceSequenceCompliance = (
       let chosenShift: ShiftType = anchor ?? existingGen?.shift ?? ShiftType.Off;
 
       if (anchor) {
+        const anchorBucket = getStaffLimitBucket(anchor);
+        if (anchorBucket && remainingAnchors[anchorBucket] > 0) {
+          remainingAnchors[anchorBucket]--;
+        }
+
         // Anchor is sacred; check if two manual entries conflict so we can warn clearly
         const seq = validateShiftSequence(state.prevShift, anchor);
         if (!seq.isValid) {
@@ -416,21 +548,61 @@ export const enforceSequenceCompliance = (
         }
         chosenShift = anchor;
       } else {
-        const valid = isShiftSequenceCompatible(chosenShift, day, daysInMonth, state, getAnchorForDay, rules);
-        if (!valid) {
-          // Try safe fallback shifts in priority order (preferring valid working shift only if same/compatible, else Off 'W')
-          const fallbacks: ShiftType[] = [ShiftType.Off];
-          const chosenBase = getBaseShiftCode(chosenShift);
-          if (chosenBase === '1') {
-            fallbacks.unshift(ShiftType.Evening, ShiftType.Night);
-          } else if (chosenBase === '2') {
-            fallbacks.unshift(ShiftType.Night);
+        const seqValid = isShiftSequenceCompatible(chosenShift, day, daysInMonth, state, getAnchorForDay, rules);
+        const workLimitValid = fitsWorkingLimit(chosenShift);
+        const chosenBucket = getStaffLimitBucket(chosenShift);
+        const dow = new Date(year, monthIdx, day).getDay();
+        const isWeekend = dow === 5 || dow === 6;
+
+        const workingPool: ShiftType[] = isWS
+          ? (isWeekend ? [] : [ShiftType.Morning])
+          : [ShiftType.Morning, ShiftType.Evening, ShiftType.Night];
+
+        if (!seqValid || !workLimitValid) {
+          const validWorkingCandidates = workingPool.filter(
+            cand =>
+              fitsWorkingLimit(cand) &&
+              isShiftSequenceCompatible(cand, day, daysInMonth, state, getAnchorForDay, rules)
+          );
+
+          if (!workLimitValid && fitsOffLimit()) {
+            // Exceeded personal working shift cap while still having Off room -> safely assign Off
+            chosenShift = ShiftType.Off;
+          } else if (validWorkingCandidates.length > 0) {
+            if (!seqValid) {
+              // Sequence repair: prefer closest progression shift that fits limits, else highest remaining room
+              const chosenBase = getBaseShiftCode(chosenShift);
+              const prefOrder: ShiftType[] =
+                chosenBase === '1'
+                  ? [ShiftType.Evening, ShiftType.Night, ShiftType.Morning]
+                  : chosenBase === '2'
+                  ? [ShiftType.Night, ShiftType.Morning, ShiftType.Evening]
+                  : [ShiftType.Morning, ShiftType.Evening, ShiftType.Night];
+              chosenShift =
+                prefOrder.find(c => validWorkingCandidates.includes(c)) ?? validWorkingCandidates[0];
+            } else {
+              // Over working limit AND out of Off room -> pick legal working shift with largest remaining quota
+              validWorkingCandidates.sort((a, b) => getRemainingRoom(b) - getRemainingRoom(a));
+              chosenShift = validWorkingCandidates[0];
+            }
+          } else {
+            chosenShift = ShiftType.Off;
           }
-          const safeChoice =
-            fallbacks.find(cand => isShiftSequenceCompatible(cand, day, daysInMonth, state, getAnchorForDay, rules)) ||
-            ShiftType.Off;
-          chosenShift = safeChoice;
           repairedCount++;
+        } else if (chosenBucket === 'W' && !fitsOffLimit() && !isWS) {
+          // Exceeded monthly Max Off Days -> promote to a legal working shift with remaining quota if possible
+          const validWorkingCandidates = workingPool
+            .filter(
+              cand =>
+                fitsWorkingLimit(cand) &&
+                isShiftSequenceCompatible(cand, day, daysInMonth, state, getAnchorForDay, rules)
+            )
+            .sort((a, b) => getRemainingRoom(b) - getRemainingRoom(a));
+
+          if (validWorkingCandidates.length > 0) {
+            chosenShift = validWorkingCandidates[0];
+            repairedCount++;
+          }
         }
       }
 
@@ -441,10 +613,15 @@ export const enforceSequenceCompliance = (
         wardId: existingGen?.wardId ?? config.wardId
       });
 
+      const finalBucket = getStaffLimitBucket(chosenShift);
+      if (finalBucket) {
+        usedCounts[finalBucket]++;
+      }
       state = advanceSequenceState(state, chosenShift, rules);
     }
   }
 
   return { assignments: repairedAssignments, repairedCount, anchorConflictWarnings };
 };
+
 
