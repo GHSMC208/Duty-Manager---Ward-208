@@ -7,6 +7,7 @@ import {
   getEffectiveStaffLimits,
   getStaffLimitBucket
 } from "../utils/sequenceRules";
+import { optimizeGroupSchedule } from "./localScheduleSolver";
 
 /**
  * Generates a full month staff duty roster using Gemini reasoning.
@@ -163,10 +164,12 @@ export const generateRoster = async (
 
     ${balancingRules}
 
-    3. STRICT INDIVIDUAL STAFF SHIFT LIMITS (HARD CONSTRAINTS — NEVER EXCEED):
+    3. STRICT INDIVIDUAL STAFF SHIFT LIMITS & W (OFF) OPTIMIZATION (HARD CONSTRAINTS):
        - For EVERY staff member, total monthly Morning (1 + R1 + 1S) <= maxMorning, Evening (2 + R2) <= maxEvening, Night (3 + R3) <= maxNight, and Off (W + RW) <= maxOff.
        - A limit of 0 (for example, maxNight: 0 or maxEvening: 0) means ZERO shifts of that type may be assigned.
        - Manual/requested anchors in alreadyAnchored count toward these monthly limits! Never exceed any staff member's maxMorning, maxEvening, maxNight, or maxOff.
+       - Actively reduce total staff Off (W) days as much as needed (down to and below each staff member's monthly maxOff limit, strictly within maxMorning, maxEvening, maxNight, and sequence rules) so ALL daily minimum shift headcounts (Morning, Evening, Night) are fully covered with zero shortages.
+       - Use efficient forward-rotating duty stretches (e.g., 1 -> 1 -> 1 -> 2 -> 2 -> W or 1 -> 1 -> 2 -> 3 -> 3 -> W -> W) instead of short trapped stretches (like W -> 2 -> 2 -> W), and pair Night shifts into consecutive blocks (up to maxConsecutiveNight) to conserve mandatory recovery W days and maximize daily shift coverage.
        - Female staff members with "hasCaringHours: true" have caring duties: prioritize giving them regular morning/day shifts or off days and minimize irregular night assignments wherever possible to accommodate their caring hours.
 
     4. STRICT SEQUENCE RULES (SHIFT AFTER PREVIOUS DAY - ZERO VIOLATIONS ALLOWED):
@@ -273,12 +276,53 @@ export const generateRoster = async (
 
     const combinedRaw = [...regularAssignments, ...haAssignments, ...wsAssignments];
 
-    // DETERMINISTIC SEQUENCE COMPLIANCE PASS:
-    // Guarantees 0 sequence/recovery/consecutive violations on all AI-generated cells
-    const verified = enforceSequenceCompliance(
+    // DETERMINISTIC SEQUENCE & SHIFT-LIMIT COMPLIANCE PASS:
+    const compliant = enforceSequenceCompliance(
       staff,
       config,
       combinedRaw,
+      manualAssignments,
+      config.year,
+      monthIdx
+    );
+
+    // DETERMINISTIC COVERAGE & W-REDUCTION OPTIMIZATION PASS:
+    // Tightens any remaining excess W days down to <= maxOff and fills any remaining daily minimum shortages
+    const compliantMap = new Map<string, ShiftType>();
+    compliant.assignments.forEach(a => compliantMap.set(`${a.staffId}|${a.date}`, a.shift));
+
+    const optRegular = optimizeGroupSchedule(
+      regularNormalStaff,
+      config,
+      false,
+      monthIdx,
+      manualAssignments,
+      compliantMap
+    );
+    const optHa = optimizeGroupSchedule(
+      haNormalStaff,
+      config,
+      true,
+      monthIdx,
+      manualAssignments,
+      compliantMap
+    );
+
+    const wsSet = new Set(wsStaffMembers.map(s => s.id));
+    const optimizedAssignments: Assignment[] = compliant.assignments.filter(a => wsSet.has(a.staffId));
+    optRegular.assignmentsMap.forEach((shift, key) => {
+      const [staffId, date] = key.split("|");
+      optimizedAssignments.push({ staffId, date, shift, wardId: config.wardId });
+    });
+    optHa.assignmentsMap.forEach((shift, key) => {
+      const [staffId, date] = key.split("|");
+      optimizedAssignments.push({ staffId, date, shift, wardId: config.wardId });
+    });
+
+    const verified = enforceSequenceCompliance(
+      staff,
+      config,
+      optimizedAssignments,
       manualAssignments,
       config.year,
       monthIdx
