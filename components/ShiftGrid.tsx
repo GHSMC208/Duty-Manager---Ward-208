@@ -846,9 +846,11 @@ const ShiftGrid: React.FC<Props> = ({
       const calculateShiftDetails = (type: '1' | '2' | '3') => {
         const matchingAssignments = dayAssignments.filter(a => {
           const assocStaff = displayStaff.find(s => s.id === a.staffId);
-          if (!assocStaff || assocStaff.isCounterPart) return false;
+          // Exclude Counterpart (CP) and Ward Supervisors (WS) from daily shift totals
+          if (!assocStaff || assocStaff.isCounterPart || isWsStaff(assocStaff)) return false;
 
-          if (type === '1') return [ShiftType.Morning, ShiftType.RequestedMorning, ShiftType.MorningSpecial].includes(a.shift);
+          // Morning daily totals count regular Morning (1, R1) only — exclude Morning Special (1S)
+          if (type === '1') return [ShiftType.Morning, ShiftType.RequestedMorning].includes(a.shift);
           if (type === '2') return [ShiftType.Evening, ShiftType.RequestedEvening].includes(a.shift);
           if (type === '3') return [ShiftType.Night, ShiftType.RequestedNight].includes(a.shift);
           return false;

@@ -184,8 +184,9 @@ export const generateLocalRoster = (
       };
 
       const recordShiftMetric = (member: StaffMember, shift: ShiftType) => {
-        // Standby on-call shifts (O1, O2, O3) are not counted toward regular shift minimums
+        // Morning Special (1S) and standby on-call shifts (O1, O2, O3) are not counted toward regular daily shift totals
         if (
+          shift === ShiftType.MorningSpecial ||
           shift === ShiftType.MorningOnCall ||
           shift === ShiftType.EveningOnCall ||
           shift === ShiftType.NightOnCall

@@ -118,17 +118,17 @@ export const generateRoster = async (
     ${JSON.stringify(groupStaff)}
 
     ROTA RULES (100% ADHERENCE REQUIRED FOR THIS CATEGORY):
-    1. OPERATIONAL HEADCOUNT (DAILY MINIMUMS FOR THIS CATEGORY - NOTE: On-call duties O1, O2, O3 are separate standby shifts and are NOT counted towards these shift staff counts):
+    1. OPERATIONAL HEADCOUNT (DAILY MINIMUMS FOR THIS CATEGORY - NOTE: Morning Special 1S, Ward Supervisors WS, and on-call duties O1/O2/O3 are NOT counted towards these daily shift totals):
        - On Holidays (${config.holidays && config.holidays.length > 0 ? `specifically the following dates: ${config.holidays.join(', ')}` : 'None defined'}):
-         * Morning (1, R1, 1S): >= ${minMHoliday} staff
+         * Morning (1, R1 only — exclude 1S): >= ${minMHoliday} staff
          * Evening (2, R2): >= ${minEHoliday} staff
          * Night (3, R3): >= ${minNHoliday} staff
        - On Weekdays (Sunday, Monday, Tuesday, Wednesday, Thursday) (excluding any holidays listed above):
-         * Morning (1, R1, 1S): >= ${minM} staff
+         * Morning (1, R1 only — exclude 1S): >= ${minM} staff
          * Evening (2, R2): >= ${minE} staff
          * Night (3, R3): >= ${minN} staff
        - On Weekends (Friday, Saturday) (excluding any holidays listed above):
-         * Morning (1, R1, 1S): >= ${minMWeekend} staff
+         * Morning (1, R1 only — exclude 1S): >= ${minMWeekend} staff
          * Evening (2, R2): >= ${minEWeekend} staff
          * Night (3, R3): >= ${minNWeekend} staff
 
