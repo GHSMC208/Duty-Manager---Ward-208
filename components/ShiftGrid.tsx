@@ -75,6 +75,19 @@ interface KeyboardCellState {
   inputValue: string;
 }
 
+interface RowSelectionState {
+  staffIndex: number;
+  anchorDayIndex: number;
+  focusDayIndex: number;
+  selectedDayIndices: number[];
+}
+
+const buildRangeIndices = (start: number, end: number): number[] => {
+  const lo = Math.min(start, end);
+  const hi = Math.max(start, end);
+  return Array.from({ length: hi - lo + 1 }, (_, i) => lo + i);
+};
+
 const ShiftGrid: React.FC<Props> = ({ 
   staff, 
   config, 
@@ -94,6 +107,8 @@ const ShiftGrid: React.FC<Props> = ({
   const [activeCell, setActiveCell] = useState<ActiveCell | null>(null);
   const [entryMode, setEntryMode] = useState<EntryMode>('KEYBOARD');
   const [keyboardCell, setKeyboardCell] = useState<KeyboardCellState | null>(null);
+  const [rowSelection, setRowSelection] = useState<RowSelectionState | null>(null);
+  const [batchInput, setBatchInput] = useState<string>('');
 
   // Selected Staff specific filters
   const [selectedStaffIds, setSelectedStaffIds] = useState<string[]>([]);
@@ -104,7 +119,16 @@ const ShiftGrid: React.FC<Props> = ({
 
   const menuRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const batchInputRef = useRef<HTMLInputElement>(null);
   const gridContainerRef = useRef<HTMLDivElement>(null);
+  const skipBlurCommitRef = useRef<boolean>(false);
+  const dragSelectRef = useRef<{
+    staffIndex: number;
+    startDayIndex: number;
+    currentDayIndex: number;
+    isDragging: boolean;
+    didDrag: boolean;
+  } | null>(null);
 
   // Selection toggle helpers
   const toggleStaffSelection = (staffId: string) => {
@@ -358,6 +382,79 @@ const ShiftGrid: React.FC<Props> = ({
     onUpdate(member.id, dayInfo.dateStr, parsedShift);
   };
 
+  const applyBatchToRowSelection = (
+    rawInputOrShift: string | ShiftType,
+    options: { isDirectShift?: boolean; advanceAfter?: boolean } = {}
+  ) => {
+    if (readOnly || !rowSelection || rowSelection.selectedDayIndices.length === 0) return;
+    const member = displayStaff[rowSelection.staffIndex];
+    if (!member || member.isCounterPart) return;
+
+    const sortedDays = [...rowSelection.selectedDayIndices].sort((a, b) => a - b);
+    const updates: Assignment[] = [];
+
+    if (options.isDirectShift) {
+      const shift = rawInputOrShift as ShiftType;
+      sortedDays.forEach(dIdx => {
+        const dayInfo = allVisibleDays[dIdx];
+        if (dayInfo) {
+          updates.push({ staffId: member.id, date: dayInfo.dateStr, shift });
+        }
+      });
+    } else {
+      const raw = String(rawInputOrShift).trim();
+      const tokens = raw ? raw.split(/[\s,]+/).filter(Boolean) : [];
+      sortedDays.forEach((dIdx, pos) => {
+        const dayInfo = allVisibleDays[dIdx];
+        if (!dayInfo) return;
+        const shift =
+          tokens.length === 0
+            ? ShiftType.None
+            : tokens.length === 1
+            ? parseShiftCode(tokens[0])
+            : parseShiftCode(tokens[pos % tokens.length]);
+        updates.push({ staffId: member.id, date: dayInfo.dateStr, shift });
+      });
+    }
+
+    if (updates.length > 0) {
+      if (onUpdateBatch) {
+        onUpdateBatch(updates);
+      } else if (onUpdate) {
+        updates.forEach(u => onUpdate(u.staffId, u.date, u.shift));
+      }
+    }
+
+    const lastDayIdx = sortedDays[sortedDays.length - 1];
+    const staffIdx = rowSelection.staffIndex;
+    setRowSelection(null);
+    setBatchInput('');
+
+    if (options.advanceAfter) {
+      navigateToCell(staffIdx, lastDayIdx, 'RIGHT');
+    }
+  };
+
+  const extendRowSelectionByKeyboard = (
+    staffIdx: number,
+    anchorDayIdx: number,
+    currentFocusDayIdx: number,
+    delta: -1 | 1
+  ) => {
+    const nextFocus = Math.max(0, Math.min(allVisibleDays.length - 1, currentFocusDayIdx + delta));
+    const indices = buildRangeIndices(anchorDayIdx, nextFocus);
+    skipBlurCommitRef.current = true;
+    setKeyboardCell(null);
+    setRowSelection({
+      staffIndex: staffIdx,
+      anchorDayIndex: anchorDayIdx,
+      focusDayIndex: nextFocus,
+      selectedDayIndices: indices
+    });
+    setBatchInput('');
+    requestAnimationFrame(() => batchInputRef.current?.focus());
+  };
+
   const navigateToCell = (
     currentStaffIdx: number,
     currentDayIdx: number,
@@ -428,6 +525,13 @@ const ShiftGrid: React.FC<Props> = ({
     sIdx: number,
     dIdx: number
   ) => {
+    // Shift + Left/Right starts horizontal multi-cell row selection from current cell
+    if (e.shiftKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+      e.preventDefault();
+      extendRowSelectionByKeyboard(sIdx, dIdx, dIdx, e.key === 'ArrowRight' ? 1 : -1);
+      return;
+    }
+
     if (e.key === 'Enter' || (e.key === 'Tab' && !e.shiftKey) || e.key === 'ArrowRight') {
       e.preventDefault();
       commitKeyboardCell(sIdx, dIdx, keyboardCell?.inputValue || '');
@@ -446,7 +550,175 @@ const ShiftGrid: React.FC<Props> = ({
       navigateToCell(sIdx, dIdx, 'DOWN');
     } else if (e.key === 'Escape') {
       e.preventDefault();
+      skipBlurCommitRef.current = true;
       setKeyboardCell(null);
+      setRowSelection(null);
+    }
+  };
+
+  const handleBatchInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!rowSelection) return;
+
+    if (e.shiftKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+      e.preventDefault();
+      extendRowSelectionByKeyboard(
+        rowSelection.staffIndex,
+        rowSelection.anchorDayIndex,
+        rowSelection.focusDayIndex,
+        e.key === 'ArrowRight' ? 1 : -1
+      );
+      return;
+    }
+
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (batchInput.trim()) {
+        applyBatchToRowSelection(batchInput, { advanceAfter: true });
+      }
+      return;
+    }
+
+    if ((e.key === 'Delete' || e.key === 'Backspace') && batchInput === '') {
+      e.preventDefault();
+      applyBatchToRowSelection(ShiftType.None, { isDirectShift: true });
+      return;
+    }
+
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      setRowSelection(null);
+      setBatchInput('');
+      return;
+    }
+
+    if (!e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      if (batchInput.trim()) {
+        e.preventDefault();
+        applyBatchToRowSelection(batchInput);
+      } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        const { staffIndex, focusDayIndex } = rowSelection;
+        setRowSelection(null);
+        setBatchInput('');
+        navigateToCell(staffIndex, focusDayIndex, e.key === 'ArrowUp' ? 'UP' : 'DOWN');
+      }
+    }
+  };
+
+  const handleCellMouseDown = (
+    e: React.MouseEvent,
+    member: StaffMember,
+    sIdx: number,
+    dIdx: number
+  ) => {
+    if (readOnly || (!onUpdate && !onUpdateBatch)) return;
+    if (member.isCounterPart || entryMode !== 'KEYBOARD') return;
+    if (e.button !== 0) return;
+
+    // Shift + Click: select contiguous horizontal range in this row
+    if (e.shiftKey) {
+      e.preventDefault();
+      const existingAnchor =
+        rowSelection && rowSelection.staffIndex === sIdx
+          ? rowSelection.anchorDayIndex
+          : keyboardCell && keyboardCell.staffIndex === sIdx
+          ? keyboardCell.dayIndex
+          : dIdx;
+
+      skipBlurCommitRef.current = true;
+      setKeyboardCell(null);
+      setActiveCell(null);
+      const indices = buildRangeIndices(existingAnchor, dIdx);
+      setRowSelection({
+        staffIndex: sIdx,
+        anchorDayIndex: existingAnchor,
+        focusDayIndex: dIdx,
+        selectedDayIndices: indices
+      });
+      setBatchInput('');
+      dragSelectRef.current = null;
+      requestAnimationFrame(() => batchInputRef.current?.focus());
+      return;
+    }
+
+    // Ctrl / Cmd + Click: toggle individual cells within the same row
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      skipBlurCommitRef.current = true;
+      setActiveCell(null);
+
+      let baseIndices: number[] = [];
+      let anchorDay = dIdx;
+      if (rowSelection && rowSelection.staffIndex === sIdx) {
+        baseIndices = [...rowSelection.selectedDayIndices];
+        anchorDay = rowSelection.anchorDayIndex;
+      } else if (keyboardCell && keyboardCell.staffIndex === sIdx) {
+        baseIndices = [keyboardCell.dayIndex];
+        anchorDay = keyboardCell.dayIndex;
+      }
+
+      const exists = baseIndices.includes(dIdx);
+      const nextIndices = exists
+        ? baseIndices.filter(i => i !== dIdx)
+        : [...baseIndices, dIdx].sort((a, b) => a - b);
+
+      setKeyboardCell(null);
+      dragSelectRef.current = null;
+
+      if (nextIndices.length === 0) {
+        setRowSelection(null);
+      } else if (nextIndices.length === 1) {
+        const onlyDay = nextIndices[0];
+        const targetDay = allVisibleDays[onlyDay];
+        const currShift = targetDay ? getShift(member.id, targetDay.dateStr) : ShiftType.None;
+        setRowSelection(null);
+        setKeyboardCell({
+          staffIndex: sIdx,
+          dayIndex: onlyDay,
+          inputValue: currShift === ShiftType.None ? '' : currShift
+        });
+      } else {
+        setRowSelection({
+          staffIndex: sIdx,
+          anchorDayIndex: anchorDay,
+          focusDayIndex: dIdx,
+          selectedDayIndices: nextIndices
+        });
+        setBatchInput('');
+        requestAnimationFrame(() => batchInputRef.current?.focus());
+      }
+      return;
+    }
+
+    // Standard left mouse-down: start tracking horizontal drag across this row
+    dragSelectRef.current = {
+      staffIndex: sIdx,
+      startDayIndex: dIdx,
+      currentDayIndex: dIdx,
+      isDragging: true,
+      didDrag: false
+    };
+  };
+
+  const handleCellMouseEnter = (dIdx: number) => {
+    const drag = dragSelectRef.current;
+    if (!drag || !drag.isDragging) return;
+    if (dIdx === drag.currentDayIndex) return;
+
+    drag.currentDayIndex = dIdx;
+    drag.didDrag = drag.currentDayIndex !== drag.startDayIndex;
+
+    if (drag.didDrag) {
+      skipBlurCommitRef.current = true;
+      setKeyboardCell(null);
+      setActiveCell(null);
+      setRowSelection({
+        staffIndex: drag.staffIndex,
+        anchorDayIndex: drag.startDayIndex,
+        focusDayIndex: dIdx,
+        selectedDayIndices: buildRangeIndices(drag.startDayIndex, dIdx)
+      });
+      setBatchInput('');
     }
   };
 
@@ -455,7 +727,16 @@ const ShiftGrid: React.FC<Props> = ({
     if (member.isCounterPart) return;
 
     if (entryMode === 'KEYBOARD') {
+      // Shift/Ctrl clicks and completed drags are already handled by mouseDown/mouseUp
+      if (e.shiftKey || e.ctrlKey || e.metaKey) return;
+      if (dragSelectRef.current?.didDrag) {
+        dragSelectRef.current = null;
+        return;
+      }
+
       setActiveCell(null);
+      setRowSelection(null);
+      setBatchInput('');
       const currentShift = getShift(member.id, dateStr);
       const initialCode = currentShift === ShiftType.None ? '' : currentShift;
       setKeyboardCell({
@@ -465,6 +746,7 @@ const ShiftGrid: React.FC<Props> = ({
       });
     } else {
       setKeyboardCell(null);
+      setRowSelection(null);
       const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
       const menuEstimatedHeight = 350;
       const shouldFlip = rect.bottom + menuEstimatedHeight > window.innerHeight;
@@ -507,7 +789,28 @@ const ShiftGrid: React.FC<Props> = ({
   };
 
   useEffect(() => {
+    const handleGlobalMouseUp = () => {
+      const drag = dragSelectRef.current;
+      if (!drag) return;
+      drag.isDragging = false;
+      if (drag.didDrag) {
+        requestAnimationFrame(() => batchInputRef.current?.focus());
+      }
+    };
+    window.addEventListener('mouseup', handleGlobalMouseUp);
+    return () => window.removeEventListener('mouseup', handleGlobalMouseUp);
+  }, []);
+
+  useEffect(() => {
+    if (readOnly || entryMode !== 'KEYBOARD') {
+      setRowSelection(null);
+      setBatchInput('');
+    }
+  }, [readOnly, entryMode, config.month, config.year, displayStaff.length]);
+
+  useEffect(() => {
     if (keyboardCell && inputRef.current) {
+      skipBlurCommitRef.current = false;
       inputRef.current.focus();
       inputRef.current.select();
     }
@@ -523,11 +826,15 @@ const ShiftGrid: React.FC<Props> = ({
           commitKeyboardCell(keyboardCell.staffIndex, keyboardCell.dayIndex, keyboardCell.inputValue);
           setKeyboardCell(null);
         }
+        if (rowSelection) {
+          setRowSelection(null);
+          setBatchInput('');
+        }
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [activeCell, keyboardCell]);
+  }, [activeCell, keyboardCell, rowSelection]);
 
   const stats = useMemo(() => {
     const visibleStaffIds = new Set(displayStaff.map(s => s.id));
@@ -792,22 +1099,22 @@ const ShiftGrid: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => { setEntryMode('KEYBOARD'); setActiveCell(null); }}
-                  className={`px-2 py-0.5 rounded text-[10px] font-black uppercase transition flex items-center gap-1 ${
+                  className={`px-2 py-0.5 rounded text-[10px] font-black uppercase transition flex items-center gap-1 cursor-pointer ${
                     entryMode === 'KEYBOARD' 
-                      ? 'bg-blue-600 text-white shadow-xs' 
-                      : 'text-gray-600 dark:text-gray-300 hover:text-blue-600'
+                      ? 'bg-sky-700 text-white shadow-xs' 
+                      : 'text-gray-600 dark:text-gray-300 hover:text-sky-700'
                   }`}
-                  title="Type duty codes directly using keyboard (Enter / Right Arrow shifts to next cell)"
+                  title="Type duty codes directly. Drag across a row, Shift+Click, Ctrl+Click, or Shift+Arrow to edit multiple cells at once."
                 >
                   <span>⌨️</span> Keyboard Mode
                 </button>
                 <button
                   type="button"
-                  onClick={() => { setEntryMode('PICKER'); setKeyboardCell(null); }}
-                  className={`px-2 py-0.5 rounded text-[10px] font-black uppercase transition flex items-center gap-1 ${
+                  onClick={() => { setEntryMode('PICKER'); setKeyboardCell(null); setRowSelection(null); setBatchInput(''); }}
+                  className={`px-2 py-0.5 rounded text-[10px] font-black uppercase transition flex items-center gap-1 cursor-pointer ${
                     entryMode === 'PICKER' 
-                      ? 'bg-blue-600 text-white shadow-xs' 
-                      : 'text-gray-600 dark:text-gray-300 hover:text-blue-600'
+                      ? 'bg-sky-700 text-white shadow-xs' 
+                      : 'text-gray-600 dark:text-gray-300 hover:text-sky-700'
                   }`}
                   title="Click cells to open shift selection popup menu"
                 >
@@ -951,6 +1258,146 @@ const ShiftGrid: React.FC<Props> = ({
         </div>
       )}
 
+      {/* Multi-Cell Row Edit Bar (Keyboard Mode) */}
+      {!readOnly && entryMode === 'KEYBOARD' && (
+        rowSelection && rowSelection.selectedDayIndices.length > 1 ? (() => {
+          const selectedMember = displayStaff[rowSelection.staffIndex];
+          const sortedDays = [...rowSelection.selectedDayIndices].sort((a, b) => a - b);
+          const isContiguous = sortedDays.every((val, idx) => idx === 0 || val === sortedDays[idx - 1] + 1);
+          const firstDay = allVisibleDays[sortedDays[0]];
+          const lastDay = allVisibleDays[sortedDays[sortedDays.length - 1]];
+          const rangeText = isContiguous && firstDay && lastDay
+            ? `Days ${firstDay.day}–${lastDay.day}`
+            : `Days ${sortedDays.map(i => allVisibleDays[i]?.day).filter(Boolean).join(', ')}`;
+
+          const quickShifts: ShiftType[] = [
+            ShiftType.Morning,
+            ShiftType.Evening,
+            ShiftType.Night,
+            ShiftType.Off,
+            ShiftType.Leave,
+            ShiftType.OtherLeave,
+            ShiftType.PublicHoliday,
+            ShiftType.CompensationLeave,
+            ShiftType.MorningSpecial,
+            ShiftType.RequestedMorning,
+            ShiftType.RequestedEvening,
+            ShiftType.RequestedNight,
+            ShiftType.RequestedOff
+          ];
+
+          return (
+            <div className={`no-print p-3 rounded-xl border flex flex-col xl:flex-row xl:items-center justify-between gap-3 transition-colors ${
+              theme === 'Night'
+                ? 'bg-[#1c2838] border-sky-500/50 text-slate-100'
+                : 'bg-sky-50/90 border-sky-300 text-slate-900'
+            }`}>
+              <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                <span className={`font-bold ${theme === 'Night' ? 'text-sky-200' : 'text-sky-950'}`}>
+                  {selectedMember?.name || 'Row Selection'}
+                </span>
+                <span className={theme === 'Night' ? 'text-slate-400' : 'text-slate-500'}>·</span>
+                <span className={`font-semibold tabular-nums ${theme === 'Night' ? 'text-sky-300' : 'text-sky-800'}`}>
+                  {sortedDays.length} cells selected ({rangeText})
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (batchInput.trim()) {
+                      applyBatchToRowSelection(batchInput, { advanceAfter: true });
+                    }
+                  }}
+                  className="flex items-center gap-1.5"
+                >
+                  <input
+                    ref={batchInputRef}
+                    type="text"
+                    value={batchInput}
+                    onChange={(e) => setBatchInput(e.target.value.toUpperCase())}
+                    onKeyDown={handleBatchInputKeyDown}
+                    placeholder="Type code (1, 2, 3, W, L...) + Enter"
+                    className={`w-56 px-2.5 py-1.5 rounded-lg border text-xs font-mono font-bold uppercase outline-none focus:ring-2 focus:ring-sky-500 ${
+                      theme === 'Night'
+                        ? 'bg-[#121720] border-slate-600 text-slate-100 placeholder:text-slate-500'
+                        : 'bg-white border-sky-300 text-slate-900 placeholder:text-slate-400'
+                    }`}
+                    title="Type a single code (e.g. 1, W, L, R1) to fill all selected cells, or space-separated codes (e.g. 1 1 2 3 W) to fill in order. Press Delete/Backspace when empty to clear."
+                  />
+                  <button
+                    type="submit"
+                    disabled={!batchInput.trim()}
+                    className="px-3 py-1.5 rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-40 text-white text-xs font-semibold transition cursor-pointer whitespace-nowrap"
+                  >
+                    Apply
+                  </button>
+                </form>
+
+                <div className={`h-5 w-px hidden sm:block ${theme === 'Night' ? 'bg-slate-700' : 'bg-sky-200'}`} />
+
+                <div className="flex flex-wrap items-center gap-1">
+                  {quickShifts.map(st => {
+                    const stDetails = SHIFT_DETAILS[st];
+                    return (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => applyBatchToRowSelection(st, { isDirectShift: true })}
+                        className={`px-2 py-1 rounded border text-[10px] font-bold transition cursor-pointer hover:brightness-95 ${
+                          theme === 'Night' ? 'border-slate-600/80' : 'border-slate-300/80'
+                        } ${stDetails.bg} ${stDetails.color}`}
+                        title={`Set all ${sortedDays.length} selected cells to ${stDetails.label} (${st})`}
+                      >
+                        {st}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => applyBatchToRowSelection(ShiftType.None, { isDirectShift: true })}
+                    className={`px-2 py-1 rounded border text-[10px] font-semibold transition cursor-pointer ${
+                      theme === 'Night'
+                        ? 'bg-slate-800 hover:bg-slate-700 border-slate-600 text-rose-300'
+                        : 'bg-white hover:bg-rose-50 border-rose-200 text-rose-700'
+                    }`}
+                    title="Clear all selected cells"
+                  >
+                    Clear
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setRowSelection(null); setBatchInput(''); }}
+                    className={`px-2 py-1 rounded border text-[10px] font-semibold transition cursor-pointer ${
+                      theme === 'Night'
+                        ? 'bg-slate-800 hover:bg-slate-700 border-slate-600 text-slate-300'
+                        : 'bg-white hover:bg-slate-100 border-slate-300 text-slate-600'
+                    }`}
+                    title="Cancel selection (Esc)"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })() : (
+          <div className={`no-print px-3 py-1.5 rounded-lg border text-[11px] flex flex-wrap items-center justify-between gap-2 ${
+            theme === 'Night'
+              ? 'bg-[#18202c] border-slate-700/70 text-slate-400'
+              : 'bg-slate-50/90 border-slate-200/80 text-slate-600'
+          }`}>
+            <span>
+              <strong className={theme === 'Night' ? 'text-slate-200' : 'text-slate-800'}>Keyboard Mode:</strong>{' '}
+              Drag across a row, <span className="font-mono font-semibold">Shift+Click</span>,{' '}
+              <span className="font-mono font-semibold">Ctrl+Click</span>, or{' '}
+              <span className="font-mono font-semibold">Shift+Arrow</span> to select and edit multiple cells in a row at once.
+            </span>
+          </div>
+        )
+      )}
+
       <div className={`overflow-auto max-h-[78vh] print:max-h-none print:overflow-visible border w-full transition-all duration-700 ${tableClasses[theme]}`}>
         <table className="shift-grid-table w-full text-[9px] border-collapse table-fixed select-none print:text-[7px]">
           <thead className="sticky top-0 z-30 print:static">
@@ -1082,6 +1529,11 @@ const ShiftGrid: React.FC<Props> = ({
                     const details = SHIFT_DETAILS[shift];
                     const isActivePicker = activeCell?.staffId === member.id && activeCell?.dateStr === d.dateStr;
                     const isKeyboardEditing = entryMode === 'KEYBOARD' && keyboardCell?.staffIndex === sIdx && keyboardCell?.dayIndex === dIdx;
+                    const isMultiSelected =
+                      !readOnly &&
+                      entryMode === 'KEYBOARD' &&
+                      rowSelection?.staffIndex === sIdx &&
+                      rowSelection.selectedDayIndices.includes(dIdx);
                     const isRequested = shift.startsWith('R');
                     let displayValue: string = shift;
                     if (shift === ShiftType.RequestedMorning) displayValue = '1';
@@ -1098,8 +1550,10 @@ const ShiftGrid: React.FC<Props> = ({
                     if (isKeyboardEditing && !readOnly && !isCP) {
                       return (
                         <td 
-                          key={d.dateStr} 
-                          className="p-0 border-r border-blue-400 text-center h-8 print:h-6 bg-blue-100 ring-2 ring-blue-600 z-20 relative shadow-md min-w-[28px]"
+                          key={d.dateStr}
+                          onMouseDown={(e) => handleCellMouseDown(e, member, sIdx, dIdx)}
+                          onMouseEnter={() => handleCellMouseEnter(dIdx)}
+                          className="p-0 border-r border-sky-400 text-center h-8 print:h-6 bg-sky-100 ring-2 ring-sky-600 z-20 relative shadow-md min-w-[28px]"
                         >
                           <input
                             ref={inputRef}
@@ -1111,9 +1565,13 @@ const ShiftGrid: React.FC<Props> = ({
                             }}
                             onKeyDown={(e) => handleInputKeyDown(e, sIdx, dIdx)}
                             onBlur={() => {
+                              if (skipBlurCommitRef.current) {
+                                skipBlurCommitRef.current = false;
+                                return;
+                              }
                               commitKeyboardCell(sIdx, dIdx, keyboardCell.inputValue);
                             }}
-                            className="w-full h-full text-center font-black text-[11px] bg-white text-blue-900 border-none outline-none p-0 uppercase"
+                            className="w-full h-full text-center font-black text-[11px] bg-white text-sky-950 border-none outline-none p-0 uppercase"
                           />
                         </td>
                       );
@@ -1121,17 +1579,21 @@ const ShiftGrid: React.FC<Props> = ({
 
                     return (
                       <td 
-                        key={d.dateStr} 
+                        key={d.dateStr}
+                        onMouseDown={(e) => handleCellMouseDown(e, member, sIdx, dIdx)}
+                        onMouseEnter={() => handleCellMouseEnter(dIdx)}
                         onClick={(e) => handleCellClick(e, member, sIdx, d.dateStr, dIdx)}
                         className={`p-1 border-r ${theme === 'Night' ? 'border-slate-700/50' : 'border-slate-200/80'} text-center transition-colors h-8 print:h-6 shift-cell-${shift} relative tabular-nums
-                          ${details.bg} ${details.color} font-bold text-[10px] print:text-[8px]
+                          ${isMultiSelected
+                            ? (theme === 'Night' ? 'bg-sky-800/85 text-sky-50 ring-2 ring-sky-400 ring-inset z-10' : 'bg-sky-200/90 text-sky-950 ring-2 ring-sky-600 ring-inset z-10')
+                            : `${details.bg} ${details.color}`} font-bold text-[10px] print:text-[8px]
                           ${isActivePicker ? 'ring-2 ring-sky-600 z-20 relative shadow-md' : ''}
-                          ${isRequested ? (theme === 'Night' ? 'ring-1 ring-rose-400/80 ring-inset print:ring-0' : 'ring-1 ring-rose-500/75 ring-inset print:ring-0') : ''}
-                          ${isSeqInvalid ? 'ring-2 ring-rose-500 ring-inset bg-rose-100/70 font-extrabold print:ring-0' : ''}
+                          ${!isMultiSelected && isRequested ? (theme === 'Night' ? 'ring-1 ring-rose-400/80 ring-inset print:ring-0' : 'ring-1 ring-rose-500/75 ring-inset print:ring-0') : ''}
+                          ${!isMultiSelected && isSeqInvalid ? 'ring-2 ring-rose-500 ring-inset bg-rose-100/70 font-extrabold print:ring-0' : ''}
                           ${d.isContext ? 'opacity-45 grayscale' : ''}
                           ${!hideContextDays && dIdx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-slate-400') : ''}
                           ${isCP ? 'cursor-not-allowed opacity-90' : readOnly ? 'cursor-default' : 'cursor-pointer'}`}
-                        title={isSeqInvalid ? `⚠ Sequence Violation: ${seqVal.message}` : (isCP ? "Counterpart Duty (Mirrored)" : (readOnly ? "Protected Rota (View-Only) • Duty rota editing is authorized solely for Nurse Supervisors (NS)" : undefined))}
+                        title={isMultiSelected ? `Selected (${rowSelection?.selectedDayIndices.length} cells in row) — type a shift code + Enter or click a shift above` : isSeqInvalid ? `⚠ Sequence Violation: ${seqVal.message}` : (isCP ? "Counterpart Duty (Mirrored)" : (readOnly ? "Protected Rota (View-Only) • Duty rota editing is authorized solely for Nurse Supervisors (NS)" : undefined))}
                       >
                         <div className="flex items-center justify-center relative w-full h-full">
                           {shift === ShiftType.None ? '·' : displayValue}
