@@ -177,6 +177,7 @@ export function Controls({
   restore,
   flushRef,
   publishRef,
+  unpublishRef,
   onPublishedMonthsChange
 }: {
   data: { staff: StaffMember[]; config: RosterConfig; assignments: Assignment[]; ward: any; users: any[] };
@@ -185,6 +186,7 @@ export function Controls({
   restore: (s: StaffMember[]) => void;
   flushRef?: React.MutableRefObject<(() => Promise<boolean>) | null>;
   publishRef?: React.MutableRefObject<((periodOverride?: string) => Promise<{ ok: boolean; error?: string }>) | null>;
+  unpublishRef?: React.MutableRefObject<((periodOverride?: string) => Promise<{ ok: boolean; error?: string }>) | null>;
   onPublishedMonthsChange?: (months: Record<string, string>) => void;
 }) {
   const serialized = JSON.stringify(data);
@@ -193,7 +195,10 @@ export function Controls({
   const [saved, mark] = useState(serialized);
   const [status, msg] = useState('');
   const [isError, setIsError] = useState(false);
-  const [pendingAction, setPendingAction] = useState<null | { type: 'publish' } | { type: 'migrate'; list: StaffMember[] }>(null);
+  const [publishedMap, setPublishedMap] = useState<Record<string, string>>({});
+  const [pendingAction, setPendingAction] = useState<
+    null | { type: 'publish' } | { type: 'unpublish' } | { type: 'migrate'; list: StaffMember[] }
+  >(null);
 
   const dirty = serialized !== saved;
   const month = data.config.year + '-' + String(MONTHS.indexOf(data.config.month) + 1).padStart(2, '0');
@@ -220,14 +225,17 @@ export function Controls({
   const refreshPublishedMonths = React.useCallback(async () => {
     try {
       const client = requireDb();
-      const list = await run(client.from('w208_rosters').select('month,published_at').order('month', { ascending: false }));
+      const list = await run(client.from('w208_rosters').select('month,published_at,rows').order('month', { ascending: false }));
       const nextMap: Record<string, string> = {};
       if (Array.isArray(list)) {
         for (const item of list) {
-          if (item?.month) nextMap[item.month] = item.published_at || new Date().toISOString();
+          if (item?.month && Array.isArray(item.rows) && item.rows.length > 0) {
+            nextMap[item.month] = item.published_at || new Date().toISOString();
+          }
         }
       }
       publishedMapRef.current = nextMap;
+      setPublishedMap(nextMap);
       onPublishedMonthsChangeRef.current?.(nextMap);
     } catch {
       // Ignore non-fatal metadata read errors when offline/unconfigured
@@ -334,6 +342,7 @@ export function Controls({
           if (publish) {
             const updatedMap = { ...publishedMapRef.current, [snapMonth]: new Date().toISOString() };
             publishedMapRef.current = updatedMap;
+            setPublishedMap(updatedMap);
             onPublishedMonthsChangeRef.current?.(updatedMap);
           }
           msg(publish ? 'Released ' + snapMonth + ' to staff' : isAuto ? 'Auto-saved' : 'Draft saved');
@@ -405,6 +414,54 @@ export function Controls({
     };
   }, [flushRef, executeSave]);
 
+  // Unrelease (unpublish) a previously released month from staff visibility while preserving the admin draft
+  const executeUnpublish = React.useCallback(
+    async (periodOverride?: string): Promise<{ ok: boolean; error?: string }> => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      while (inFlightRef.current) {
+        await inFlightRef.current;
+      }
+
+      const snapData = dataRef.current;
+      const targetMonth =
+        periodOverride ||
+        snapData.config.year + '-' + String(MONTHS.indexOf(snapData.config.month) + 1).padStart(2, '0');
+
+      wait(true);
+      setIsError(false);
+      msg('');
+      setPendingAction(null);
+
+      try {
+        const client = requireDb();
+        // Try deleting the published row first; if DELETE is not granted in an existing DB, safely clear rows to []
+        const delRes = await client.from('w208_rosters').delete().eq('month', targetMonth);
+        if (delRes.error) {
+          await run(client.from('w208_rosters').update({ rows: [] }).eq('month', targetMonth));
+        }
+
+        const updatedMap = { ...publishedMapRef.current };
+        delete updatedMap[targetMonth];
+        publishedMapRef.current = updatedMap;
+        setPublishedMap(updatedMap);
+        onPublishedMonthsChangeRef.current?.(updatedMap);
+        msg('Unreleased ' + targetMonth + ' from staff');
+        return { ok: true };
+      } catch (e: any) {
+        const errMsg = e?.message || 'Unable to unrelease schedule. Please try again.';
+        setIsError(true);
+        msg(errMsg);
+        return { ok: false, error: errMsg };
+      } finally {
+        wait(false);
+      }
+    },
+    []
+  );
+
   // Expose publish helper so Rota Schedule can release a month directly to staff
   useEffect(() => {
     if (!publishRef) return;
@@ -417,10 +474,24 @@ export function Controls({
     };
   }, [publishRef, executeSave]);
 
+  // Expose unpublish helper so admins can unrelease next month duty from staff
+  useEffect(() => {
+    if (!unpublishRef) return;
+    unpublishRef.current = async (periodOverride?: string) => executeUnpublish(periodOverride);
+    return () => {
+      unpublishRef.current = null;
+    };
+  }, [unpublishRef, executeUnpublish]);
+
   function save(publish: boolean) {
     autoSavePausedRef.current = false;
     void executeSave(publish, false);
   }
+
+  const nowDate = new Date();
+  const nextMonthDate = new Date(nowDate.getFullYear(), nowDate.getMonth() + 1, 1);
+  const nextMonthPeriodKey = `${nextMonthDate.getFullYear()}-${String(nextMonthDate.getMonth() + 1).padStart(2, '0')}`;
+  const isCurrentBarNextMonthReleased = month === nextMonthPeriodKey && Boolean(publishedMap[month]);
 
   function requestMigrate() {
     try {
@@ -453,6 +524,16 @@ export function Controls({
         >
           Save &amp; publish {month}
         </button>
+        {isCurrentBarNextMonthReleased && (
+          <button
+            type="button"
+            className="rounded-lg bg-amber-600 px-3.5 py-2 text-sm font-bold text-white hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
+            disabled={busy}
+            onClick={() => setPendingAction({ type: 'unpublish' })}
+          >
+            Unrelease {month}
+          </button>
+        )}
         {!rev && !data.staff.length && (
           <button
             type="button"
@@ -475,6 +556,31 @@ export function Controls({
           <div className="flex gap-2">
             <button type="button" className={button} disabled={busy} onClick={() => save(true)}>
               Confirm publish
+            </button>
+            <button
+              type="button"
+              className="rounded-lg border border-slate-600 px-3 py-1.5 text-sm font-semibold text-slate-200 hover:bg-slate-700 cursor-pointer"
+              onClick={() => setPendingAction(null)}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {pendingAction?.type === 'unpublish' && (
+        <div className="bg-slate-800 border border-amber-500/40 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+          <span>
+            Unrelease <strong>{month}</strong> from staff accounts? Staff will no longer see next month&apos;s rota until you publish it again. Your draft remains saved.
+          </span>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              className="rounded-lg bg-amber-600 px-4 py-2 text-sm font-bold text-white hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
+              disabled={busy}
+              onClick={() => void executeUnpublish(month)}
+            >
+              Confirm unrelease
             </button>
             <button
               type="button"

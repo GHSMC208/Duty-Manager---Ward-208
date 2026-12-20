@@ -177,7 +177,9 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
         run(client.from('w208_rosters').select('*').order('month', { ascending: false })),
         run(client.from('w208_requests').select('*').order('created_at', { ascending: false }))
       ]);
-      const normalizedRosters: PublishedRoster[] = Array.isArray(rosterList) ? rosterList : [];
+      const normalizedRosters: PublishedRoster[] = (Array.isArray(rosterList) ? rosterList : []).filter(
+        (r: any) => Array.isArray(r?.rows) && r.rows.length > 0
+      );
       setRosters(normalizedRosters);
       setRequests(Array.isArray(requestList) ? requestList : []);
     } catch (e: any) {

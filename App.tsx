@@ -128,6 +128,7 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
 
   const flushDraftSaveRef = useRef<(() => Promise<boolean>) | null>(null);
   const publishMonthRef = useRef<((periodOverride?: string) => Promise<{ ok: boolean; error?: string }>) | null>(null);
+  const unpublishMonthRef = useRef<((periodOverride?: string) => Promise<{ ok: boolean; error?: string }>) | null>(null);
 
   // Keep config synced with single ward info without triggering unnecessary initial updates
   useEffect(() => {
@@ -201,6 +202,31 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
       const nextMonthDate = new Date(now.getFullYear(), now.getMonth() + 1, 1);
       if (year === nextMonthDate.getFullYear() && idx === nextMonthDate.getMonth()) {
         setConfig(prev => ({ ...prev, isNextMonthDeployed: true }));
+      }
+    }
+    return result;
+  };
+
+  // Admin-only: Unrelease next scheduling month duty so staff can no longer view it while edits continue
+  const handleUnreleaseRotaMonth = async (
+    year: number,
+    monthName: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!isCurrentUserAdmin) {
+      return { ok: false, error: 'Only System Admin can unrelease a published rota.' };
+    }
+    const idx = MONTHS.indexOf(monthName);
+    if (idx < 0) return { ok: false, error: 'Invalid rota month.' };
+    const periodKey = `${year}-${String(idx + 1).padStart(2, '0')}`;
+    if (!unpublishMonthRef.current) {
+      return { ok: false, error: 'Cloud publishing service is not connected.' };
+    }
+    const result = await unpublishMonthRef.current(periodKey);
+    if (result.ok) {
+      const now = new Date();
+      const nextMonthDate = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+      if (year === nextMonthDate.getFullYear() && idx === nextMonthDate.getMonth()) {
+        setConfig(prev => ({ ...prev, isNextMonthDeployed: false }));
       }
     }
     return result;
@@ -1193,6 +1219,7 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
             currentUser={currentUser}
             publishedMonths={publishedMonths}
             onReleaseMonth={hasFullWardAuthority ? handleReleaseRotaMonth : undefined}
+            onUnreleaseMonth={isCurrentUserAdmin ? handleUnreleaseRotaMonth : undefined}
           />
         );
       case 'Generate':
@@ -1309,6 +1336,7 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
         restore={setStaff}
         flushRef={flushDraftSaveRef}
         publishRef={publishMonthRef}
+        unpublishRef={unpublishMonthRef}
         onPublishedMonthsChange={setPublishedMonths}
       />
       {/* Header */}

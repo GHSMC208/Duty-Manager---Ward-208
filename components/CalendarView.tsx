@@ -49,6 +49,7 @@ interface Props {
   currentUser?: UserAccount;
   publishedMonths?: Record<string, string>;
   onReleaseMonth?: (year: number, monthName: string) => Promise<{ ok: boolean; error?: string }>;
+  onUnreleaseMonth?: (year: number, monthName: string) => Promise<{ ok: boolean; error?: string }>;
 }
 
 const CalendarView: React.FC<Props> = ({ 
@@ -71,7 +72,8 @@ const CalendarView: React.FC<Props> = ({
   currentUserRole,
   currentUser,
   publishedMonths = {},
-  onReleaseMonth
+  onReleaseMonth,
+  onUnreleaseMonth
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -219,8 +221,12 @@ const CalendarView: React.FC<Props> = ({
   const activePeriodReleased = isPeriodReleased(activePeriodKey);
   const activePublishedAt = publishedMonths[activePeriodKey];
 
+  const [unreleaseConfirmOpen, setUnreleaseConfirmOpen] = useState(false);
+  const [isUnreleasing, setIsUnreleasing] = useState(false);
+
   const handleSelectRotaSlot = (slot: (typeof rotaSlots)[number]) => {
     setReleaseConfirmOpen(false);
+    setUnreleaseConfirmOpen(false);
     setReleaseError(null);
     setIsEditMode(false);
     if (canEdit && onUpdateConfig) {
@@ -250,6 +256,25 @@ const CalendarView: React.FC<Props> = ({
       setReleaseError(err?.message || 'Unable to release rota to staff.');
     } finally {
       setIsReleasing(false);
+    }
+  };
+
+  const handleConfirmUnrelease = async () => {
+    if (!onUnreleaseMonth || isUnreleasing) return;
+    setIsUnreleasing(true);
+    setReleaseError(null);
+    try {
+      const res = await onUnreleaseMonth(effectiveConfig.year, effectiveConfig.month);
+      if (res.ok) {
+        setUnreleaseConfirmOpen(false);
+        showFeedback(`${effectiveConfig.month} ${effectiveConfig.year} rota has been unreleased and hidden from staff.`);
+      } else {
+        setReleaseError(res.error || 'Unable to unrelease rota.');
+      }
+    } catch (err: any) {
+      setReleaseError(err?.message || 'Unable to unrelease rota.');
+    } finally {
+      setIsUnreleasing(false);
     }
   };
 
@@ -453,24 +478,43 @@ const CalendarView: React.FC<Props> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
-              {!releaseConfirmOpen && (
-                <button
-                  type="button"
-                  disabled={isReleasing}
-                  onClick={() => {
-                    setReleaseError(null);
-                    setReleaseConfirmOpen(true);
-                  }}
-                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer disabled:opacity-50 ${
-                    !activePeriodReleased
-                      ? 'bg-teal-700 hover:bg-teal-800 text-white shadow-sm'
-                      : 'bg-white hover:bg-emerald-100/70 text-emerald-900 border border-emerald-300'
-                  }`}
-                >
-                  <Send size={13} />
-                  <span>{activePeriodReleased ? 'Re-release Updates' : 'Release to Staff'}</span>
-                </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {!releaseConfirmOpen && !unreleaseConfirmOpen && (
+                <>
+                  {isAdmin && onUnreleaseMonth && activeSlot?.id === 'next' && activePeriodReleased && (
+                    <button
+                      type="button"
+                      disabled={isUnreleasing || isReleasing}
+                      onClick={() => {
+                        setReleaseError(null);
+                        setReleaseConfirmOpen(false);
+                        setUnreleaseConfirmOpen(true);
+                      }}
+                      className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer disabled:opacity-50 bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300"
+                    >
+                      <Lock size={13} />
+                      <span>Unrelease from Staff</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={isReleasing || isUnreleasing}
+                    onClick={() => {
+                      setReleaseError(null);
+                      setUnreleaseConfirmOpen(false);
+                      setReleaseConfirmOpen(true);
+                    }}
+                    className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer disabled:opacity-50 ${
+                      !activePeriodReleased
+                        ? 'bg-teal-700 hover:bg-teal-800 text-white shadow-sm'
+                        : 'bg-white hover:bg-emerald-100/70 text-emerald-900 border border-emerald-300'
+                    }`}
+                  >
+                    <Send size={13} />
+                    <span>{activePeriodReleased ? 'Re-release Updates' : 'Release to Staff'}</span>
+                  </button>
+                </>
               )}
             </div>
           </div>
@@ -494,7 +538,33 @@ const CalendarView: React.FC<Props> = ({
                   type="button"
                   disabled={isReleasing}
                   onClick={() => setReleaseConfirmOpen(false)}
-                  className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-bold transition cursor-pointer"
+                  className="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-bold transition cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
+          {unreleaseConfirmOpen && (
+            <div className="bg-white border border-amber-300 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-800">
+              <span>
+                Unrelease <strong>{effectiveConfig.month} {effectiveConfig.year}</strong> from all Ward 208 staff accounts? Staff will no longer see next month&apos;s rota until you release it again. Your draft shifts remain saved.
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isUnreleasing}
+                  onClick={handleConfirmUnrelease}
+                  className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold transition cursor-pointer disabled:opacity-50"
+                >
+                  {isUnreleasing ? 'Unreleasing…' : 'Confirm unrelease'}
+                </button>
+                <button
+                  type="button"
+                  disabled={isUnreleasing}
+                  onClick={() => setUnreleaseConfirmOpen(false)}
+                  className="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-bold transition cursor-pointer"
                 >
                   Cancel
                 </button>
