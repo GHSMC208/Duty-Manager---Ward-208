@@ -54,6 +54,7 @@ interface Props {
   readOnly?: boolean;
   hideContextDays?: boolean;
   includeTotalsInPrint?: boolean;
+  hideDailyTotals?: boolean;
   theme?: ThemeType;
   selectedCategory?: StaffCategoryFilter | StaffCategoryFilter[];
   selectedCategories?: StaffCategoryFilter[];
@@ -98,6 +99,7 @@ const ShiftGrid: React.FC<Props> = ({
   readOnly = false,
   hideContextDays = false,
   includeTotalsInPrint = false,
+  hideDailyTotals = false,
   theme = 'Professional',
   selectedCategory: propCategory,
   selectedCategories: propCategories,
@@ -1403,7 +1405,7 @@ const ShiftGrid: React.FC<Props> = ({
       )}
 
       <div className={`overflow-auto max-h-[78vh] print:max-h-none print:overflow-visible border w-full transition-all duration-700 ${tableClasses[theme]}`}>
-        <table className={`shift-grid-table ${includeTotalsInPrint ? 'print-include-totals' : ''} w-full text-[9px] border-collapse table-fixed select-none print:text-[7px]`}>
+        <table className={`shift-grid-table ${includeTotalsInPrint && !hideDailyTotals ? 'print-include-totals' : ''} w-full text-[9px] border-collapse table-fixed select-none print:text-[7px]`}>
           <thead className="sticky top-0 z-30 print:static">
             <tr className={`${headerBg[theme]} border-b border-gray-200/20 print:bg-slate-100`}>
               <th className={`sticky top-0 left-0 ${headerBg[theme]} ${stickyHeaderShadow} z-40 p-2 border-r border-gray-200/20 w-36 sm:w-44 font-black text-slate-500 uppercase tracking-tighter text-left print:static print:w-24 print-header-personnel`}>
@@ -1650,6 +1652,7 @@ const ShiftGrid: React.FC<Props> = ({
               </tr>
             )}
           </tbody>
+          {!hideDailyTotals && (
           <tfoot className={`${includeTotalsInPrint ? '' : 'no-print print:hidden'} border-t-2 ${theme === 'Night' ? 'border-slate-700' : 'border-slate-300'}`}>
              {/* Detailed Morning Shift Totals */}
              <tr className={`${SHIFT_DETAILS[ShiftType.Morning].bg} ${SHIFT_DETAILS[ShiftType.Morning].color} border-b ${theme === 'Night' ? 'border-slate-700/60' : 'border-slate-200'} print-total-row-M`}>
@@ -1768,6 +1771,7 @@ const ShiftGrid: React.FC<Props> = ({
                 <td colSpan={7} className="print-total-spacer"></td>
              </tr>
           </tfoot>
+          )}
         </table>
       </div>
 

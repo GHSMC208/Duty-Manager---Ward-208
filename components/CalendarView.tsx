@@ -785,22 +785,24 @@ const CalendarView: React.FC<Props> = ({
 
             {/* Print Options & Print / PDF */}
             <div className="flex items-center gap-1.5">
-              <label
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition border cursor-pointer select-none ${
-                  includeTotalsInPrint
-                    ? 'bg-sky-50 border-sky-300 text-sky-900'
-                    : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                }`}
-                title="Include the lower daily shift totals and Seniors/Males/CH rows when printing the table grid"
-              >
-                <input
-                  type="checkbox"
-                  checked={includeTotalsInPrint}
-                  onChange={(e) => toggleIncludeTotalsInPrint(e.target.checked)}
-                  className="w-3.5 h-3.5 rounded text-sky-700 focus:ring-sky-500 cursor-pointer accent-sky-700"
-                />
-                <span>Print Totals</span>
-              </label>
+              {!isStaffOrMsa && (
+                <label
+                  className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition border cursor-pointer select-none ${
+                    includeTotalsInPrint
+                      ? 'bg-sky-50 border-sky-300 text-sky-900'
+                      : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                  }`}
+                  title="Include the lower daily shift totals and Seniors/Males/CH rows when printing the table grid"
+                >
+                  <input
+                    type="checkbox"
+                    checked={includeTotalsInPrint}
+                    onChange={(e) => toggleIncludeTotalsInPrint(e.target.checked)}
+                    className="w-3.5 h-3.5 rounded text-sky-700 focus:ring-sky-500 cursor-pointer accent-sky-700"
+                  />
+                  <span>Print Totals</span>
+                </label>
+              )}
 
               <button 
                 onClick={handlePrint}
@@ -972,7 +974,8 @@ const CalendarView: React.FC<Props> = ({
                 onUpdateBatch={onUpdateBatch}
                 readOnly={!canEdit || !isEditMode} 
                 hideContextDays={!showContextDays}
-                includeTotalsInPrint={includeTotalsInPrint}
+                includeTotalsInPrint={!isStaffOrMsa && includeTotalsInPrint}
+                hideDailyTotals={isStaffOrMsa}
                 theme={theme}
               />
               

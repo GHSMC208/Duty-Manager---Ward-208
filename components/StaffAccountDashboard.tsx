@@ -145,7 +145,6 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
   const [cardColorMode, setCardColorMode] = useState<'ClassicRetro' | 'AppTheme'>('ClassicRetro');
   const [printMode, setPrintMode] = useState<'card' | 'ward_grid'>('card');
   const [wardGridSearch, setWardGridSearch] = useState<string>('');
-  const [includeTotalsInPrint, setIncludeTotalsInPrint] = useState<boolean>(true);
   const [copiedSuccess, setCopiedSuccess] = useState(false);
   const [expandedDate, setExpandedDate] = useState<string | null>(null);
   const [isLicenseCardModalOpen, setIsLicenseCardModalOpen] = useState(false);
@@ -609,36 +608,6 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
         (r.jobTitle || '').toLowerCase().includes(q)
     );
   }, [activeRoster, wardGridSearch]);
-
-  // Daily ward shift totals (WS and 1S are excluded from daily shift totals)
-  const wardDailyTotals = useMemo(() => {
-    const totals: Record<string, { m: number; e: number; n: number }> = {};
-    for (let d = 1; d <= activePeriod.daysInMonth; d++) {
-      totals[String(d).padStart(2, '0')] = { m: 0, e: 0, n: 0 };
-    }
-    if (!activeRoster?.rows) return totals;
-
-    for (const row of activeRoster.rows) {
-      const isWsRow =
-        Boolean(row.isWardSupervisor) ||
-        /^(?:\(WS\)|WS)\b/i.test((row.name || '').trim()) ||
-        (row.jobTitle || '').toLowerCase().includes('ward supervisor');
-      if (isWsRow) continue;
-
-      for (let d = 1; d <= activePeriod.daysInMonth; d++) {
-        const dayKey = String(d).padStart(2, '0');
-        const code = row.days?.[dayKey] || '';
-        if (code === ShiftType.Morning || code === ShiftType.RequestedMorning) {
-          totals[dayKey].m += 1;
-        } else if (code === ShiftType.Evening || code === ShiftType.RequestedEvening) {
-          totals[dayKey].e += 1;
-        } else if (code === ShiftType.Night || code === ShiftType.RequestedNight) {
-          totals[dayKey].n += 1;
-        }
-      }
-    }
-    return totals;
-  }, [activeRoster, activePeriod.daysInMonth]);
 
   return (
     <div className="min-h-screen bg-[#f8fafc] text-slate-900 print:bg-white">
@@ -1382,16 +1351,6 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                   />
                 </div>
 
-                <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-[11px] font-bold text-slate-700 cursor-pointer select-none whitespace-nowrap">
-                  <input
-                    type="checkbox"
-                    checked={includeTotalsInPrint}
-                    onChange={e => setIncludeTotalsInPrint(e.target.checked)}
-                    className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                  />
-                  Print Totals Rows
-                </label>
-
                 <button
                   type="button"
                   onClick={handlePrintWardGrid}
@@ -1417,11 +1376,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
             {activeRoster ? (
               <div className="space-y-3">
                 <div className="overflow-auto max-h-[72vh] print:max-h-none print:overflow-visible border border-slate-200 rounded-2xl print:rounded-none print:border-slate-400">
-                  <table
-                    className={`shift-grid-table text-xs border-collapse w-full ${
-                      includeTotalsInPrint ? 'print-include-totals' : ''
-                    }`}
-                  >
+                  <table className="shift-grid-table text-xs border-collapse w-full">
                     <thead>
                       <tr>
                         <th className="sticky top-0 left-0 z-30 print:static bg-slate-100 text-slate-800 text-left px-3 py-2 border-b border-r border-slate-300 min-w-[175px] print-header-personnel">
@@ -1568,61 +1523,6 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                         );
                       })}
                     </tbody>
-
-                    {/* Lower Daily Totals Rows (Excludes WS and 1S per ward rules) */}
-                    <tfoot className="border-t-2 border-slate-300">
-                      <tr className="bg-sky-50/80 print-total-row-M">
-                        <td className="sticky left-0 z-10 print:static bg-sky-50 px-3 py-1.5 font-black text-[11px] uppercase text-sky-950 border-r border-slate-300">
-                          Morning Total
-                        </td>
-                        {Array.from({ length: activePeriod.daysInMonth }, (_, j) => {
-                          const dayKey = String(j + 1).padStart(2, '0');
-                          return (
-                            <td
-                              key={dayKey}
-                              className="text-center border-l border-slate-200 py-1.5 font-black text-sky-950 tabular-nums"
-                            >
-                              {wardDailyTotals[dayKey]?.m ?? 0}
-                            </td>
-                          );
-                        })}
-                        <td colSpan={4} className="border-l border-slate-300 bg-slate-50 print-total-spacer" />
-                      </tr>
-                      <tr className="bg-amber-50/80 border-t border-slate-200 print-total-row-E">
-                        <td className="sticky left-0 z-10 print:static bg-amber-50 px-3 py-1.5 font-black text-[11px] uppercase text-amber-950 border-r border-slate-300">
-                          Evening Total
-                        </td>
-                        {Array.from({ length: activePeriod.daysInMonth }, (_, j) => {
-                          const dayKey = String(j + 1).padStart(2, '0');
-                          return (
-                            <td
-                              key={dayKey}
-                              className="text-center border-l border-slate-200 py-1.5 font-black text-amber-950 tabular-nums"
-                            >
-                              {wardDailyTotals[dayKey]?.e ?? 0}
-                            </td>
-                          );
-                        })}
-                        <td colSpan={4} className="border-l border-slate-300 bg-slate-50 print-total-spacer" />
-                      </tr>
-                      <tr className="bg-slate-200/75 border-t border-slate-200 print-total-row-N">
-                        <td className="sticky left-0 z-10 print:static bg-slate-200 px-3 py-1.5 font-black text-[11px] uppercase text-slate-900 border-r border-slate-300">
-                          Night Total
-                        </td>
-                        {Array.from({ length: activePeriod.daysInMonth }, (_, j) => {
-                          const dayKey = String(j + 1).padStart(2, '0');
-                          return (
-                            <td
-                              key={dayKey}
-                              className="text-center border-l border-slate-200 py-1.5 font-black text-slate-900 tabular-nums"
-                            >
-                              {wardDailyTotals[dayKey]?.n ?? 0}
-                            </td>
-                          );
-                        })}
-                        <td colSpan={4} className="border-l border-slate-300 bg-slate-50 print-total-spacer" />
-                      </tr>
-                    </tfoot>
                   </table>
                 </div>
 
@@ -1633,7 +1533,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                 )}
 
                 <p className="text-[11px] text-slate-500">
-                  1 Morning · 1S Morning Special (excluded from daily totals) · 2 Evening · 3 Night · W Off · L Leave · O Other leave · H Holiday · P Compensation leave · O1–O3 On call · R Requested
+                  1 Morning · 1S Morning Special · 2 Evening · 3 Night · W Off · L Leave · O Other leave · H Holiday · P Compensation leave · O1–O3 On call · R Requested
                 </p>
               </div>
             ) : (
