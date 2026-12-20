@@ -1,8 +1,9 @@
 /// <reference types="vite/client" />
 import React, { useState, useEffect } from 'react';
 import App from './App';
-import { db, requireDb, run, logout, PASSWORD_RESET_REDIRECT_URL } from './lib/cloudClient';
-import { Password, Requests } from './components/CloudControls';
+import { db, requireDb, run, PASSWORD_RESET_REDIRECT_URL } from './lib/cloudClient';
+import { Password } from './components/CloudControls';
+import { StaffAccountDashboard } from './components/StaffAccountDashboard';
 
 const button =
   'rounded-lg bg-teal-700 px-4 py-2 text-sm font-bold text-white hover:bg-teal-800 disabled:opacity-50 cursor-pointer';
@@ -118,7 +119,7 @@ export default function Cloud() {
   }
 
   if (db && isRecoveryFlow()) return <Password recovery />;
-  if (session) return session.draft ? <App initial={session.draft} account={session.member} /> : <Staff />;
+  if (session) return session.draft ? <App initial={session.draft} account={session.member} /> : <StaffAccountDashboard account={session.member} />;
 
   return (
     <main className="min-h-screen bg-slate-900 grid place-items-center p-5">
@@ -213,208 +214,6 @@ export default function Cloud() {
           <p className="text-sm text-slate-500">Sign in again after a refresh. Contact your supervisor for access.</p>
         </form>
       )}
-    </main>
-  );
-}
-
-function getPeriodKey(date: Date): string {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
-}
-
-function formatPeriodLabel(periodKey: string): string {
-  const [y, m] = periodKey.split('-').map(Number);
-  if (!y || !m) return periodKey;
-  return new Date(y, m - 1, 1).toLocaleString('en-US', { month: 'long', year: 'numeric' });
-}
-
-function Staff() {
-  const [months, set] = useState<any[]>([]);
-  const [selectedMonthKey, setSelectedMonthKey] = useState<string>('');
-  const [error, setError] = useState('');
-
-  const now = new Date();
-  const prevKey = getPeriodKey(new Date(now.getFullYear(), now.getMonth() - 1, 1));
-  const currKey = getPeriodKey(new Date(now.getFullYear(), now.getMonth(), 1));
-  const nextKey = getPeriodKey(new Date(now.getFullYear(), now.getMonth() + 1, 1));
-
-  async function load() {
-    setError('');
-    const client = requireDb();
-    const list = await run(client.from('w208_rosters').select('*').order('month', { ascending: false }));
-    set(list || []);
-    if (Array.isArray(list) && list.length) {
-      const hasCurr = list.some((r: any) => r.month === currKey);
-      const hasPrev = list.some((r: any) => r.month === prevKey);
-      const hasNext = list.some((r: any) => r.month === nextKey);
-      setSelectedMonthKey(prev => {
-        if (prev && list.some((r: any) => r.month === prev)) return prev;
-        if (hasCurr) return currKey;
-        if (hasNext) return nextKey;
-        if (hasPrev) return prevKey;
-        return list[0].month;
-      });
-    }
-  }
-
-  useEffect(() => {
-    load().catch((e: any) => setError(e?.message || 'Unable to load published rota.'));
-  }, []);
-
-  const byMonth = Object.fromEntries(months.map(r => [r.month, r]));
-  const threeSlots = [
-    { key: prevKey, title: 'Previous Month', fallbackStatus: 'Not published' },
-    { key: currKey, title: 'Current Ongoing Month', fallbackStatus: 'Not published yet' },
-    { key: nextKey, title: 'Next Scheduling Month', fallbackStatus: 'Pending release by supervisor' }
-  ];
-
-  const roster = byMonth[selectedMonthKey] || months[0];
-  const days = roster ? new Date(+roster.month.slice(0, 4), +roster.month.slice(-2), 0).getDate() : 0;
-
-  return (
-    <main className="p-5 space-y-5 max-w-screen-2xl mx-auto">
-      <header className="flex flex-wrap items-center gap-4">
-        <h1 className="flex-1 text-2xl font-bold">Ward 208 · Published duty</h1>
-        <Password />
-        <button
-          type="button"
-          className="text-sm font-semibold rounded-lg border px-3 py-2 bg-white text-slate-700 hover:bg-slate-100 cursor-pointer"
-          onClick={() => load().catch((e: any) => setError(e?.message || 'Refresh failed.'))}
-        >
-          Refresh
-        </button>
-        <button type="button" className={button} onClick={logout}>
-          Sign out
-        </button>
-      </header>
-      {error && (
-        <p role="alert" className="text-red-700 text-sm bg-red-50 border border-red-200 rounded-lg px-4 py-2">
-          {error}
-        </p>
-      )}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-        {threeSlots.map(slot => {
-          const available = Boolean(byMonth[slot.key]);
-          const isSelected = roster?.month === slot.key;
-          return (
-            <button
-              key={slot.key}
-              type="button"
-              disabled={!available}
-              onClick={() => available && setSelectedMonthKey(slot.key)}
-              className={`text-left rounded-2xl border p-4 transition ${
-                isSelected
-                  ? 'bg-teal-50 border-teal-500 ring-2 ring-teal-500/20'
-                  : available
-                  ? 'bg-white border-slate-200 hover:border-teal-300 cursor-pointer'
-                  : 'bg-slate-50 border-slate-200/80 opacity-75 cursor-not-allowed'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{slot.title}</span>
-                <span
-                  className={`text-[11px] font-semibold px-2 py-0.5 rounded-md ${
-                    available
-                      ? 'bg-emerald-100 text-emerald-800'
-                      : 'bg-amber-100 text-amber-800'
-                  }`}
-                >
-                  {available ? 'Released' : slot.fallbackStatus}
-                </span>
-              </div>
-              <div className="text-lg font-bold text-slate-900 mt-1">{formatPeriodLabel(slot.key)}</div>
-            </button>
-          );
-        })}
-      </div>
-      {roster ? (
-        <section className={card}>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="font-bold text-lg text-slate-900">{formatPeriodLabel(roster.month)}</h2>
-            {months.length > 0 && (
-              <select
-                className={field}
-                value={roster.month}
-                onChange={e => setSelectedMonthKey(e.target.value)}
-              >
-                {months.map(r => (
-                  <option key={r.month} value={r.month}>
-                    {formatPeriodLabel(r.month)}
-                    {r.month === currKey
-                      ? ' (Current Ongoing)'
-                      : r.month === prevKey
-                      ? ' (Previous)'
-                      : r.month === nextKey
-                      ? ' (Next · Released)'
-                      : ''}
-                  </option>
-                ))}
-              </select>
-            )}
-          </div>
-          <div className="overflow-auto max-h-[75vh] print:max-h-none print:overflow-visible">
-            <table className="shift-grid-table text-sm border-collapse w-full">
-              <thead>
-                <tr>
-                  <th className="sticky top-0 left-0 z-20 print:static bg-slate-100 text-slate-800 text-left p-2 shadow-[inset_0_-1px_0_0_rgba(148,163,184,0.45)] print:shadow-none print-header-personnel">
-                    Staff
-                  </th>
-                  {Array.from({ length: days }, (_, i) => (
-                    <th
-                      className="sticky top-0 z-10 print:static bg-slate-100 text-slate-800 p-2 tabular-nums shadow-[inset_0_-1px_0_0_rgba(148,163,184,0.45)] print:shadow-none print-header-day"
-                      key={i}
-                    >
-                      {i + 1}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {roster.rows.map((row: any, i: number) => (
-                  <tr className="border-t border-slate-200" key={i}>
-                    <th className="sticky left-0 print:static bg-white text-slate-900 text-left whitespace-nowrap p-2 font-semibold print-cell-personnel">{row.name}</th>
-                    {Array.from({ length: days }, (_, j) => {
-                      const code = row.days[String(j + 1).padStart(2, '0')] || '';
-                      const softTint =
-                        code === '1' || code === '1S' || code === 'R1'
-                          ? 'bg-sky-50 text-sky-950'
-                          : code === '2' || code === 'R2'
-                          ? 'bg-amber-100/75 text-amber-950'
-                          : code === '3' || code === 'R3'
-                          ? 'bg-slate-200/90 text-slate-950 font-bold'
-                          : code === 'L'
-                          ? 'bg-rose-100/80 text-rose-900'
-                          : code === 'O'
-                          ? 'bg-violet-100/75 text-violet-900'
-                          : code === 'H'
-                          ? 'bg-rose-50 text-rose-800'
-                          : code === 'P'
-                          ? 'bg-teal-100/70 text-teal-900'
-                          : code === 'W' || code === 'RW'
-                          ? 'bg-white text-slate-500'
-                          : 'bg-white text-slate-400';
-                      return (
-                        <td
-                          className={`text-center border border-slate-200/90 p-2 font-semibold tabular-nums ${softTint} ${code ? `shift-cell-${code}` : 'shift-cell--'}`}
-                          key={j}
-                        >
-                          {code || '–'}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <p className="text-xs text-slate-600">
-            1 Morning · 2 Evening · 3 Night · W Off · L Leave · O Other leave · H Holiday · P Compensation leave ·
-            O1–O3 On call · R Requested
-          </p>
-        </section>
-      ) : (
-        <p className="text-slate-600">No published schedule available.</p>
-      )}
-      <Requests />
     </main>
   );
 }

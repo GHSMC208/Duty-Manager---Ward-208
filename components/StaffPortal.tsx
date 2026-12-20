@@ -225,10 +225,30 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
   const [pendingAuthUser, setPendingAuthUser] = useState<PendingAuthUser | null>(null);
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
 
-  // Selected staff object if logged in
+  // Selected staff object if logged in (auto-matches currentUser by staffMemberId, email, or name)
   const currentStaff = useMemo(() => {
-    return staff.find(s => s.id === loggedInStaffId) || null;
-  }, [staff, loggedInStaffId]);
+    if (loggedInStaffId) {
+      const byLoggedId = staff.find(s => s.id === loggedInStaffId);
+      if (byLoggedId) return byLoggedId;
+    }
+    if (currentUser?.role === 'staff') {
+      if (currentUser.staffMemberId) {
+        const byMemberId = staff.find(s => s.id.toLowerCase() === currentUser.staffMemberId!.toLowerCase());
+        if (byMemberId) return byMemberId;
+      }
+      if (currentUser.email) {
+        const cleanEmail = currentUser.email.trim().toLowerCase();
+        const byEmail = staff.find(s => (s.email || '').trim().toLowerCase() === cleanEmail);
+        if (byEmail) return byEmail;
+      }
+      if (currentUser.name) {
+        const cleanName = currentUser.name.trim().toLowerCase();
+        const byName = staff.find(s => s.name.trim().toLowerCase() === cleanName);
+        if (byName) return byName;
+      }
+    }
+    return null;
+  }, [staff, loggedInStaffId, currentUser]);
 
   // Quick sign in helper for demo testing
   const handleQuickSignIn = (member: StaffMember) => {
@@ -435,7 +455,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
     }
 
     if (datesToProcess.length === 0) {
-      alert("Please select at least one date for your request.");
+      setRequestSubmittedMsg("Please select at least one date for your request.");
       return;
     }
 
@@ -456,11 +476,11 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
     e.preventDefault();
     if (!currentStaff) return;
     if (!exchangeMyDate) {
-      alert("Please select your duty date in current month for exchange.");
+      setExchangeSubmittedMsg("Please select your duty date in the current month for exchange.");
       return;
     }
     if (!exchangeTargetStaffId) {
-      alert("Please select a colleague to exchange duty with.");
+      setExchangeSubmittedMsg("Please select a colleague to exchange duty with.");
       return;
     }
 
@@ -529,7 +549,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
     }
 
     setExchangeLogs(prev => prev.filter(l => l.id !== logId));
-    alert("Duty exchange reverted! Original shift assignments restored on rota.");
+    setExchangeSubmittedMsg("Duty exchange reverted! Original shift assignments restored on rota.");
   };
 
   // Helper for shift timing description

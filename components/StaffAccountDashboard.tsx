@@ -1,0 +1,1679 @@
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import {
+  Calendar as CalendarIcon,
+  Printer,
+  Download,
+  Copy,
+  CheckCircle2,
+  AlertCircle,
+  Clock,
+  Users,
+  Sparkles,
+  ShieldCheck,
+  Send,
+  FileText,
+  CreditCard,
+  Lock,
+  RefreshCw,
+  LogOut,
+  Table2,
+  ListChecks
+} from 'lucide-react';
+import { StaffMember, RosterConfig, Assignment, ShiftType } from '../types';
+import { MONTHS } from '../constants';
+import { CardLayout } from './StaffCardsView';
+import { StaffLicenseCardModal } from './StaffLicenseCardModal';
+import { Password } from './CloudControls';
+import { requireDb, run, logout } from '../lib/cloudClient';
+
+export interface StaffAccountMember {
+  id: string;
+  name: string;
+  email?: string;
+  role: string;
+  enabled?: boolean;
+}
+
+interface PublishedRow {
+  id?: string;
+  name: string;
+  email?: string;
+  jobTitle?: string;
+  phone?: string;
+  licenseNumber?: string;
+  licenseExpiry?: string;
+  joinDate?: string;
+  photoUrl?: string;
+  licenseCardUrl?: string;
+  isSenior?: boolean;
+  isMale?: boolean;
+  isHa?: boolean;
+  hasCaringHours?: boolean;
+  isAuthorizedDutyApprover?: boolean;
+  maxMorning?: number;
+  maxEvening?: number;
+  maxNight?: number;
+  maxOff?: number;
+  wardName?: string;
+  holidays?: string[];
+  days: Record<string, string>;
+}
+
+interface PublishedRoster {
+  month: string; // YYYY-MM
+  rows: PublishedRow[];
+  published_at?: string;
+}
+
+interface DutyRequestRecord {
+  id: string;
+  owner: string;
+  duty_date: string;
+  request: string;
+  status: 'Pending' | 'Approved' | 'Declined' | string;
+  created_at?: string;
+}
+
+function getPeriodKey(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function parsePeriodKey(periodKey: string): { year: number; monthIdx: number; month: string; daysInMonth: number; startDayOfWeek: number } {
+  const [yStr, mStr] = periodKey.split('-');
+  const year = Number(yStr) || new Date().getFullYear();
+  const monthIdx = Math.max(0, Math.min(11, (Number(mStr) || 1) - 1));
+  const month = MONTHS[monthIdx] || 'January';
+  const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
+  const startDayOfWeek = new Date(year, monthIdx, 1).getDay();
+  return { year, monthIdx, month, daysInMonth, startDayOfWeek };
+}
+
+function normalizeName(name?: string): string {
+  return (name || '')
+    .replace(/^\((?:HA|MSA|WS|NS|HN)\)\s*/i, '')
+    .replace(/^(?:HA|MSA)\s+/i, '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+function getShiftTimeLabel(shift: string): string {
+  if ([ShiftType.Morning, ShiftType.MorningSpecial, ShiftType.MorningOnCall, ShiftType.RequestedMorning].includes(shift as ShiftType)) {
+    return '07:00 - 15:00 (8 hrs)';
+  }
+  if ([ShiftType.Evening, ShiftType.EveningOnCall, ShiftType.RequestedEvening].includes(shift as ShiftType)) {
+    return '15:00 - 23:00 (8 hrs)';
+  }
+  if ([ShiftType.Night, ShiftType.NightOnCall, ShiftType.RequestedNight].includes(shift as ShiftType)) {
+    return '23:00 - 07:00 (8 hrs)';
+  }
+  if ([ShiftType.Off, ShiftType.RequestedOff].includes(shift as ShiftType)) {
+    return 'Scheduled Off Day';
+  }
+  if ([ShiftType.Leave, ShiftType.OtherLeave, ShiftType.CompensationLeave].includes(shift as ShiftType)) {
+    return 'Approved Leave';
+  }
+  if (shift === ShiftType.PublicHoliday) {
+    return 'Public Holiday';
+  }
+  return 'No Shift Assigned';
+}
+
+function addOneDay(year: number, monthIdx: number, day: number): { y: string; m: string; d: string } {
+  const next = new Date(year, monthIdx, day + 1);
+  return {
+    y: String(next.getFullYear()),
+    m: String(next.getMonth() + 1).padStart(2, '0'),
+    d: String(next.getDate()).padStart(2, '0')
+  };
+}
+
+export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = ({ account }) => {
+  const [rosters, setRosters] = useState<PublishedRoster[]>([]);
+  const [requests, setRequests] = useState<DutyRequestRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const now = useMemo(() => new Date(), []);
+  const prevKey = useMemo(() => getPeriodKey(new Date(now.getFullYear(), now.getMonth() - 1, 1)), [now]);
+  const currKey = useMemo(() => getPeriodKey(new Date(now.getFullYear(), now.getMonth(), 1)), [now]);
+  const nextKey = useMemo(() => getPeriodKey(new Date(now.getFullYear(), now.getMonth() + 1, 1)), [now]);
+
+  const [selectedPeriodKey, setSelectedPeriodKey] = useState<string>(currKey);
+  const [activeSubTab, setActiveSubTab] = useState<'card' | 'schedule' | 'requests'>('card');
+  const [scheduleMode, setScheduleMode] = useState<'personal' | 'ward'>('personal');
+  const [cardColorMode, setCardColorMode] = useState<'ClassicRetro' | 'AppTheme'>('ClassicRetro');
+  const [copiedSuccess, setCopiedSuccess] = useState(false);
+  const [expandedDate, setExpandedDate] = useState<string | null>(null);
+  const [isLicenseCardModalOpen, setIsLicenseCardModalOpen] = useState(false);
+
+  // Optional manual link if account name differs slightly from rota row name
+  const linkStorageKey = `w208_staff_row_link_${account.id}`;
+  const [linkedRowName, setLinkedRowName] = useState<string>(() => {
+    try {
+      return localStorage.getItem(linkStorageKey) || '';
+    } catch {
+      return '';
+    }
+  });
+
+  // Request Shift / Leave form state
+  const [requestMode, setRequestMode] = useState<'next_month' | 'current_month'>('next_month');
+  const [requestDates, setRequestDates] = useState<string[]>([]);
+  const [requestShiftType, setRequestShiftType] = useState<string>(ShiftType.RequestedOff);
+  const [requestNote, setRequestNote] = useState<string>('');
+  const [submittingRequest, setSubmittingRequest] = useState(false);
+  const [requestFeedback, setRequestFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const loadData = useCallback(async () => {
+    setError('');
+    setLoading(true);
+    try {
+      const client = requireDb();
+      const [rosterList, requestList] = await Promise.all([
+        run(client.from('w208_rosters').select('*').order('month', { ascending: false })),
+        run(client.from('w208_requests').select('*').order('created_at', { ascending: false }))
+      ]);
+      const normalizedRosters: PublishedRoster[] = Array.isArray(rosterList) ? rosterList : [];
+      setRosters(normalizedRosters);
+      setRequests(Array.isArray(requestList) ? requestList : []);
+    } catch (e: any) {
+      setError(e?.message || 'Unable to load published duty rota.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
+  const rostersByMonth = useMemo(() => {
+    const map: Record<string, PublishedRoster> = {};
+    for (const r of rosters) {
+      if (r?.month) map[r.month] = r;
+    }
+    return map;
+  }, [rosters]);
+
+  const activeRoster = rostersByMonth[selectedPeriodKey] || null;
+  const activePeriod = useMemo(() => parsePeriodKey(selectedPeriodKey), [selectedPeriodKey]);
+  const prevPeriod = useMemo(() => parsePeriodKey(prevKey), [prevKey]);
+  const currPeriod = useMemo(() => parsePeriodKey(currKey), [currKey]);
+  const nextPeriod = useMemo(() => parsePeriodKey(nextKey), [nextKey]);
+
+  const isPrevPublished = Boolean(rostersByMonth[prevKey]);
+  const isCurrPublished = Boolean(rostersByMonth[currKey]);
+  const isNextPublished = Boolean(rostersByMonth[nextKey]);
+
+  const extraArchiveMonths = useMemo(
+    () => rosters.filter(r => r.month !== prevKey && r.month !== currKey && r.month !== nextKey),
+    [rosters, prevKey, currKey, nextKey]
+  );
+
+  // Match signed-in staff account to their row across published rosters
+  const findMatchingRow = useCallback(
+    (rows: PublishedRow[] | undefined): PublishedRow | null => {
+      if (!Array.isArray(rows) || rows.length === 0) return null;
+
+      if (linkedRowName) {
+        const linked = rows.find(r => r.name === linkedRowName);
+        if (linked) return linked;
+      }
+
+      const accEmail = (account.email || '').trim().toLowerCase();
+      if (accEmail) {
+        const byEmail = rows.find(r => (r.email || '').trim().toLowerCase() === accEmail);
+        if (byEmail) return byEmail;
+      }
+
+      const accName = normalizeName(account.name);
+      if (accName) {
+        const exact = rows.find(r => normalizeName(r.name) === accName);
+        if (exact) return exact;
+
+        const partial = rows.find(r => {
+          const rn = normalizeName(r.name);
+          return rn && (rn.includes(accName) || accName.includes(rn));
+        });
+        if (partial) return partial;
+      }
+
+      return null;
+    },
+    [account.email, account.name, linkedRowName]
+  );
+
+  // Most recent matched profile row (falls back across any published month so profile bar stays populated)
+  const latestMatchedRow = useMemo(() => {
+    const fromActive = findMatchingRow(activeRoster?.rows);
+    if (fromActive) return fromActive;
+    for (const r of rosters) {
+      const m = findMatchingRow(r.rows);
+      if (m) return m;
+    }
+    return null;
+  }, [activeRoster, rosters, findMatchingRow]);
+
+  const activeStaffRow = useMemo(() => findMatchingRow(activeRoster?.rows), [activeRoster, findMatchingRow]);
+
+  // Synthesize StaffMember object for CardLayout & StaffLicenseCardModal
+  const staffProfile: StaffMember = useMemo(() => {
+    const row = activeStaffRow || latestMatchedRow;
+    const displayName = row?.name || account.name || 'Staff Member';
+    const isHa = Boolean(row?.isHa) || /^(?:\((?:HA|MSA)\)|HA|MSA)\b/i.test(displayName.trim());
+    const fallbackTitle = isHa ? 'Medical Service Aid' : row?.isSenior ? 'Senior Staff Nurse' : 'Staff Nurse';
+
+    return {
+      id: row?.id || account.id.slice(0, 9).toUpperCase(),
+      name: displayName,
+      email: row?.email || account.email || '',
+      jobTitle: row?.jobTitle || fallbackTitle,
+      phone: row?.phone || '',
+      licenseNumber: row?.licenseNumber || '',
+      licenseExpiry: row?.licenseExpiry || '',
+      joinDate: row?.joinDate || '',
+      photoUrl: row?.photoUrl || undefined,
+      licenseCardUrl: row?.licenseCardUrl || undefined,
+      isSenior: Boolean(row?.isSenior),
+      isMale: Boolean(row?.isMale),
+      isHa,
+      hasCaringHours: Boolean(row?.hasCaringHours),
+      isAuthorizedDutyApprover: Boolean(row?.isAuthorizedDutyApprover),
+      maxMorning: typeof row?.maxMorning === 'number' ? row.maxMorning : 8,
+      maxEvening: typeof row?.maxEvening === 'number' ? row.maxEvening : 8,
+      maxNight: typeof row?.maxNight === 'number' ? row.maxNight : 8,
+      maxOff: typeof row?.maxOff === 'number' ? row.maxOff : 8
+    };
+  }, [activeStaffRow, latestMatchedRow, account]);
+
+  const wardName = useMemo(() => {
+    const fromRow = activeStaffRow?.wardName || latestMatchedRow?.wardName || activeRoster?.rows?.[0]?.wardName;
+    return fromRow || '208 CCU';
+  }, [activeStaffRow, latestMatchedRow, activeRoster]);
+
+  const activeHolidays = useMemo(() => {
+    const fromRow = activeStaffRow?.holidays || activeRoster?.rows?.[0]?.holidays;
+    return Array.isArray(fromRow) ? fromRow : [];
+  }, [activeStaffRow, activeRoster]);
+
+  // Build RosterConfig & Assignment[] for active period so CardLayout renders natively
+  const activeConfig: RosterConfig = useMemo(
+    () => ({
+      year: activePeriod.year,
+      month: activePeriod.month,
+      wardName,
+      minMorning: 0,
+      minEvening: 0,
+      minNight: 0,
+      minMorningWeekend: 0,
+      minEveningWeekend: 0,
+      minNightWeekend: 0,
+      minMorningHoliday: 0,
+      minEveningHoliday: 0,
+      minNightHoliday: 0,
+      holidays: activeHolidays,
+      minSenior: 0,
+      maxMale: 0,
+      maxConsecutiveEvening: 2,
+      maxConsecutiveNight: 2,
+      maxConsecutiveDuty: 5,
+      offAfterNight: 2
+    }),
+    [activePeriod.year, activePeriod.month, wardName, activeHolidays]
+  );
+
+  const staffAssignments: Assignment[] = useMemo(() => {
+    if (!activeStaffRow?.days) return [];
+    const list: Assignment[] = [];
+    const monthNumStr = String(activePeriod.monthIdx + 1).padStart(2, '0');
+    for (let d = 1; d <= activePeriod.daysInMonth; d++) {
+      const dayKey = String(d).padStart(2, '0');
+      const code = activeStaffRow.days[dayKey];
+      if (code && code !== ShiftType.None) {
+        list.push({
+          staffId: staffProfile.id,
+          date: `${activePeriod.year}-${monthNumStr}-${dayKey}`,
+          shift: code as ShiftType
+        });
+      }
+    }
+    return list;
+  }, [activeStaffRow, activePeriod, staffProfile.id]);
+
+  // Calendar grid cells for CardLayout
+  const gridCellsTemplate = useMemo(() => {
+    const paddingBefore = Array.from({ length: activePeriod.startDayOfWeek }, () => ({
+      isPadding: true,
+      dayNum: null as number | null,
+      dateStr: null as string | null
+    }));
+
+    const monthNumStr = String(activePeriod.monthIdx + 1).padStart(2, '0');
+    const dayCells = Array.from({ length: activePeriod.daysInMonth }, (_, i) => {
+      const d = i + 1;
+      const dateStr = `${activePeriod.year}-${monthNumStr}-${String(d).padStart(2, '0')}`;
+      return {
+        isPadding: false,
+        dayNum: d,
+        dateStr
+      };
+    });
+
+    const totalCells = paddingBefore.length + dayCells.length;
+    const remainingCells = (7 - (totalCells % 7)) % 7;
+    const paddingAfter = Array.from({ length: remainingCells }, () => ({
+      isPadding: true,
+      dayNum: null as number | null,
+      dateStr: null as string | null
+    }));
+
+    return [...paddingBefore, ...dayCells, ...paddingAfter];
+  }, [activePeriod]);
+
+  // Monthly Duty Summary counts
+  const stats = useMemo(() => {
+    let morning = 0;
+    let evening = 0;
+    let night = 0;
+    let off = 0;
+    let leave = 0;
+    let holiday = 0;
+    let onCall = 0;
+
+    staffAssignments.forEach(a => {
+      if ([ShiftType.Morning, ShiftType.MorningSpecial, ShiftType.RequestedMorning].includes(a.shift)) {
+        morning++;
+      } else if ([ShiftType.Evening, ShiftType.RequestedEvening].includes(a.shift)) {
+        evening++;
+      } else if ([ShiftType.Night, ShiftType.RequestedNight].includes(a.shift)) {
+        night++;
+      } else if ([ShiftType.MorningOnCall, ShiftType.EveningOnCall, ShiftType.NightOnCall].includes(a.shift)) {
+        onCall++;
+      } else if ([ShiftType.Off, ShiftType.RequestedOff].includes(a.shift)) {
+        off++;
+      } else if ([ShiftType.Leave, ShiftType.OtherLeave, ShiftType.CompensationLeave].includes(a.shift)) {
+        leave++;
+      } else if (a.shift === ShiftType.PublicHoliday) {
+        holiday++;
+      }
+    });
+
+    return { morning, evening, night, off, leave, holiday, onCall, totalWorkShifts: morning + evening + night };
+  }, [staffAssignments]);
+
+  // Print My Duty Card
+  const handlePrintCard = () => {
+    window.print();
+  };
+
+  // Copy Schedule Summary
+  const handleCopySchedule = () => {
+    let summary = `DUTY SCHEDULE CARD - ${staffProfile.name} (${staffProfile.id})\n`;
+    summary += `Ward: ${wardName} | Period: ${activePeriod.month} ${activePeriod.year}\n`;
+    summary += `--------------------------------------------------\n`;
+
+    const monthNumStr = String(activePeriod.monthIdx + 1).padStart(2, '0');
+    for (let day = 1; day <= activePeriod.daysInMonth; day++) {
+      const dayKey = String(day).padStart(2, '0');
+      const dateStr = `${activePeriod.year}-${monthNumStr}-${dayKey}`;
+      const assignment = staffAssignments.find(a => a.date === dateStr);
+      const shiftCode = assignment ? assignment.shift : ShiftType.None;
+      const dayOfWeek = new Date(activePeriod.year, activePeriod.monthIdx, day).toLocaleDateString('en-US', { weekday: 'short' });
+      summary += `${activePeriod.month.substring(0, 3)} ${dayKey} (${dayOfWeek}): ${shiftCode}\n`;
+    }
+
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(summary).catch(() => {});
+    }
+    setCopiedSuccess(true);
+    setTimeout(() => setCopiedSuccess(false), 3000);
+  };
+
+  // Export to Calendar (.ics)
+  const handleDownloadICS = () => {
+    let icsContent =
+      'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//AI Staff Rota Manager//Duty Card//EN\r\nCALSCALE:GREGORIAN\r\nMETHOD:PUBLISH\r\n';
+
+    staffAssignments.forEach(a => {
+      if (!a.shift || a.shift === ShiftType.None || a.shift === ShiftType.Off || a.shift === ShiftType.RequestedOff) return;
+
+      const [yearStr, mStr, dStr] = a.date.split('-');
+      let startTime = '070000';
+      let endTime = '150000';
+      let endYear = yearStr;
+      let endMonth = mStr;
+      let endDay = dStr;
+      let shiftTitle = 'Morning Shift';
+
+      if ([ShiftType.Evening, ShiftType.EveningOnCall, ShiftType.RequestedEvening].includes(a.shift)) {
+        startTime = '150000';
+        endTime = '230000';
+        shiftTitle = 'Evening Shift';
+      } else if ([ShiftType.Night, ShiftType.NightOnCall, ShiftType.RequestedNight].includes(a.shift)) {
+        startTime = '230000';
+        endTime = '070000';
+        const nextDay = addOneDay(Number(yearStr), Number(mStr) - 1, Number(dStr));
+        endYear = nextDay.y;
+        endMonth = nextDay.m;
+        endDay = nextDay.d;
+        shiftTitle = 'Night Shift';
+      } else if ([ShiftType.Leave, ShiftType.OtherLeave, ShiftType.CompensationLeave].includes(a.shift)) {
+        shiftTitle = 'Approved Leave';
+      } else if (a.shift === ShiftType.PublicHoliday) {
+        shiftTitle = 'Public Holiday';
+      }
+
+      const dtStart = `${yearStr}${mStr}${dStr}T${startTime}`;
+      const dtEnd = `${endYear}${endMonth}${endDay}T${endTime}`;
+
+      icsContent += 'BEGIN:VEVENT\r\n';
+      icsContent += `SUMMARY:Hospital Shift (${a.shift}) - ${shiftTitle}\r\n`;
+      icsContent += `DTSTART:${dtStart}\r\n`;
+      icsContent += `DTEND:${dtEnd}\r\n`;
+      icsContent += `DESCRIPTION:Ward ${wardName} Duty Shift Assignment for ${staffProfile.name}\r\n`;
+      icsContent += `LOCATION:Ward ${wardName}\r\n`;
+      icsContent += 'STATUS:CONFIRMED\r\n';
+      icsContent += 'END:VEVENT\r\n';
+    });
+
+    icsContent += 'END:VCALENDAR\r\n';
+
+    const blob = new Blob([icsContent], { type: 'text/calendar;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', `${staffProfile.name.replace(/\s+/g, '_')}_duty_schedule_${activePeriod.month}_${activePeriod.year}.ics`);
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  // Save manual rota row link
+  const handleSelectLinkedRow = (rowName: string) => {
+    setLinkedRowName(rowName);
+    try {
+      if (rowName) {
+        localStorage.setItem(linkStorageKey, rowName);
+      } else {
+        localStorage.removeItem(linkStorageKey);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  // Request submission target month
+  const requestTargetPeriod = requestMode === 'next_month' ? nextPeriod : currPeriod;
+  const requestTargetPrefix = `${requestTargetPeriod.year}-${String(requestTargetPeriod.monthIdx + 1).padStart(2, '0')}-`;
+
+  const handleSubmitRequests = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRequestFeedback(null);
+
+    if (requestDates.length === 0) {
+      setRequestFeedback({ type: 'error', text: 'Please select at least one date on the calendar below.' });
+      return;
+    }
+
+    const shiftLabels: Record<string, string> = {
+      [ShiftType.RequestedOff]: 'Requested Off (RW)',
+      [ShiftType.RequestedMorning]: 'Requested Morning (R1)',
+      [ShiftType.RequestedEvening]: 'Requested Evening (R2)',
+      [ShiftType.RequestedNight]: 'Requested Night (R3)',
+      [ShiftType.Leave]: 'Approved Leave (L)',
+      SWAP: 'Duty Exchange / Shift Swap'
+    };
+
+    const label = shiftLabels[requestShiftType] || requestShiftType;
+    const cleanNote = requestNote.trim();
+    const requestText = (cleanNote ? `${label} — ${cleanNote}` : label).slice(0, 400);
+
+    setSubmittingRequest(true);
+    try {
+      const client = requireDb();
+      const sortedDates = [...requestDates].sort();
+      const payload = sortedDates.map(duty_date => ({
+        duty_date,
+        request: requestText
+      }));
+      await run(client.from('w208_requests').insert(payload));
+      setRequestDates([]);
+      setRequestNote('');
+      setRequestFeedback({
+        type: 'success',
+        text: `Submitted ${sortedDates.length} request${sortedDates.length > 1 ? 's' : ''} (${label}) to the Ward Supervisor for review.`
+      });
+      await loadData();
+    } catch (err: any) {
+      setRequestFeedback({
+        type: 'error',
+        text: err?.message || 'Unable to submit request. Please try again.'
+      });
+    } finally {
+      setSubmittingRequest(false);
+    }
+  };
+
+  const initials = useMemo(() => {
+    const clean = (staffProfile.name || 'ST').trim();
+    return clean.slice(0, 2).toUpperCase();
+  }, [staffProfile.name]);
+
+  const activeStatusBadge = useMemo(() => {
+    if (selectedPeriodKey === currKey) {
+      return {
+        label: 'Current Active Month',
+        cls: 'bg-slate-100 text-slate-700 border-slate-200'
+      };
+    }
+    if (selectedPeriodKey === nextKey) {
+      return {
+        label: 'Next Month Duty',
+        cls: 'bg-amber-100 text-amber-900 border-amber-300'
+      };
+    }
+    if (selectedPeriodKey === prevKey) {
+      return {
+        label: 'Previous Month Archive',
+        cls: 'bg-slate-100 text-slate-600 border-slate-200'
+      };
+    }
+    return {
+      label: 'Published Rota Archive',
+      cls: 'bg-slate-100 text-slate-600 border-slate-200'
+    };
+  }, [selectedPeriodKey, currKey, nextKey, prevKey]);
+
+  const showUnlinkedHint = Boolean(activeRoster && !activeStaffRow && activeRoster.rows.length > 0);
+
+  return (
+    <div className="min-h-screen bg-[#f8fafc] text-slate-900 print:bg-white">
+      {/* Dedicated print stylesheet so clicking PRINT MY DUTY CARD outputs a crisp centered card */}
+      <style
+        dangerouslySetInnerHTML={{
+          __html: `
+            @media print {
+              @page { size: portrait !important; margin: 15mm !important; }
+              .staff-dashboard-screen { display: none !important; }
+              .staff-dashboard-print-card {
+                display: flex !important;
+                align-items: center !important;
+                justify-content: center !important;
+                width: 100% !important;
+                min-height: 85vh !important;
+              }
+            }
+          `
+        }}
+      />
+
+      {/* Print-only Personal Duty Card container */}
+      <div className="hidden staff-dashboard-print-card">
+        <div className="transform scale-150">
+          <CardLayout
+            member={staffProfile}
+            config={activeConfig}
+            rosterTitle={wardName}
+            footerText={`Done By ${wardName}`}
+            colorMode={cardColorMode}
+            appTheme="Professional"
+            gridCells={gridCellsTemplate}
+            assignments={staffAssignments}
+            isPrint={true}
+          />
+        </div>
+      </div>
+
+      {/* Interactive Staff Dashboard Screen View */}
+      <main className="staff-dashboard-screen max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 space-y-5">
+        {/* Subtle Slim Account Utility Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs no-print">
+          <div className="flex items-center gap-2 text-slate-500 font-semibold">
+            <span className="inline-flex items-center gap-1.5 text-slate-700 font-bold">
+              <ShieldCheck size={14} className="text-indigo-600" />
+              {wardName} · Staff Portal
+            </span>
+            {loading && <span className="text-slate-400 font-medium">Syncing…</span>}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Password />
+            <button
+              type="button"
+              onClick={() => void loadData()}
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+              Refresh
+            </button>
+            <button
+              type="button"
+              onClick={logout}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold transition cursor-pointer"
+            >
+              <LogOut size={13} />
+              Sign out
+            </button>
+          </div>
+        </div>
+
+        {error && (
+          <div
+            role="alert"
+            className="p-4 bg-rose-50 border border-rose-200 text-rose-700 rounded-2xl text-xs font-semibold flex items-center gap-2.5 no-print"
+          >
+            <AlertCircle size={16} className="shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        {/* Header Profile Bar (Matches reference dark navy rounded banner) */}
+        <header className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-6 rounded-3xl shadow-xl flex flex-col md:flex-row justify-between items-start md:items-center gap-5 border border-indigo-800/40">
+          <div className="flex items-center gap-4 min-w-0">
+            <div className="relative shrink-0">
+              {staffProfile.photoUrl ? (
+                <img
+                  src={staffProfile.photoUrl}
+                  alt={staffProfile.name}
+                  className="w-16 h-16 rounded-2xl object-cover shadow-lg border-2 border-indigo-400/50"
+                />
+              ) : (
+                <div className="w-16 h-16 bg-gradient-to-br from-indigo-500 to-purple-600 rounded-2xl flex items-center justify-center text-white font-black text-xl shadow-lg border border-white/20">
+                  {initials}
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-1.5 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-xl font-black text-white tracking-tight">{staffProfile.name}</h1>
+                {staffProfile.jobTitle && (
+                  <span className="px-2.5 py-0.5 bg-indigo-500/30 text-indigo-200 border border-indigo-400/30 rounded-full text-[11px] font-bold">
+                    {staffProfile.jobTitle}
+                  </span>
+                )}
+                <span className="px-2.5 py-0.5 bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 rounded-full text-[10px] font-black uppercase flex items-center gap-1">
+                  <CheckCircle2 size={10} /> Privileged Access
+                </span>
+                {staffProfile.isAuthorizedDutyApprover && (
+                  <span className="px-2.5 py-0.5 bg-amber-500/20 text-amber-300 border border-amber-400/40 rounded-full text-[10px] font-black uppercase flex items-center gap-1">
+                    <ShieldCheck size={10} className="text-amber-400" /> WS Authorised Duty Approver
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300 font-medium">
+                <span>
+                  ID: <strong className="text-white font-mono">{staffProfile.id}</strong>
+                </span>
+                <span>•</span>
+                <span>
+                  Ward: <strong className="text-amber-300">{wardName}</strong>
+                </span>
+                {staffProfile.email && (
+                  <>
+                    <span>•</span>
+                    <span>
+                      Email: <strong className="text-slate-200">{staffProfile.email}</strong>
+                    </span>
+                  </>
+                )}
+                {staffProfile.phone && (
+                  <>
+                    <span>•</span>
+                    <span>
+                      Phone: <strong className="text-slate-200">{staffProfile.phone}</strong>
+                    </span>
+                  </>
+                )}
+                {staffProfile.licenseNumber && (
+                  <>
+                    <span>•</span>
+                    <span>
+                      License: <strong className="text-indigo-200 font-mono">{staffProfile.licenseNumber}</strong>
+                    </span>
+                  </>
+                )}
+                {staffProfile.licenseExpiry && (
+                  <>
+                    <span>•</span>
+                    <span>
+                      Expires: <strong className="text-emerald-300 font-mono">{staffProfile.licenseExpiry}</strong>
+                    </span>
+                  </>
+                )}
+                {staffProfile.joinDate && (
+                  <>
+                    <span>•</span>
+                    <span>
+                      Joined Service: <strong className="text-teal-200 font-mono">{staffProfile.joinDate}</strong>
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 w-full md:w-auto justify-end shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsLicenseCardModalOpen(true)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-black transition flex items-center gap-1.5 border shadow-md uppercase tracking-wider cursor-pointer whitespace-nowrap ${
+                staffProfile.licenseCardUrl
+                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-400/50 shadow-emerald-950/40 ring-2 ring-emerald-400/20'
+                  : 'bg-indigo-900/80 hover:bg-indigo-800 text-indigo-100 border-indigo-700/60'
+              }`}
+              title="View official verified License Card details"
+            >
+              <CreditCard size={14} className={staffProfile.licenseCardUrl ? 'text-emerald-200' : 'text-indigo-300'} />
+              <span>{staffProfile.licenseCardUrl ? 'Official License Card' : 'License Card'}</span>
+              {staffProfile.licenseCardUrl ? (
+                <span className="px-1.5 py-0.5 bg-emerald-300 text-emerald-950 text-[9px] font-black rounded-md leading-none">
+                  VIEW
+                </span>
+              ) : (
+                <span className="text-[10px] text-slate-400 font-normal lowercase">(info)</span>
+              )}
+            </button>
+          </div>
+        </header>
+
+        {/* Duty Rota Viewing Period Bar */}
+        <section className="p-4 bg-white rounded-3xl border border-slate-200 shadow-sm flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 no-print">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 bg-indigo-50 text-indigo-600 rounded-2xl border border-indigo-100 shrink-0">
+              <CalendarIcon size={20} />
+            </div>
+            <div>
+              <span className="text-[10px] font-black uppercase text-indigo-600 tracking-wider block">
+                Duty Rota Viewing Period
+              </span>
+              <h2 className="text-sm font-black text-slate-800 flex flex-wrap items-center gap-2">
+                <span>
+                  {activePeriod.month} {activePeriod.year}
+                </span>
+                <span
+                  className={`px-2 py-0.5 border rounded-full text-[10px] font-extrabold uppercase inline-flex items-center gap-1 ${activeStatusBadge.cls}`}
+                >
+                  {selectedPeriodKey === nextKey && <Sparkles size={10} className="text-amber-600" />}
+                  {activeStatusBadge.label}
+                </span>
+              </h2>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto justify-start lg:justify-end">
+            {/* Previous Month Button (shown when published) */}
+            {isPrevPublished && (
+              <button
+                type="button"
+                onClick={() => setSelectedPeriodKey(prevKey)}
+                className={`px-3.5 py-2 rounded-2xl text-xs font-black uppercase transition-all border flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                  selectedPeriodKey === prevKey
+                    ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
+                    : 'bg-slate-50 text-slate-600 hover:bg-slate-100 border-slate-200'
+                }`}
+              >
+                <Clock size={13} />
+                {prevPeriod.month} {prevPeriod.year}
+              </button>
+            )}
+
+            {/* Current Active Month Button */}
+            <button
+              type="button"
+              onClick={() => setSelectedPeriodKey(currKey)}
+              className={`px-4 py-2 rounded-2xl text-xs font-black uppercase transition-all border flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                selectedPeriodKey === currKey
+                  ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
+                  : 'bg-slate-50 text-slate-700 hover:bg-slate-100 border-slate-200'
+              }`}
+            >
+              <Clock size={14} />
+              <span>
+                {currPeriod.month} {currPeriod.year}
+              </span>
+              {!isCurrPublished && (
+                <span className="px-1.5 py-0.5 bg-amber-200 text-amber-900 text-[9px] font-extrabold rounded-md uppercase">
+                  Pending
+                </span>
+              )}
+            </button>
+
+            {/* Next Month Button */}
+            <button
+              type="button"
+              onClick={() => setSelectedPeriodKey(nextKey)}
+              className={`px-4 py-2 rounded-2xl text-xs font-black uppercase transition-all border flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                selectedPeriodKey === nextKey
+                  ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                  : 'bg-indigo-50 text-indigo-900 hover:bg-indigo-100 border-indigo-200'
+              }`}
+            >
+              <Sparkles size={14} className={selectedPeriodKey === nextKey ? 'text-amber-300' : 'text-amber-500'} />
+              <span>
+                {nextPeriod.month} {nextPeriod.year}
+              </span>
+              {isNextPublished ? (
+                <span className="px-1.5 py-0.5 bg-emerald-500 text-white text-[9px] font-extrabold rounded-md uppercase">
+                  Released
+                </span>
+              ) : (
+                <span className="px-1.5 py-0.5 bg-amber-200 text-amber-900 text-[9px] font-extrabold rounded-md uppercase">
+                  Pending Release
+                </span>
+              )}
+            </button>
+
+            {/* Optional archive selector if older published months exist */}
+            {extraArchiveMonths.length > 0 && (
+              <select
+                value={extraArchiveMonths.some(m => m.month === selectedPeriodKey) ? selectedPeriodKey : ''}
+                onChange={e => {
+                  if (e.target.value) setSelectedPeriodKey(e.target.value);
+                }}
+                className="px-3 py-2 rounded-2xl text-xs font-bold bg-slate-50 border border-slate-200 text-slate-700 outline-none cursor-pointer"
+                aria-label="Archive published rotas"
+              >
+                <option value="">Archive…</option>
+                {extraArchiveMonths.map(r => {
+                  const p = parsePeriodKey(r.month);
+                  return (
+                    <option key={r.month} value={r.month}>
+                      {p.month} {p.year}
+                    </option>
+                  );
+                })}
+              </select>
+            )}
+          </div>
+        </section>
+
+        {/* Notice when selected month is not yet released */}
+        {!loading && !activeRoster && (
+          <div className="bg-amber-50 border border-amber-200 p-5 rounded-3xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-amber-950 no-print">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 bg-amber-500 text-white rounded-2xl shrink-0">
+                <Lock size={18} />
+              </div>
+              <div>
+                <h3 className="text-sm font-black text-amber-950">
+                  {activePeriod.month} {activePeriod.year} Duty Rota Not Released Yet
+                </h3>
+                <p className="text-xs text-amber-900/90 mt-0.5 leading-relaxed">
+                  Your Ward Supervisor has not released the {activePeriod.month} {activePeriod.year} duty rota to staff yet. You can still submit your advance shift &amp; off-day preferences under the <strong>Request Shift / Leave</strong> tab.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('requests')}
+              className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-black uppercase tracking-wider shrink-0 transition cursor-pointer"
+            >
+              Request Shift / Leave
+            </button>
+          </div>
+        )}
+
+        {/* Helpful 1-click Profile Linker if account name doesn't match a published rota row */}
+        {showUnlinkedHint && (
+          <div className="bg-indigo-50 border border-indigo-200 p-4 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-indigo-950 no-print">
+            <div className="flex items-center gap-2.5">
+              <AlertCircle size={16} className="text-indigo-600 shrink-0" />
+              <span>
+                We couldn&apos;t automatically match <strong>{account.name}</strong> to a row in the {activePeriod.month} rota. Select your name on the rota to display your personal duty card:
+              </span>
+            </div>
+            <select
+              value={linkedRowName}
+              onChange={e => handleSelectLinkedRow(e.target.value)}
+              className="px-3 py-2 bg-white border border-indigo-300 rounded-xl text-xs font-bold text-slate-800 outline-none shrink-0"
+            >
+              <option value="">-- Select your rota name --</option>
+              {activeRoster?.rows.map(r => (
+                <option key={r.name} value={r.name}>
+                  {r.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {/* Navigation Sub-Tabs (Matches exact 3-tab row in screenshot) */}
+        <nav className="flex gap-2 border-b border-slate-200 pb-3 overflow-x-auto no-print">
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('card')}
+            className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs font-black uppercase transition-all cursor-pointer whitespace-nowrap ${
+              activeSubTab === 'card'
+                ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
+                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
+            }`}
+          >
+            <CalendarIcon size={15} />
+            My Duty Card
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('schedule')}
+            className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs font-black uppercase transition-all cursor-pointer whitespace-nowrap ${
+              activeSubTab === 'schedule'
+                ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
+                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
+            }`}
+          >
+            <FileText size={15} />
+            Monthly Schedule List
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('requests')}
+            className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs font-black uppercase transition-all cursor-pointer whitespace-nowrap ${
+              activeSubTab === 'requests'
+                ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
+                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
+            }`}
+          >
+            <Send size={15} />
+            Request Shift / Leave
+          </button>
+        </nav>
+
+        {/* SUB-TAB 1: MY DUTY CARD */}
+        {activeSubTab === 'card' && (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            {/* Left 2 Columns: Personal Duty Calendar Card */}
+            <div className="lg:col-span-2 bg-slate-900/5 p-6 sm:p-8 rounded-3xl border border-slate-200 flex flex-col items-center justify-center space-y-6">
+              <div className="flex flex-col sm:flex-row justify-between items-center w-full max-w-md gap-3">
+                <div className="text-center sm:text-left">
+                  <h3 className="font-black text-slate-800 text-sm uppercase tracking-wider">
+                    Personal Duty Calendar Card
+                  </h3>
+                  <p className="text-xs text-slate-500 font-medium">
+                    Valid for {activePeriod.month} {activePeriod.year}
+                  </p>
+                </div>
+
+                <select
+                  value={cardColorMode}
+                  onChange={e => setCardColorMode(e.target.value as 'ClassicRetro' | 'AppTheme')}
+                  className="px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-700 outline-none shadow-2xs cursor-pointer"
+                  aria-label="Duty card color theme"
+                >
+                  <option value="ClassicRetro">Retro High-Contrast</option>
+                  <option value="AppTheme">Current App Theme</option>
+                </select>
+              </div>
+
+              {/* High-Fidelity Calendar Card */}
+              <div className="transform scale-110 sm:scale-125 my-6">
+                <CardLayout
+                  member={staffProfile}
+                  config={activeConfig}
+                  rosterTitle={wardName}
+                  footerText={`Done By ${wardName}`}
+                  colorMode={cardColorMode}
+                  appTheme="Professional"
+                  gridCells={gridCellsTemplate}
+                  assignments={staffAssignments}
+                />
+              </div>
+
+              {/* Primary Card Action Buttons */}
+              <div className="flex flex-wrap justify-center gap-3 w-full max-w-md pt-4 border-t border-slate-200/80">
+                <button
+                  type="button"
+                  onClick={handlePrintCard}
+                  className="flex items-center gap-2 px-4 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-black shadow-md transition uppercase cursor-pointer whitespace-nowrap"
+                >
+                  <Printer size={15} />
+                  Print My Duty Card
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleDownloadICS}
+                  className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black shadow-md transition uppercase cursor-pointer whitespace-nowrap"
+                >
+                  <Download size={15} />
+                  Export to Calendar (.ics)
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleCopySchedule}
+                  className="flex items-center gap-2 px-4 py-2.5 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-black shadow-md transition uppercase cursor-pointer whitespace-nowrap"
+                >
+                  <Copy size={15} />
+                  {copiedSuccess ? 'Schedule Copied!' : 'Copy Summary'}
+                </button>
+              </div>
+            </div>
+
+            {/* Right Column: Monthly Duty Summary & Staff Privilege Features */}
+            <div className="space-y-6">
+              <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-4">
+                <h3 className="font-bold text-xs uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                  <Clock size={14} className="text-indigo-600" />
+                  Monthly Duty Summary ({activePeriod.month})
+                </h3>
+
+                <div className="grid grid-cols-2 gap-3 tabular-nums">
+                  <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl">
+                    <span className="text-[10px] font-black uppercase text-slate-400 block">Morning Shifts</span>
+                    <span className="text-xl font-black text-slate-800 block mt-0.5">{stats.morning}</span>
+                    <span className="text-[10px] text-slate-500 block mt-0.5">Max: {staffProfile.maxMorning}</span>
+                  </div>
+
+                  <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-2xl">
+                    <span className="text-[10px] font-black uppercase text-blue-600 block">Evening Shifts</span>
+                    <span className="text-xl font-black text-blue-900 block mt-0.5">{stats.evening}</span>
+                    <span className="text-[10px] text-blue-600 block mt-0.5">Max: {staffProfile.maxEvening}</span>
+                  </div>
+
+                  <div className="p-3.5 bg-slate-100 border border-slate-300 rounded-2xl">
+                    <span className="text-[10px] font-black uppercase text-slate-600 block">Night Shifts</span>
+                    <span className="text-xl font-black text-slate-900 block mt-0.5">{stats.night}</span>
+                    <span className="text-[10px] text-slate-500 block mt-0.5">Max: {staffProfile.maxNight}</span>
+                  </div>
+
+                  <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-2xl">
+                    <span className="text-[10px] font-black uppercase text-emerald-700 block">Off Days</span>
+                    <span className="text-xl font-black text-emerald-900 block mt-0.5">{stats.off}</span>
+                    <span className="text-[10px] text-emerald-600 block mt-0.5">
+                      Target: {staffProfile.maxOff || 8}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-indigo-50/60 p-6 rounded-3xl border border-indigo-100 text-indigo-950 space-y-3">
+                <div className="flex items-center gap-2 font-black text-xs uppercase text-indigo-900">
+                  <Sparkles size={16} className="text-amber-500" />
+                  Staff Privilege Features
+                </div>
+                <ul className="text-xs text-indigo-900/80 space-y-2.5 leading-relaxed list-disc list-inside">
+                  <li>
+                    Export your shifts as an <strong>.ics calendar file</strong> and import directly into Google
+                    Calendar, Outlook, or Apple Calendar.
+                  </li>
+                  <li>
+                    Submit <strong>Shift &amp; Off Requests</strong> for upcoming dates directly from the Request tab.
+                  </li>
+                  <li>Check who is scheduled on duty alongside you for any day of the month.</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* SUB-TAB 2: MONTHLY SCHEDULE LIST */}
+        {activeSubTab === 'schedule' && (
+          <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-5">
+            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
+              <div>
+                <h3 className="text-base font-black text-slate-800">
+                  Monthly Duty Schedule List ({activePeriod.month} {activePeriod.year})
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {scheduleMode === 'personal'
+                    ? `Day-by-day shift breakdown for ${staffProfile.name}`
+                    : `Full published ward rota for ${wardName}`}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex bg-slate-100 p-1 rounded-xl border border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => setScheduleMode('personal')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                      scheduleMode === 'personal'
+                        ? 'bg-white text-indigo-700 shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <ListChecks size={14} />
+                    My Schedule
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setScheduleMode('ward')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                      scheduleMode === 'ward'
+                        ? 'bg-white text-indigo-700 shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Table2 size={14} />
+                    Full Ward Rota
+                  </button>
+                </div>
+
+                <div className="text-xs font-bold text-slate-600 bg-slate-100 px-3 py-1.5 rounded-xl tabular-nums">
+                  Duty Shifts: <strong>{stats.totalWorkShifts}</strong> · Off Days: <strong>{stats.off}</strong>
+                </div>
+              </div>
+            </div>
+
+            {scheduleMode === 'personal' ? (
+              <div className="overflow-x-auto border border-slate-200 rounded-2xl">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 text-slate-500 font-black uppercase text-[10px] border-b border-slate-200">
+                    <tr>
+                      <th className="py-3 px-4">Date</th>
+                      <th className="py-3 px-4">Day</th>
+                      <th className="py-3 px-4">Assigned Shift</th>
+                      <th className="py-3 px-4">Timing &amp; Hours</th>
+                      <th className="py-3 px-4">Co-Workers On Duty</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {Array.from({ length: activePeriod.daysInMonth }, (_, i) => {
+                      const day = i + 1;
+                      const dayKey = String(day).padStart(2, '0');
+                      const monthNumStr = String(activePeriod.monthIdx + 1).padStart(2, '0');
+                      const dateStr = `${activePeriod.year}-${monthNumStr}-${dayKey}`;
+                      const dayOfWeek = new Date(activePeriod.year, activePeriod.monthIdx, day).toLocaleDateString(
+                        'en-US',
+                        { weekday: 'short' }
+                      );
+                      const isWeekend = dayOfWeek === 'Fri' || dayOfWeek === 'Sat';
+                      const isHoliday = activeHolidays.includes(dateStr);
+
+                      const shiftCode = activeStaffRow?.days?.[dayKey] || ShiftType.None;
+                      const sameShiftCoWorkers =
+                        shiftCode && shiftCode !== ShiftType.None && shiftCode !== ShiftType.Off && activeRoster
+                          ? activeRoster.rows.filter(
+                              r => r.name !== activeStaffRow?.name && r.days?.[dayKey] === shiftCode
+                            )
+                          : [];
+
+                      const isExpanded = expandedDate === dateStr;
+
+                      return (
+                        <tr
+                          key={dateStr}
+                          className={`hover:bg-slate-50/80 transition-colors ${
+                            isHoliday ? 'bg-rose-50/30' : isWeekend ? 'bg-amber-50/25' : ''
+                          }`}
+                        >
+                          <td className="py-3 px-4 font-bold text-slate-800 tabular-nums whitespace-nowrap">
+                            {activePeriod.month.substring(0, 3)} {dayKey}, {activePeriod.year}
+                          </td>
+                          <td className="py-3 px-4 font-extrabold uppercase text-[11px] text-slate-500 whitespace-nowrap">
+                            <span className={isWeekend ? 'text-amber-600' : ''}>{dayOfWeek}</span>
+                            {isHoliday && (
+                              <span className="ml-1.5 px-1.5 py-0.5 bg-rose-100 text-rose-700 rounded text-[9px]">
+                                Holiday
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3 px-4">
+                            <span
+                              className={`px-2.5 py-1 rounded-lg text-xs font-black font-mono inline-block ${
+                                [ShiftType.Morning, ShiftType.MorningSpecial, ShiftType.RequestedMorning].includes(
+                                  shiftCode as ShiftType
+                                )
+                                  ? 'bg-sky-100 text-sky-900 border border-sky-200'
+                                  : [ShiftType.Evening, ShiftType.RequestedEvening].includes(shiftCode as ShiftType)
+                                  ? 'bg-amber-100 text-amber-900 border border-amber-200'
+                                  : [ShiftType.Night, ShiftType.RequestedNight].includes(shiftCode as ShiftType)
+                                  ? 'bg-slate-800 text-white'
+                                  : [ShiftType.Off, ShiftType.RequestedOff].includes(shiftCode as ShiftType)
+                                  ? 'bg-slate-100 text-slate-600 border border-slate-200'
+                                  : [ShiftType.Leave, ShiftType.OtherLeave, ShiftType.CompensationLeave].includes(
+                                      shiftCode as ShiftType
+                                    )
+                                  ? 'bg-rose-100 text-rose-800 border border-rose-200'
+                                  : 'bg-slate-100 text-slate-500'
+                              }`}
+                            >
+                              {shiftCode === ShiftType.None ? '—' : shiftCode}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-slate-600 font-semibold whitespace-nowrap">
+                            {getShiftTimeLabel(shiftCode)}
+                          </td>
+                          <td className="py-3 px-4">
+                            {shiftCode &&
+                            shiftCode !== ShiftType.None &&
+                            shiftCode !== ShiftType.Off &&
+                            shiftCode !== ShiftType.RequestedOff ? (
+                              <div className="space-y-1">
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedDate(isExpanded ? null : dateStr)}
+                                  className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Users size={12} />
+                                  {sameShiftCoWorkers.length} Co-worker{sameShiftCoWorkers.length === 1 ? '' : 's'} on
+                                  Shift
+                                </button>
+
+                                {isExpanded && (
+                                  <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200 text-[11px] space-y-1 mt-1 max-w-xs">
+                                    {sameShiftCoWorkers.length === 0 ? (
+                                      <span className="text-slate-400">No other staff assigned to this shift.</span>
+                                    ) : (
+                                      sameShiftCoWorkers.map(cw => (
+                                        <div
+                                          key={cw.name}
+                                          className="flex justify-between items-center gap-3 text-slate-700 font-medium"
+                                        >
+                                          <span className="truncate">{cw.name}</span>
+                                          <span className="text-[9px] text-slate-400 font-mono shrink-0">
+                                            {cw.isSenior ? 'Senior' : cw.isHa ? 'MSA' : 'Staff'}
+                                          </span>
+                                        </div>
+                                      ))
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-slate-300 text-[11px]">-</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            ) : activeRoster ? (
+              <div className="space-y-3">
+                <div className="overflow-auto max-h-[70vh] border border-slate-200 rounded-2xl">
+                  <table className="shift-grid-table text-xs border-collapse w-full">
+                    <thead>
+                      <tr>
+                        <th className="sticky top-0 left-0 z-20 bg-slate-100 text-slate-800 text-left p-2.5 border-b border-slate-300 min-w-[160px]">
+                          Staff
+                        </th>
+                        {Array.from({ length: activePeriod.daysInMonth }, (_, i) => (
+                          <th
+                            key={i}
+                            className="sticky top-0 z-10 bg-slate-100 text-slate-800 p-2 text-center tabular-nums border-b border-l border-slate-200 min-w-[30px]"
+                          >
+                            {i + 1}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {activeRoster.rows.map((row, idx) => {
+                        const isSelf = activeStaffRow?.name === row.name;
+                        return (
+                          <tr key={idx} className={`border-t border-slate-200 ${isSelf ? 'ring-1 ring-inset ring-indigo-400' : ''}`}>
+                            <th
+                              className={`sticky left-0 z-10 text-left whitespace-nowrap p-2 font-semibold border-r border-slate-200 ${
+                                isSelf ? 'bg-indigo-50 text-indigo-950 font-black' : 'bg-white text-slate-900'
+                              }`}
+                            >
+                              {row.name}
+                              {isSelf && (
+                                <span className="ml-1.5 text-[9px] font-black uppercase bg-indigo-600 text-white px-1.5 py-0.5 rounded">
+                                  You
+                                </span>
+                              )}
+                            </th>
+                            {Array.from({ length: activePeriod.daysInMonth }, (_, j) => {
+                              const code = row.days?.[String(j + 1).padStart(2, '0')] || '';
+                              const softTint =
+                                code === '1' || code === '1S' || code === 'R1'
+                                  ? 'bg-sky-50 text-sky-950'
+                                  : code === '2' || code === 'R2'
+                                  ? 'bg-amber-100/75 text-amber-950'
+                                  : code === '3' || code === 'R3'
+                                  ? 'bg-slate-200/90 text-slate-950 font-bold'
+                                  : code === 'L'
+                                  ? 'bg-rose-100/80 text-rose-900'
+                                  : code === 'O'
+                                  ? 'bg-violet-100/75 text-violet-900'
+                                  : code === 'H'
+                                  ? 'bg-rose-50 text-rose-800'
+                                  : code === 'P'
+                                  ? 'bg-teal-100/70 text-teal-900'
+                                  : code === 'W' || code === 'RW'
+                                  ? 'bg-white text-slate-500'
+                                  : 'bg-white text-slate-400';
+                              return (
+                                <td
+                                  key={j}
+                                  className={`text-center border-l border-slate-200/80 p-1.5 font-semibold tabular-nums ${softTint}`}
+                                >
+                                  {code || '–'}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  1 Morning · 2 Evening · 3 Night · W Off · L Leave · O Other leave · H Holiday · P Compensation leave · O1–O3 On call · R Requested
+                </p>
+              </div>
+            ) : (
+              <div className="p-8 text-center text-slate-400 text-xs bg-slate-50 rounded-2xl border border-dashed border-slate-200">
+                No published ward rota is available for {activePeriod.month} {activePeriod.year} yet.
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* SUB-TAB 3: REQUEST SHIFT / LEAVE (Wired to real Supabase w208_requests) */}
+        {activeSubTab === 'requests' && (
+          <div className="space-y-6 max-w-4xl mx-auto">
+            {/* Request Mode Switcher */}
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-4 bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+              <div className="flex items-center gap-2">
+                <Send size={17} className="text-indigo-600" />
+                <span className="text-xs font-black uppercase text-slate-800 tracking-wider">Request Period:</span>
+              </div>
+
+              <div className="flex bg-slate-100 p-1 rounded-2xl border border-slate-200 w-full sm:w-auto">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRequestMode('next_month');
+                    setRequestDates([]);
+                    setRequestFeedback(null);
+                  }}
+                  className={`flex-1 sm:flex-initial px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                    requestMode === 'next_month'
+                      ? 'bg-indigo-600 text-white shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Sparkles size={13} className={requestMode === 'next_month' ? 'text-amber-300' : 'text-amber-500'} />
+                  Next Month ({nextPeriod.month} {nextPeriod.year})
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRequestMode('current_month');
+                    setRequestDates([]);
+                    setRequestFeedback(null);
+                  }}
+                  className={`flex-1 sm:flex-initial px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                    requestMode === 'current_month'
+                      ? 'bg-indigo-600 text-white shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Clock size={13} />
+                  Current Month ({currPeriod.month} {currPeriod.year})
+                </button>
+              </div>
+            </div>
+
+            {/* Request Submission Card */}
+            <div className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200 shadow-sm space-y-6">
+              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-slate-100 pb-5">
+                <div>
+                  <span className="text-[10px] font-black uppercase tracking-widest text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-full border border-indigo-100">
+                    Staff Rota Request Portal
+                  </span>
+                  <h3 className="text-xl font-black text-slate-900 mt-2 flex items-center gap-2">
+                    <Send size={20} className="text-indigo-600" />
+                    Submit Shift, Off-Day or Leave Request
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Select one or more dates in {requestTargetPeriod.month} {requestTargetPeriod.year} to send directly to your Ward Supervisor for approval.
+                  </p>
+                </div>
+
+                <div className="bg-indigo-50 px-4 py-2 rounded-2xl border border-indigo-100 text-xs font-black text-indigo-950 shrink-0">
+                  {requestDates.length > 0 ? `${requestDates.length} Date(s) Selected` : 'Select dates below'}
+                </div>
+              </div>
+
+              <form onSubmit={handleSubmitRequests} className="space-y-6">
+                {/* Calendar Date Picker */}
+                <div className="space-y-3">
+                  <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
+                    <label className="block text-xs font-black text-slate-700 uppercase tracking-wider">
+                      Click Dates in {requestTargetPeriod.month} {requestTargetPeriod.year}
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const weekends: string[] = [];
+                          for (let d = 1; d <= requestTargetPeriod.daysInMonth; d++) {
+                            const dow = new Date(requestTargetPeriod.year, requestTargetPeriod.monthIdx, d).getDay();
+                            if (dow === 5 || dow === 6) {
+                              weekends.push(`${requestTargetPrefix}${String(d).padStart(2, '0')}`);
+                            }
+                          }
+                          setRequestDates(weekends);
+                        }}
+                        className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-[11px] font-bold transition cursor-pointer"
+                      >
+                        + Select Weekends (Fri/Sat)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRequestDates([])}
+                        className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-[11px] font-bold transition cursor-pointer"
+                      >
+                        Clear All
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl space-y-3">
+                    <div className="grid grid-cols-7 gap-1 sm:gap-2 text-center text-[10px] font-black uppercase text-slate-400 border-b border-slate-200/80 pb-2">
+                      <span>Sun</span>
+                      <span>Mon</span>
+                      <span>Tue</span>
+                      <span>Wed</span>
+                      <span>Thu</span>
+                      <span className="text-amber-600">Fri</span>
+                      <span className="text-amber-600">Sat</span>
+                    </div>
+
+                    <div className="grid grid-cols-7 gap-1 sm:gap-2">
+                      {Array.from({ length: requestTargetPeriod.startDayOfWeek }, (_, i) => (
+                        <div key={`pad-${i}`} className="h-12 opacity-0 pointer-events-none" />
+                      ))}
+                      {Array.from({ length: requestTargetPeriod.daysInMonth }, (_, i) => {
+                        const d = i + 1;
+                        const dayKey = String(d).padStart(2, '0');
+                        const dateStr = `${requestTargetPrefix}${dayKey}`;
+                        const dow = new Date(requestTargetPeriod.year, requestTargetPeriod.monthIdx, d).getDay();
+                        const isWeekend = dow === 5 || dow === 6;
+                        const isSelected = requestDates.includes(dateStr);
+                        const existingRequest = requests.find(r => r.duty_date === dateStr);
+
+                        return (
+                          <button
+                            key={dateStr}
+                            type="button"
+                            onClick={() => {
+                              setRequestDates(prev =>
+                                prev.includes(dateStr) ? prev.filter(x => x !== dateStr) : [...prev, dateStr]
+                              );
+                            }}
+                            className={`p-2 rounded-xl border text-left transition-all flex flex-col justify-between h-14 cursor-pointer ${
+                              isSelected
+                                ? 'bg-indigo-600 text-white border-indigo-700 shadow-md ring-2 ring-indigo-400'
+                                : isWeekend
+                                ? 'bg-amber-50/70 border-amber-200 hover:border-indigo-400 text-slate-800'
+                                : 'bg-white border-slate-200 hover:border-indigo-300 text-slate-800'
+                            }`}
+                          >
+                            <div className="flex justify-between items-center w-full">
+                              <span className={`text-xs font-black tabular-nums ${isSelected ? 'text-white' : 'text-slate-800'}`}>
+                                {d}
+                              </span>
+                              {isSelected && <CheckCircle2 size={12} className="text-amber-300" />}
+                            </div>
+                            {existingRequest && (
+                              <span
+                                className={`text-[8px] font-black uppercase px-1 py-0.5 rounded truncate ${
+                                  isSelected
+                                    ? 'bg-indigo-800 text-amber-200'
+                                    : existingRequest.status === 'Approved'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : existingRequest.status === 'Declined'
+                                    ? 'bg-rose-100 text-rose-700'
+                                    : 'bg-amber-100 text-amber-800'
+                                }`}
+                              >
+                                {existingRequest.status}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Shift Type & Note */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-black text-slate-700 uppercase mb-1.5">
+                      Requested Shift / Leave Type
+                    </label>
+                    <select
+                      value={requestShiftType}
+                      onChange={e => setRequestShiftType(e.target.value)}
+                      className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500"
+                    >
+                      <option value={ShiftType.RequestedOff}>Requested Off (RW)</option>
+                      <option value={ShiftType.RequestedMorning}>Requested Morning (R1)</option>
+                      <option value={ShiftType.RequestedEvening}>Requested Evening (R2)</option>
+                      <option value={ShiftType.RequestedNight}>Requested Night (R3)</option>
+                      <option value={ShiftType.Leave}>Approved Leave (L)</option>
+                      <option value="SWAP">Duty Exchange / Shift Swap</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-black text-slate-700 uppercase mb-1.5">
+                      Note / Reason (no patient details)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={320}
+                      value={requestNote}
+                      onChange={e => setRequestNote(e.target.value)}
+                      placeholder="e.g. Family commitment / Swap with colleague..."
+                      className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-medium text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                </div>
+
+                {requestFeedback && (
+                  <div
+                    role={requestFeedback.type === 'error' ? 'alert' : 'status'}
+                    className={`p-4 rounded-2xl text-xs font-bold flex items-center gap-2 border ${
+                      requestFeedback.type === 'success'
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                        : 'bg-rose-50 border-rose-200 text-rose-700'
+                    }`}
+                  >
+                    {requestFeedback.type === 'success' ? (
+                      <CheckCircle2 size={17} className="text-emerald-600 shrink-0" />
+                    ) : (
+                      <AlertCircle size={17} className="text-rose-600 shrink-0" />
+                    )}
+                    <span>{requestFeedback.text}</span>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={submittingRequest}
+                  className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-2xl font-black text-xs uppercase tracking-wider transition-all shadow-lg shadow-indigo-600/20 flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Send size={15} />
+                  {submittingRequest
+                    ? 'Submitting Request…'
+                    : `Submit Request for ${requestTargetPeriod.month} ${requestTargetPeriod.year} (${requestDates.length} Date${requestDates.length === 1 ? '' : 's'})`}
+                </button>
+              </form>
+            </div>
+
+            {/* Submitted Requests History Table */}
+            <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-4">
+              <div className="flex flex-wrap justify-between items-center gap-2">
+                <div>
+                  <h4 className="text-sm font-black text-slate-800">My Submitted Duty Requests</h4>
+                  <p className="text-xs text-slate-500">
+                    Tracked directly with your Ward Supervisor (Pending, Approved, or Declined)
+                  </p>
+                </div>
+                <span className="px-3 py-1 bg-indigo-50 text-indigo-700 border border-indigo-100 rounded-xl text-xs font-black tabular-nums">
+                  {requests.length} Request{requests.length === 1 ? '' : 's'}
+                </span>
+              </div>
+
+              {requests.length === 0 ? (
+                <div className="p-8 text-center text-slate-400 text-xs bg-slate-50 rounded-2xl border border-dashed border-slate-200">
+                  No shift or leave requests submitted yet. Select dates above to send a request.
+                </div>
+              ) : (
+                <div className="overflow-x-auto border border-slate-200 rounded-2xl">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 text-slate-500 font-black uppercase text-[10px] border-b border-slate-200">
+                      <tr>
+                        <th className="py-3 px-4">Duty Date</th>
+                        <th className="py-3 px-4">Request Details</th>
+                        <th className="py-3 px-4 text-right">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {requests.map(req => (
+                        <tr key={req.id} className="hover:bg-slate-50">
+                          <td className="py-3 px-4 font-bold text-slate-800 font-mono whitespace-nowrap">
+                            {req.duty_date}
+                          </td>
+                          <td className="py-3 px-4 text-slate-700 font-medium break-words">{req.request}</td>
+                          <td className="py-3 px-4 text-right whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black uppercase border ${
+                                req.status === 'Approved'
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : req.status === 'Declined'
+                                  ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                  : 'bg-amber-50 text-amber-800 border-amber-200'
+                              }`}
+                            >
+                              {req.status}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Official License Card Modal */}
+      {isLicenseCardModalOpen && (
+        <StaffLicenseCardModal
+          staff={staffProfile}
+          isOpen={true}
+          onClose={() => setIsLicenseCardModalOpen(false)}
+          isReadOnly={true}
+        />
+      )}
+    </div>
+  );
+};
+
+export default StaffAccountDashboard;

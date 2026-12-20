@@ -282,10 +282,32 @@ export function Controls({
 
         try {
           const client = requireDb();
+          const wardLabel = snapData.config.wardName || snapData.ward?.code || snapData.ward?.name || 'Ward 208';
+          const monthHolidays = (snapData.config.holidays || []).filter((h: string) => h.startsWith(snapMonth + '-'));
           const rows = snapData.staff
             .filter(s => !s.isInactive)
             .map(s => ({
+              id: s.id,
               name: s.name,
+              email: s.email || '',
+              jobTitle: s.jobTitle || '',
+              phone: s.phone || '',
+              licenseNumber: s.licenseNumber || '',
+              licenseExpiry: s.licenseExpiry || '',
+              joinDate: s.joinDate || '',
+              photoUrl: s.photoUrl || '',
+              licenseCardUrl: s.licenseCardUrl || '',
+              isSenior: Boolean(s.isSenior),
+              isMale: Boolean(s.isMale),
+              isHa: Boolean(s.isHa),
+              hasCaringHours: Boolean(s.hasCaringHours),
+              isAuthorizedDutyApprover: Boolean(s.isAuthorizedDutyApprover),
+              maxMorning: s.maxMorning,
+              maxEvening: s.maxEvening,
+              maxNight: s.maxNight,
+              maxOff: s.maxOff,
+              wardName: wardLabel,
+              holidays: monthHolidays,
               days: Object.fromEntries(
                 snapShifts
                   .filter(a => a.staffId === s.id && a.date.startsWith(snapMonth + '-'))
