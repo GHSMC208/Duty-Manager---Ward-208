@@ -126,7 +126,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
   }>>([]);
 
   // Roster Month Selection & 5 Days Prior Rule state
-  const [selectedViewPeriod, setSelectedViewPeriod] = useState<'current' | 'next'>('current');
+  const [selectedViewPeriod, setSelectedViewPeriod] = useState<'previous' | 'current' | 'next'>('current');
   const [simulate5DaysPrior, setSimulate5DaysPrior] = useState<boolean>(false);
 
   // Date constants and math for current config month
@@ -142,6 +142,16 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
   const startDayOfWeek = useMemo(() => {
     return new Date(config.year, monthIdx, 1).getDay();
   }, [config.year, monthIdx]);
+
+  // Calculate Previous Month info
+  const prevMonthInfo = useMemo(() => {
+    const currentIdx = MONTHS.indexOf(config.month);
+    const validIdx = currentIdx === -1 ? 0 : currentIdx;
+    if (validIdx === 0) {
+      return { month: 'December', year: config.year - 1, monthIdx: 11 };
+    }
+    return { month: MONTHS[validIdx - 1], year: config.year, monthIdx: validIdx - 1 };
+  }, [config.month, config.year]);
 
   // Calculate Next Month info
   const nextMonthInfo = useMemo(() => {
@@ -192,8 +202,20 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
     );
   }, [config.isNextMonthDeployed, isDeployDateReached, is5DaysPriorReached, simulate5DaysPrior, currentUser]);
 
-  // Active display month metadata (Current Month vs Next Month if unlocked)
+  // Active display month metadata (Previous Month vs Current Month vs Next Month if unlocked)
   const activeDisplayMonthInfo = useMemo(() => {
+    if (selectedViewPeriod === 'previous') {
+      const prevDays = new Date(prevMonthInfo.year, prevMonthInfo.monthIdx + 1, 0).getDate();
+      return {
+        month: prevMonthInfo.month,
+        year: prevMonthInfo.year,
+        monthIdx: prevMonthInfo.monthIdx,
+        daysInMonth: prevDays,
+        startDayOfWeek: new Date(prevMonthInfo.year, prevMonthInfo.monthIdx, 1).getDay(),
+        isPrevMonth: true,
+        isNextMonth: false
+      };
+    }
     if (selectedViewPeriod === 'next' && isNextMonthUnlocked) {
       return {
         month: nextMonthInfo.month,
@@ -201,6 +223,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
         monthIdx: nextMonthInfo.monthIdx,
         daysInMonth: targetMonthDetails.daysInMonth,
         startDayOfWeek: new Date(nextMonthInfo.year, nextMonthInfo.monthIdx, 1).getDay(),
+        isPrevMonth: false,
         isNextMonth: true
       };
     }
@@ -210,9 +233,10 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
       monthIdx: monthIdx,
       daysInMonth: daysInMonth,
       startDayOfWeek: startDayOfWeek,
+      isPrevMonth: false,
       isNextMonth: false
     };
-  }, [selectedViewPeriod, isNextMonthUnlocked, nextMonthInfo, targetMonthDetails, config.month, config.year, monthIdx, daysInMonth, startDayOfWeek]);
+  }, [selectedViewPeriod, isNextMonthUnlocked, prevMonthInfo, nextMonthInfo, targetMonthDetails, config.month, config.year, monthIdx, daysInMonth, startDayOfWeek]);
 
   const activeConfig: RosterConfig = useMemo(() => ({
     ...config,
@@ -805,7 +829,11 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
             </span>
             <h3 className="text-sm font-black text-slate-800 flex items-center gap-2">
               <span>{activeDisplayMonthInfo.month} {activeDisplayMonthInfo.year}</span>
-              {activeDisplayMonthInfo.isNextMonth ? (
+              {activeDisplayMonthInfo.isPrevMonth ? (
+                <span className="px-2 py-0.5 bg-slate-100 text-slate-600 border border-slate-200 rounded-full text-[10px] font-extrabold uppercase">
+                  Previous Month
+                </span>
+              ) : activeDisplayMonthInfo.isNextMonth ? (
                 <span className="px-2 py-0.5 bg-amber-100 text-amber-900 border border-amber-300 rounded-full text-[10px] font-extrabold uppercase flex items-center gap-1">
                   <Sparkles size={10} className="text-amber-600" /> Next Month Duty
                 </span>
@@ -819,6 +847,23 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-start sm:justify-end">
+          {/* Previous Month Button */}
+          <button
+            type="button"
+            onClick={() => setSelectedViewPeriod('previous')}
+            className={`px-3.5 py-2 rounded-2xl text-xs font-black uppercase transition-all border flex items-center gap-1.5 ${
+              selectedViewPeriod === 'previous'
+                ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
+                : 'bg-slate-50 text-slate-700 hover:bg-slate-100 border-slate-200'
+            }`}
+          >
+            <Clock size={14} />
+            <span>{prevMonthInfo.month} {prevMonthInfo.year}</span>
+            <span className={`px-1.5 py-0.5 text-[9px] font-extrabold rounded-md uppercase ${selectedViewPeriod === 'previous' ? 'bg-slate-700 text-slate-200' : 'bg-slate-200 text-slate-700'}`}>
+              Previous
+            </span>
+          </button>
+
           {/* Current Month Button */}
           <button
             type="button"
@@ -999,6 +1044,17 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
           <FileText size={16} />
           Monthly Schedule List
         </button>
+
+        {onSwitchTab && (
+          <button
+            type="button"
+            onClick={() => onSwitchTab('Calendar')}
+            className="flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs font-black uppercase transition-all bg-white text-slate-600 hover:bg-slate-100 border border-slate-200 cursor-pointer"
+          >
+            <Table2 size={16} />
+            Ward Rota Grid
+          </button>
+        )}
 
         <button
           onClick={() => setActiveSubTab('requests')}

@@ -17,7 +17,7 @@ import {
   RefreshCw,
   LogOut,
   Table2,
-  ListChecks
+  Search
 } from 'lucide-react';
 import { StaffMember, RosterConfig, Assignment, ShiftType } from '../types';
 import { MONTHS } from '../constants';
@@ -48,6 +48,7 @@ interface PublishedRow {
   isSenior?: boolean;
   isMale?: boolean;
   isHa?: boolean;
+  isWardSupervisor?: boolean;
   hasCaringHours?: boolean;
   isAuthorizedDutyApprover?: boolean;
   maxMorning?: number;
@@ -140,9 +141,11 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
   const nextKey = useMemo(() => getPeriodKey(new Date(now.getFullYear(), now.getMonth() + 1, 1)), [now]);
 
   const [selectedPeriodKey, setSelectedPeriodKey] = useState<string>(currKey);
-  const [activeSubTab, setActiveSubTab] = useState<'card' | 'schedule' | 'requests'>('card');
-  const [scheduleMode, setScheduleMode] = useState<'personal' | 'ward'>('personal');
+  const [activeSubTab, setActiveSubTab] = useState<'card' | 'schedule' | 'ward_grid' | 'requests'>('card');
   const [cardColorMode, setCardColorMode] = useState<'ClassicRetro' | 'AppTheme'>('ClassicRetro');
+  const [printMode, setPrintMode] = useState<'card' | 'ward_grid'>('card');
+  const [wardGridSearch, setWardGridSearch] = useState<string>('');
+  const [includeTotalsInPrint, setIncludeTotalsInPrint] = useState<boolean>(true);
   const [copiedSuccess, setCopiedSuccess] = useState(false);
   const [expandedDate, setExpandedDate] = useState<string | null>(null);
   const [isLicenseCardModalOpen, setIsLicenseCardModalOpen] = useState(false);
@@ -402,9 +405,16 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
     return { morning, evening, night, off, leave, holiday, onCall, totalWorkShifts: morning + evening + night };
   }, [staffAssignments]);
 
-  // Print My Duty Card
+  // Print My Duty Card (portrait)
   const handlePrintCard = () => {
-    window.print();
+    setPrintMode('card');
+    setTimeout(() => window.print(), 60);
+  };
+
+  // Print Ward Rota Grid (landscape)
+  const handlePrintWardGrid = () => {
+    setPrintMode('ward_grid');
+    setTimeout(() => window.print(), 60);
   };
 
   // Copy Schedule Summary
@@ -586,24 +596,75 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
 
   const showUnlinkedHint = Boolean(activeRoster && !activeStaffRow && activeRoster.rows.length > 0);
 
+  const filteredWardRows = useMemo(() => {
+    if (!activeRoster?.rows) return [];
+    const q = wardGridSearch.trim().toLowerCase();
+    if (!q) return activeRoster.rows;
+    return activeRoster.rows.filter(
+      r =>
+        r.name.toLowerCase().includes(q) ||
+        (r.id || '').toLowerCase().includes(q) ||
+        (r.jobTitle || '').toLowerCase().includes(q)
+    );
+  }, [activeRoster, wardGridSearch]);
+
+  // Daily ward shift totals (WS and 1S are excluded from daily shift totals)
+  const wardDailyTotals = useMemo(() => {
+    const totals: Record<string, { m: number; e: number; n: number }> = {};
+    for (let d = 1; d <= activePeriod.daysInMonth; d++) {
+      totals[String(d).padStart(2, '0')] = { m: 0, e: 0, n: 0 };
+    }
+    if (!activeRoster?.rows) return totals;
+
+    for (const row of activeRoster.rows) {
+      const isWsRow =
+        Boolean(row.isWardSupervisor) ||
+        /^(?:\(WS\)|WS)\b/i.test((row.name || '').trim()) ||
+        (row.jobTitle || '').toLowerCase().includes('ward supervisor');
+      if (isWsRow) continue;
+
+      for (let d = 1; d <= activePeriod.daysInMonth; d++) {
+        const dayKey = String(d).padStart(2, '0');
+        const code = row.days?.[dayKey] || '';
+        if (code === ShiftType.Morning || code === ShiftType.RequestedMorning) {
+          totals[dayKey].m += 1;
+        } else if (code === ShiftType.Evening || code === ShiftType.RequestedEvening) {
+          totals[dayKey].e += 1;
+        } else if (code === ShiftType.Night || code === ShiftType.RequestedNight) {
+          totals[dayKey].n += 1;
+        }
+      }
+    }
+    return totals;
+  }, [activeRoster, activePeriod.daysInMonth]);
+
   return (
     <div className="min-h-screen bg-[#f8fafc] text-slate-900 print:bg-white">
-      {/* Dedicated print stylesheet so clicking PRINT MY DUTY CARD outputs a crisp centered card */}
+      {/* Dynamic print stylesheet: portrait card for My Duty Card, landscape A4 grid for Ward Rota Grid */}
       <style
         dangerouslySetInnerHTML={{
-          __html: `
-            @media print {
-              @page { size: portrait !important; margin: 15mm !important; }
-              .staff-dashboard-screen { display: none !important; }
-              .staff-dashboard-print-card {
-                display: flex !important;
-                align-items: center !important;
-                justify-content: center !important;
-                width: 100% !important;
-                min-height: 85vh !important;
-              }
-            }
-          `
+          __html:
+            printMode === 'card'
+              ? `
+                @media print {
+                  @page { size: portrait !important; margin: 15mm !important; }
+                  .staff-dashboard-screen { display: none !important; }
+                  .staff-dashboard-print-card {
+                    display: flex !important;
+                    align-items: center !important;
+                    justify-content: center !important;
+                    width: 100% !important;
+                    min-height: 85vh !important;
+                  }
+                }
+              `
+              : `
+                @media print {
+                  @page { size: A4 landscape !important; margin: 6mm !important; }
+                  .staff-dashboard-print-card { display: none !important; }
+                  .staff-dashboard-screen { max-width: none !important; padding: 0 !important; }
+                }
+              `
         }}
       />
 
@@ -669,7 +730,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
         )}
 
         {/* Header Profile Bar (Matches reference dark navy rounded banner) */}
-        <header className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-6 rounded-3xl shadow-xl flex flex-col md:flex-row justify-between items-start md:items-center gap-5 border border-indigo-800/40">
+        <header className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-6 rounded-3xl shadow-xl flex flex-col md:flex-row justify-between items-start md:items-center gap-5 border border-indigo-800/40 no-print">
           <div className="flex items-center gap-4 min-w-0">
             <div className="relative shrink-0">
               {staffProfile.photoUrl ? (
@@ -804,21 +865,36 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
           </div>
 
           <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto justify-start lg:justify-end">
-            {/* Previous Month Button (shown when published) */}
-            {isPrevPublished && (
-              <button
-                type="button"
-                onClick={() => setSelectedPeriodKey(prevKey)}
-                className={`px-3.5 py-2 rounded-2xl text-xs font-black uppercase transition-all border flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                  selectedPeriodKey === prevKey
-                    ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
-                    : 'bg-slate-50 text-slate-600 hover:bg-slate-100 border-slate-200'
-                }`}
-              >
-                <Clock size={13} />
+            {/* Previous Month Button (Always visible so staff can inspect previous month duty) */}
+            <button
+              type="button"
+              onClick={() => setSelectedPeriodKey(prevKey)}
+              className={`px-3.5 py-2 rounded-2xl text-xs font-black uppercase transition-all border flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                selectedPeriodKey === prevKey
+                  ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
+                  : 'bg-slate-50 text-slate-700 hover:bg-slate-100 border-slate-200'
+              }`}
+            >
+              <Clock size={13} />
+              <span>
                 {prevPeriod.month} {prevPeriod.year}
-              </button>
-            )}
+              </span>
+              {isPrevPublished ? (
+                <span
+                  className={`px-1.5 py-0.5 text-[9px] font-extrabold rounded-md uppercase ${
+                    selectedPeriodKey === prevKey
+                      ? 'bg-slate-700 text-slate-200'
+                      : 'bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  Previous
+                </span>
+              ) : (
+                <span className="px-1.5 py-0.5 bg-amber-100 text-amber-800 text-[9px] font-extrabold rounded-md uppercase">
+                  Not Released
+                </span>
+              )}
+            </button>
 
             {/* Current Active Month Button */}
             <button
@@ -940,7 +1016,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
           </div>
         )}
 
-        {/* Navigation Sub-Tabs (Matches exact 3-tab row in screenshot) */}
+        {/* Navigation Sub-Tabs */}
         <nav className="flex gap-2 border-b border-slate-200 pb-3 overflow-x-auto no-print">
           <button
             type="button"
@@ -966,6 +1042,19 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
           >
             <FileText size={15} />
             Monthly Schedule List
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('ward_grid')}
+            className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs font-black uppercase transition-all cursor-pointer whitespace-nowrap ${
+              activeSubTab === 'ward_grid'
+                ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
+                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
+            }`}
+          >
+            <Table2 size={15} />
+            Ward Rota Grid
           </button>
 
           <button
@@ -1118,210 +1207,318 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                 <h3 className="text-base font-black text-slate-800">
                   Monthly Duty Schedule List ({activePeriod.month} {activePeriod.year})
                 </h3>
-                <p className="text-xs text-slate-500">
-                  {scheduleMode === 'personal'
-                    ? `Day-by-day shift breakdown for ${staffProfile.name}`
-                    : `Full published ward rota for ${wardName}`}
-                </p>
+                <p className="text-xs text-slate-500">Day-by-day shift breakdown for {staffProfile.name}</p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <div className="inline-flex bg-slate-100 p-1 rounded-xl border border-slate-200">
-                  <button
-                    type="button"
-                    onClick={() => setScheduleMode('personal')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
-                      scheduleMode === 'personal'
-                        ? 'bg-white text-indigo-700 shadow-2xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <ListChecks size={14} />
-                    My Schedule
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setScheduleMode('ward')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
-                      scheduleMode === 'ward'
-                        ? 'bg-white text-indigo-700 shadow-2xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <Table2 size={14} />
-                    Full Ward Rota
-                  </button>
-                </div>
-
+                <button
+                  type="button"
+                  onClick={() => setActiveSubTab('ward_grid')}
+                  className="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 flex items-center gap-1.5 transition cursor-pointer"
+                >
+                  <Table2 size={14} />
+                  Open Full Ward Rota Grid
+                </button>
                 <div className="text-xs font-bold text-slate-600 bg-slate-100 px-3 py-1.5 rounded-xl tabular-nums">
                   Duty Shifts: <strong>{stats.totalWorkShifts}</strong> · Off Days: <strong>{stats.off}</strong>
                 </div>
               </div>
             </div>
 
-            {scheduleMode === 'personal' ? (
-              <div className="overflow-x-auto border border-slate-200 rounded-2xl">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 text-slate-500 font-black uppercase text-[10px] border-b border-slate-200">
-                    <tr>
-                      <th className="py-3 px-4">Date</th>
-                      <th className="py-3 px-4">Day</th>
-                      <th className="py-3 px-4">Assigned Shift</th>
-                      <th className="py-3 px-4">Timing &amp; Hours</th>
-                      <th className="py-3 px-4">Co-Workers On Duty</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {Array.from({ length: activePeriod.daysInMonth }, (_, i) => {
-                      const day = i + 1;
-                      const dayKey = String(day).padStart(2, '0');
-                      const monthNumStr = String(activePeriod.monthIdx + 1).padStart(2, '0');
-                      const dateStr = `${activePeriod.year}-${monthNumStr}-${dayKey}`;
-                      const dayOfWeek = new Date(activePeriod.year, activePeriod.monthIdx, day).toLocaleDateString(
-                        'en-US',
-                        { weekday: 'short' }
-                      );
-                      const isWeekend = dayOfWeek === 'Fri' || dayOfWeek === 'Sat';
-                      const isHoliday = activeHolidays.includes(dateStr);
+            <div className="overflow-x-auto border border-slate-200 rounded-2xl">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 text-slate-500 font-black uppercase text-[10px] border-b border-slate-200">
+                  <tr>
+                    <th className="py-3 px-4">Date</th>
+                    <th className="py-3 px-4">Day</th>
+                    <th className="py-3 px-4">Assigned Shift</th>
+                    <th className="py-3 px-4">Timing &amp; Hours</th>
+                    <th className="py-3 px-4">Co-Workers On Duty</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {Array.from({ length: activePeriod.daysInMonth }, (_, i) => {
+                    const day = i + 1;
+                    const dayKey = String(day).padStart(2, '0');
+                    const monthNumStr = String(activePeriod.monthIdx + 1).padStart(2, '0');
+                    const dateStr = `${activePeriod.year}-${monthNumStr}-${dayKey}`;
+                    const dayOfWeek = new Date(activePeriod.year, activePeriod.monthIdx, day).toLocaleDateString(
+                      'en-US',
+                      { weekday: 'short' }
+                    );
+                    const isWeekend = dayOfWeek === 'Fri' || dayOfWeek === 'Sat';
+                    const isHoliday = activeHolidays.includes(dateStr);
 
-                      const shiftCode = activeStaffRow?.days?.[dayKey] || ShiftType.None;
-                      const sameShiftCoWorkers =
-                        shiftCode && shiftCode !== ShiftType.None && shiftCode !== ShiftType.Off && activeRoster
-                          ? activeRoster.rows.filter(
-                              r => r.name !== activeStaffRow?.name && r.days?.[dayKey] === shiftCode
-                            )
-                          : [];
+                    const shiftCode = activeStaffRow?.days?.[dayKey] || ShiftType.None;
+                    const sameShiftCoWorkers =
+                      shiftCode && shiftCode !== ShiftType.None && shiftCode !== ShiftType.Off && activeRoster
+                        ? activeRoster.rows.filter(
+                            r => r.name !== activeStaffRow?.name && r.days?.[dayKey] === shiftCode
+                          )
+                        : [];
 
-                      const isExpanded = expandedDate === dateStr;
+                    const isExpanded = expandedDate === dateStr;
 
-                      return (
-                        <tr
-                          key={dateStr}
-                          className={`hover:bg-slate-50/80 transition-colors ${
-                            isHoliday ? 'bg-rose-50/30' : isWeekend ? 'bg-amber-50/25' : ''
-                          }`}
-                        >
-                          <td className="py-3 px-4 font-bold text-slate-800 tabular-nums whitespace-nowrap">
-                            {activePeriod.month.substring(0, 3)} {dayKey}, {activePeriod.year}
-                          </td>
-                          <td className="py-3 px-4 font-extrabold uppercase text-[11px] text-slate-500 whitespace-nowrap">
-                            <span className={isWeekend ? 'text-amber-600' : ''}>{dayOfWeek}</span>
-                            {isHoliday && (
-                              <span className="ml-1.5 px-1.5 py-0.5 bg-rose-100 text-rose-700 rounded text-[9px]">
-                                Holiday
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-3 px-4">
-                            <span
-                              className={`px-2.5 py-1 rounded-lg text-xs font-black font-mono inline-block ${
-                                [ShiftType.Morning, ShiftType.MorningSpecial, ShiftType.RequestedMorning].includes(
-                                  shiftCode as ShiftType
-                                )
-                                  ? 'bg-sky-100 text-sky-900 border border-sky-200'
-                                  : [ShiftType.Evening, ShiftType.RequestedEvening].includes(shiftCode as ShiftType)
-                                  ? 'bg-amber-100 text-amber-900 border border-amber-200'
-                                  : [ShiftType.Night, ShiftType.RequestedNight].includes(shiftCode as ShiftType)
-                                  ? 'bg-slate-800 text-white'
-                                  : [ShiftType.Off, ShiftType.RequestedOff].includes(shiftCode as ShiftType)
-                                  ? 'bg-slate-100 text-slate-600 border border-slate-200'
-                                  : [ShiftType.Leave, ShiftType.OtherLeave, ShiftType.CompensationLeave].includes(
-                                      shiftCode as ShiftType
-                                    )
-                                  ? 'bg-rose-100 text-rose-800 border border-rose-200'
-                                  : 'bg-slate-100 text-slate-500'
-                              }`}
-                            >
-                              {shiftCode === ShiftType.None ? '—' : shiftCode}
+                    return (
+                      <tr
+                        key={dateStr}
+                        className={`hover:bg-slate-50/80 transition-colors ${
+                          isHoliday ? 'bg-rose-50/30' : isWeekend ? 'bg-amber-50/25' : ''
+                        }`}
+                      >
+                        <td className="py-3 px-4 font-bold text-slate-800 tabular-nums whitespace-nowrap">
+                          {activePeriod.month.substring(0, 3)} {dayKey}, {activePeriod.year}
+                        </td>
+                        <td className="py-3 px-4 font-extrabold uppercase text-[11px] text-slate-500 whitespace-nowrap">
+                          <span className={isWeekend ? 'text-amber-600' : ''}>{dayOfWeek}</span>
+                          {isHoliday && (
+                            <span className="ml-1.5 px-1.5 py-0.5 bg-rose-100 text-rose-700 rounded text-[9px]">
+                              Holiday
                             </span>
-                          </td>
-                          <td className="py-3 px-4 text-slate-600 font-semibold whitespace-nowrap">
-                            {getShiftTimeLabel(shiftCode)}
-                          </td>
-                          <td className="py-3 px-4">
-                            {shiftCode &&
-                            shiftCode !== ShiftType.None &&
-                            shiftCode !== ShiftType.Off &&
-                            shiftCode !== ShiftType.RequestedOff ? (
-                              <div className="space-y-1">
-                                <button
-                                  type="button"
-                                  onClick={() => setExpandedDate(isExpanded ? null : dateStr)}
-                                  className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-1 cursor-pointer"
-                                >
-                                  <Users size={12} />
-                                  {sameShiftCoWorkers.length} Co-worker{sameShiftCoWorkers.length === 1 ? '' : 's'} on
-                                  Shift
-                                </button>
+                          )}
+                        </td>
+                        <td className="py-3 px-4">
+                          <span
+                            className={`px-2.5 py-1 rounded-lg text-xs font-black font-mono inline-block ${
+                              [ShiftType.Morning, ShiftType.MorningSpecial, ShiftType.RequestedMorning].includes(
+                                shiftCode as ShiftType
+                              )
+                                ? 'bg-sky-100 text-sky-900 border border-sky-200'
+                                : [ShiftType.Evening, ShiftType.RequestedEvening].includes(shiftCode as ShiftType)
+                                ? 'bg-amber-100 text-amber-900 border border-amber-200'
+                                : [ShiftType.Night, ShiftType.RequestedNight].includes(shiftCode as ShiftType)
+                                ? 'bg-slate-800 text-white'
+                                : [ShiftType.Off, ShiftType.RequestedOff].includes(shiftCode as ShiftType)
+                                ? 'bg-slate-100 text-slate-600 border border-slate-200'
+                                : [ShiftType.Leave, ShiftType.OtherLeave, ShiftType.CompensationLeave].includes(
+                                    shiftCode as ShiftType
+                                  )
+                                ? 'bg-rose-100 text-rose-800 border border-rose-200'
+                                : 'bg-slate-100 text-slate-500'
+                            }`}
+                          >
+                            {shiftCode === ShiftType.None ? '—' : shiftCode}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-slate-600 font-semibold whitespace-nowrap">
+                          {getShiftTimeLabel(shiftCode)}
+                        </td>
+                        <td className="py-3 px-4">
+                          {shiftCode &&
+                          shiftCode !== ShiftType.None &&
+                          shiftCode !== ShiftType.Off &&
+                          shiftCode !== ShiftType.RequestedOff ? (
+                            <div className="space-y-1">
+                              <button
+                                type="button"
+                                onClick={() => setExpandedDate(isExpanded ? null : dateStr)}
+                                className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-1 cursor-pointer"
+                              >
+                                <Users size={12} />
+                                {sameShiftCoWorkers.length} Co-worker{sameShiftCoWorkers.length === 1 ? '' : 's'} on
+                                Shift
+                              </button>
 
-                                {isExpanded && (
-                                  <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200 text-[11px] space-y-1 mt-1 max-w-xs">
-                                    {sameShiftCoWorkers.length === 0 ? (
-                                      <span className="text-slate-400">No other staff assigned to this shift.</span>
-                                    ) : (
-                                      sameShiftCoWorkers.map(cw => (
-                                        <div
-                                          key={cw.name}
-                                          className="flex justify-between items-center gap-3 text-slate-700 font-medium"
-                                        >
-                                          <span className="truncate">{cw.name}</span>
-                                          <span className="text-[9px] text-slate-400 font-mono shrink-0">
-                                            {cw.isSenior ? 'Senior' : cw.isHa ? 'MSA' : 'Staff'}
-                                          </span>
-                                        </div>
-                                      ))
-                                    )}
-                                  </div>
-                                )}
-                              </div>
-                            ) : (
-                              <span className="text-slate-300 text-[11px]">-</span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                              {isExpanded && (
+                                <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200 text-[11px] space-y-1 mt-1 max-w-xs">
+                                  {sameShiftCoWorkers.length === 0 ? (
+                                    <span className="text-slate-400">No other staff assigned to this shift.</span>
+                                  ) : (
+                                    sameShiftCoWorkers.map(cw => (
+                                      <div
+                                        key={cw.name}
+                                        className="flex justify-between items-center gap-3 text-slate-700 font-medium"
+                                      >
+                                        <span className="truncate">{cw.name}</span>
+                                        <span className="text-[9px] text-slate-400 font-mono shrink-0">
+                                          {cw.isSenior ? 'Senior' : cw.isHa ? 'MSA' : 'Staff'}
+                                        </span>
+                                      </div>
+                                    ))
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-slate-300 text-[11px]">-</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* SUB-TAB 3: WARD ROTA SCHEDULE (FULL ROTA GRID) */}
+        {activeSubTab === 'ward_grid' && (
+          <div className="bg-white p-5 sm:p-6 rounded-3xl border border-slate-200 shadow-sm space-y-4 print:border-none print:shadow-none print:p-0">
+            <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3 no-print">
+              <div>
+                <h3 className="text-base font-black text-slate-800 flex items-center gap-2">
+                  <Table2 size={18} className="text-indigo-600" />
+                  <span>
+                    {wardName} Ward Rota Schedule ({activePeriod.month} {activePeriod.year})
+                  </span>
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Read-only published ward duty grid · {activeRoster?.rows.length || 0} staff members · Your row is highlighted
+                </p>
               </div>
-            ) : activeRoster ? (
+
+              <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto justify-start lg:justify-end">
+                <div className="relative flex-1 sm:flex-initial min-w-[190px]">
+                  <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="search"
+                    value={wardGridSearch}
+                    onChange={e => setWardGridSearch(e.target.value)}
+                    placeholder="Filter staff name…"
+                    className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:bg-white focus:ring-2 focus:ring-indigo-500 outline-none"
+                  />
+                </div>
+
+                <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-[11px] font-bold text-slate-700 cursor-pointer select-none whitespace-nowrap">
+                  <input
+                    type="checkbox"
+                    checked={includeTotalsInPrint}
+                    onChange={e => setIncludeTotalsInPrint(e.target.checked)}
+                    className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  Print Totals Rows
+                </label>
+
+                <button
+                  type="button"
+                  onClick={handlePrintWardGrid}
+                  disabled={!activeRoster}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 disabled:opacity-50 text-white text-xs font-black uppercase tracking-wider transition cursor-pointer whitespace-nowrap"
+                >
+                  <Printer size={14} />
+                  Print Ward Rota
+                </button>
+              </div>
+            </div>
+
+            {/* Print-only title header for landscape Ward Rota printout */}
+            <div className="hidden print:flex justify-between items-baseline border-b border-slate-400 pb-1.5 mb-2">
+              <div className="font-black text-sm text-slate-900 uppercase">
+                {wardName} — Ward Duty Rota ({activePeriod.month} {activePeriod.year})
+              </div>
+              <div className="text-[10px] text-slate-600 font-semibold">
+                Staff Copy · {staffProfile.name}
+              </div>
+            </div>
+
+            {activeRoster ? (
               <div className="space-y-3">
-                <div className="overflow-auto max-h-[70vh] border border-slate-200 rounded-2xl">
-                  <table className="shift-grid-table text-xs border-collapse w-full">
+                <div className="overflow-auto max-h-[72vh] print:max-h-none print:overflow-visible border border-slate-200 rounded-2xl print:rounded-none print:border-slate-400">
+                  <table
+                    className={`shift-grid-table text-xs border-collapse w-full ${
+                      includeTotalsInPrint ? 'print-include-totals' : ''
+                    }`}
+                  >
                     <thead>
                       <tr>
-                        <th className="sticky top-0 left-0 z-20 bg-slate-100 text-slate-800 text-left p-2.5 border-b border-slate-300 min-w-[160px]">
-                          Staff
+                        <th className="sticky top-0 left-0 z-30 print:static bg-slate-100 text-slate-800 text-left px-3 py-2 border-b border-r border-slate-300 min-w-[175px] print-header-personnel">
+                          Staff Member
                         </th>
-                        {Array.from({ length: activePeriod.daysInMonth }, (_, i) => (
-                          <th
-                            key={i}
-                            className="sticky top-0 z-10 bg-slate-100 text-slate-800 p-2 text-center tabular-nums border-b border-l border-slate-200 min-w-[30px]"
-                          >
-                            {i + 1}
-                          </th>
-                        ))}
+                        {Array.from({ length: activePeriod.daysInMonth }, (_, i) => {
+                          const day = i + 1;
+                          const dayKey = String(day).padStart(2, '0');
+                          const monthNumStr = String(activePeriod.monthIdx + 1).padStart(2, '0');
+                          const dateStr = `${activePeriod.year}-${monthNumStr}-${dayKey}`;
+                          const dow = new Date(activePeriod.year, activePeriod.monthIdx, day).getDay();
+                          const dowShort = ['S', 'M', 'T', 'W', 'T', 'F', 'S'][dow];
+                          const isWeekend = dow === 5 || dow === 6;
+                          const isHoliday = activeHolidays.includes(dateStr);
+
+                          return (
+                            <th
+                              key={day}
+                              className={`sticky top-0 z-20 print:static p-1 text-center tabular-nums border-b border-l border-slate-200 min-w-[30px] ${
+                                isHoliday
+                                  ? 'bg-rose-100/80 text-rose-900 print-header-holiday'
+                                  : isWeekend
+                                  ? 'bg-amber-50/90 text-amber-900 print-header-weekend'
+                                  : 'bg-slate-100 text-slate-800 print-header-day'
+                              }`}
+                            >
+                              <div className="text-[11px] font-black leading-tight">{day}</div>
+                              <div className="text-[9px] font-bold opacity-75 leading-tight">{dowShort}</div>
+                            </th>
+                          );
+                        })}
+                        <th className="sticky top-0 z-20 print:static bg-sky-50 text-sky-900 px-1.5 py-1 text-center border-b border-l border-slate-300 text-[10px] font-black print-total-col">
+                          M
+                        </th>
+                        <th className="sticky top-0 z-20 print:static bg-amber-50 text-amber-900 px-1.5 py-1 text-center border-b border-l border-slate-200 text-[10px] font-black print-total-col">
+                          E
+                        </th>
+                        <th className="sticky top-0 z-20 print:static bg-slate-200/80 text-slate-900 px-1.5 py-1 text-center border-b border-l border-slate-200 text-[10px] font-black print-total-col">
+                          N
+                        </th>
+                        <th className="sticky top-0 z-20 print:static bg-emerald-50 text-emerald-900 px-1.5 py-1 text-center border-b border-l border-slate-200 text-[10px] font-black print-total-col">
+                          W
+                        </th>
                       </tr>
                     </thead>
+
                     <tbody>
-                      {activeRoster.rows.map((row, idx) => {
+                      {filteredWardRows.map((row, idx) => {
                         const isSelf = activeStaffRow?.name === row.name;
+                        let rowM = 0;
+                        let rowE = 0;
+                        let rowN = 0;
+                        let rowW = 0;
+
+                        for (let d = 1; d <= activePeriod.daysInMonth; d++) {
+                          const code = row.days?.[String(d).padStart(2, '0')] || '';
+                          if (code === '1' || code === '1S' || code === 'R1') rowM++;
+                          else if (code === '2' || code === 'R2') rowE++;
+                          else if (code === '3' || code === 'R3') rowN++;
+                          else if (code === 'W' || code === 'RW') rowW++;
+                        }
+
                         return (
-                          <tr key={idx} className={`border-t border-slate-200 ${isSelf ? 'ring-1 ring-inset ring-indigo-400' : ''}`}>
+                          <tr
+                            key={`${row.name}-${idx}`}
+                            className={`border-t border-slate-200 ${
+                              isSelf ? 'ring-1 ring-inset ring-indigo-400 bg-indigo-50/30' : 'hover:bg-slate-50/70'
+                            }`}
+                          >
                             <th
-                              className={`sticky left-0 z-10 text-left whitespace-nowrap p-2 font-semibold border-r border-slate-200 ${
+                              className={`sticky left-0 z-10 print:static text-left whitespace-nowrap px-3 py-1.5 font-semibold border-r border-slate-200 print-cell-personnel ${
                                 isSelf ? 'bg-indigo-50 text-indigo-950 font-black' : 'bg-white text-slate-900'
                               }`}
                             >
-                              {row.name}
-                              {isSelf && (
-                                <span className="ml-1.5 text-[9px] font-black uppercase bg-indigo-600 text-white px-1.5 py-0.5 rounded">
-                                  You
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="truncate max-w-[140px]">{row.name}</span>
+                                <span className="flex items-center gap-1 shrink-0 no-print">
+                                  {isSelf && (
+                                    <span className="text-[9px] font-black uppercase bg-indigo-600 text-white px-1.5 py-0.5 rounded">
+                                      You
+                                    </span>
+                                  )}
+                                  {row.isWardSupervisor && (
+                                    <span className="text-[9px] font-bold uppercase bg-violet-100 text-violet-800 px-1 py-0.5 rounded">
+                                      WS
+                                    </span>
+                                  )}
+                                  {!row.isWardSupervisor && row.isHa && (
+                                    <span className="text-[9px] font-bold uppercase bg-emerald-100 text-emerald-800 px-1 py-0.5 rounded">
+                                      MSA
+                                    </span>
+                                  )}
                                 </span>
-                              )}
+                              </div>
                             </th>
+
                             {Array.from({ length: activePeriod.daysInMonth }, (_, j) => {
-                              const code = row.days?.[String(j + 1).padStart(2, '0')] || '';
+                              const dayKey = String(j + 1).padStart(2, '0');
+                              const code = row.days?.[dayKey] || '';
                               const softTint =
                                 code === '1' || code === '1S' || code === 'R1'
                                   ? 'bg-sky-50 text-sky-950'
@@ -1340,23 +1537,101 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                                   : code === 'W' || code === 'RW'
                                   ? 'bg-white text-slate-500'
                                   : 'bg-white text-slate-400';
+
                               return (
                                 <td
-                                  key={j}
-                                  className={`text-center border-l border-slate-200/80 p-1.5 font-semibold tabular-nums ${softTint}`}
+                                  key={dayKey}
+                                  className={`text-center border-l border-slate-200/80 p-1.5 font-semibold tabular-nums ${softTint} ${
+                                    code ? `shift-cell-${code}` : 'shift-cell--'
+                                  }`}
                                 >
                                   {code || '–'}
                                 </td>
                               );
                             })}
+
+                            <td className="text-center border-l border-slate-300 bg-sky-50/50 text-slate-800 font-bold tabular-nums px-1.5 py-1 print-total-col">
+                              {rowM}
+                            </td>
+                            <td className="text-center border-l border-slate-200 bg-amber-50/50 text-slate-800 font-bold tabular-nums px-1.5 py-1 print-total-col">
+                              {rowE}
+                            </td>
+                            <td className="text-center border-l border-slate-200 bg-slate-100/80 text-slate-900 font-bold tabular-nums px-1.5 py-1 print-total-col">
+                              {rowN}
+                            </td>
+                            <td className="text-center border-l border-slate-200 bg-emerald-50/50 text-emerald-900 font-bold tabular-nums px-1.5 py-1 print-total-col">
+                              {rowW}
+                            </td>
                           </tr>
                         );
                       })}
                     </tbody>
+
+                    {/* Lower Daily Totals Rows (Excludes WS and 1S per ward rules) */}
+                    <tfoot className="border-t-2 border-slate-300">
+                      <tr className="bg-sky-50/80 print-total-row-M">
+                        <td className="sticky left-0 z-10 print:static bg-sky-50 px-3 py-1.5 font-black text-[11px] uppercase text-sky-950 border-r border-slate-300">
+                          Morning Total
+                        </td>
+                        {Array.from({ length: activePeriod.daysInMonth }, (_, j) => {
+                          const dayKey = String(j + 1).padStart(2, '0');
+                          return (
+                            <td
+                              key={dayKey}
+                              className="text-center border-l border-slate-200 py-1.5 font-black text-sky-950 tabular-nums"
+                            >
+                              {wardDailyTotals[dayKey]?.m ?? 0}
+                            </td>
+                          );
+                        })}
+                        <td colSpan={4} className="border-l border-slate-300 bg-slate-50 print-total-spacer" />
+                      </tr>
+                      <tr className="bg-amber-50/80 border-t border-slate-200 print-total-row-E">
+                        <td className="sticky left-0 z-10 print:static bg-amber-50 px-3 py-1.5 font-black text-[11px] uppercase text-amber-950 border-r border-slate-300">
+                          Evening Total
+                        </td>
+                        {Array.from({ length: activePeriod.daysInMonth }, (_, j) => {
+                          const dayKey = String(j + 1).padStart(2, '0');
+                          return (
+                            <td
+                              key={dayKey}
+                              className="text-center border-l border-slate-200 py-1.5 font-black text-amber-950 tabular-nums"
+                            >
+                              {wardDailyTotals[dayKey]?.e ?? 0}
+                            </td>
+                          );
+                        })}
+                        <td colSpan={4} className="border-l border-slate-300 bg-slate-50 print-total-spacer" />
+                      </tr>
+                      <tr className="bg-slate-200/75 border-t border-slate-200 print-total-row-N">
+                        <td className="sticky left-0 z-10 print:static bg-slate-200 px-3 py-1.5 font-black text-[11px] uppercase text-slate-900 border-r border-slate-300">
+                          Night Total
+                        </td>
+                        {Array.from({ length: activePeriod.daysInMonth }, (_, j) => {
+                          const dayKey = String(j + 1).padStart(2, '0');
+                          return (
+                            <td
+                              key={dayKey}
+                              className="text-center border-l border-slate-200 py-1.5 font-black text-slate-900 tabular-nums"
+                            >
+                              {wardDailyTotals[dayKey]?.n ?? 0}
+                            </td>
+                          );
+                        })}
+                        <td colSpan={4} className="border-l border-slate-300 bg-slate-50 print-total-spacer" />
+                      </tr>
+                    </tfoot>
                   </table>
                 </div>
+
+                {filteredWardRows.length === 0 && (
+                  <p className="text-xs text-slate-500 text-center py-4 no-print">
+                    No staff members match &ldquo;{wardGridSearch}&rdquo;.
+                  </p>
+                )}
+
                 <p className="text-[11px] text-slate-500">
-                  1 Morning · 2 Evening · 3 Night · W Off · L Leave · O Other leave · H Holiday · P Compensation leave · O1–O3 On call · R Requested
+                  1 Morning · 1S Morning Special (excluded from daily totals) · 2 Evening · 3 Night · W Off · L Leave · O Other leave · H Holiday · P Compensation leave · O1–O3 On call · R Requested
                 </p>
               </div>
             ) : (

@@ -300,6 +300,7 @@ export function Controls({
               isSenior: Boolean(s.isSenior),
               isMale: Boolean(s.isMale),
               isHa: Boolean(s.isHa),
+              isWardSupervisor: Boolean(s.isWardSupervisor),
               hasCaringHours: Boolean(s.hasCaringHours),
               isAuthorizedDutyApprover: Boolean(s.isAuthorizedDutyApprover),
               maxMorning: s.maxMorning,
