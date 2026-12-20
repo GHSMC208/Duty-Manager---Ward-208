@@ -446,20 +446,11 @@ export const enforceSequenceCompliance = (
   const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
   const targetPrefix = `${year}-${String(monthIdx + 1).padStart(2, '0')}-`;
 
-  const isHaMember = (s: StaffMember): boolean => {
-    if (s.isHa) return true;
-    const trimmed = s.name.trim();
-    return (
-      trimmed.startsWith('HA') ||
-      trimmed.startsWith('(HA)') ||
-      trimmed.startsWith('MSA') ||
-      trimmed.startsWith('(MSA)')
-    );
-  };
-
-  const isWsMember = (s: StaffMember): boolean => {
-    const trimmed = s.name.trim();
-    return !!s.isWardSupervisor || trimmed.startsWith('WS') || trimmed.startsWith('(WS)');
+  const getCountedDailyShiftCode = (shift: ShiftType): '1' | '2' | '3' | null => {
+    if (shift === ShiftType.Morning || shift === ShiftType.RequestedMorning) return '1';
+    if (shift === ShiftType.Evening || shift === ShiftType.RequestedEvening) return '2';
+    if (shift === ShiftType.Night || shift === ShiftType.RequestedNight) return '3';
+    return null;
   };
 
   // Locked manual/requested anchors for the target month
@@ -482,11 +473,47 @@ export const enforceSequenceCompliance = (
   const anchorConflictWarnings: string[] = [];
   const repairedAssignments: Assignment[] = [];
 
+  // Track daily male nursing counts per shift (1-indexed day) so final compliance & W-promotion
+  // NEVER exceed config.maxMale on any shift (MSAs and Ward Supervisors are excluded from nursing gender caps).
+  const maxMaleLimit =
+    typeof config.maxMale === 'number' && Number.isFinite(config.maxMale) && config.maxMale > 0
+      ? Math.floor(config.maxMale)
+      : Infinity;
+  const dailyMaleCounts: Array<Record<'1' | '2' | '3', number>> = Array.from(
+    { length: daysInMonth + 1 },
+    () => ({ '1': 0, '2': 0, '3': 0 })
+  );
+
+  // Pre-count all locked anchors for male nursing staff so generated male shifts never crowd out anchors
+  for (const member of staff) {
+    if (member.isCounterPart || !member.isMale || isWsMember(member) || isMsaMember(member)) continue;
+    for (let d = 1; d <= daysInMonth; d++) {
+      const a = anchorMap.get(`${member.id}|${formatDateYMD(year, monthIdx, d)}`);
+      if (a) {
+        const code = getCountedDailyShiftCode(a);
+        if (code) dailyMaleCounts[d][code]++;
+      }
+    }
+  }
+
+  if (Number.isFinite(maxMaleLimit)) {
+    const shiftLabels: Record<'1' | '2' | '3', string> = { '1': 'Morning', '2': 'Evening', '3': 'Night' };
+    for (let d = 1; d <= daysInMonth; d++) {
+      for (const code of ['1', '2', '3'] as const) {
+        if (dailyMaleCounts[d][code] > maxMaleLimit) {
+          anchorConflictWarnings.push(
+            `${formatDateYMD(year, monthIdx, d)} (${shiftLabels[code]}): manual entries already assign ${dailyMaleCounts[d][code]} male staff (limit ${maxMaleLimit}).`
+          );
+        }
+      }
+    }
+  }
+
   for (const member of staff) {
     if (member.isCounterPart) continue;
 
-    const isHA = isHaMember(member);
     const isWS = isWsMember(member);
+    const isHA = isMsaMember(member);
     const rules = {
       maxConsecutiveDuty: isHA ? (config.haMaxConsecutiveDuty ?? config.maxConsecutiveDuty) : config.maxConsecutiveDuty,
       maxConsecutiveEvening: config.maxConsecutiveEvening || 2,
@@ -535,6 +562,13 @@ export const enforceSequenceCompliance = (
       return true;
     };
 
+    const fitsMaleLimit = (dayNum: number, cand: ShiftType): boolean => {
+      if (!member.isMale || isHA || isWS || !Number.isFinite(maxMaleLimit)) return true;
+      const code = getCountedDailyShiftCode(cand);
+      if (!code) return true;
+      return dailyMaleCounts[dayNum][code] < maxMaleLimit;
+    };
+
     const fitsOffLimit = (): boolean => usedCounts.W + remainingAnchors.W < limits.maxOff;
 
     const getRemainingRoom = (cand: ShiftType): number => {
@@ -574,6 +608,7 @@ export const enforceSequenceCompliance = (
       } else {
         const seqValid = isShiftSequenceCompatible(chosenShift, day, daysInMonth, state, getAnchorForDay, rules);
         const workLimitValid = fitsWorkingLimit(chosenShift);
+        const maleLimitValid = fitsMaleLimit(day, chosenShift);
         const chosenBucket = getStaffLimitBucket(chosenShift);
         const dow = new Date(year, monthIdx, day).getDay();
         const isWeekend = dow === 5 || dow === 6;
@@ -582,19 +617,20 @@ export const enforceSequenceCompliance = (
           ? (isWeekend ? [] : [ShiftType.Morning])
           : [ShiftType.Morning, ShiftType.Evening, ShiftType.Night];
 
-        if (!seqValid || !workLimitValid) {
+        if (!seqValid || !workLimitValid || !maleLimitValid) {
           const validWorkingCandidates = workingPool.filter(
             cand =>
               fitsWorkingLimit(cand) &&
+              fitsMaleLimit(day, cand) &&
               isShiftSequenceCompatible(cand, day, daysInMonth, state, getAnchorForDay, rules)
           );
 
-          if (!workLimitValid && fitsOffLimit()) {
+          if (!workLimitValid && maleLimitValid && fitsOffLimit()) {
             // Exceeded personal working shift cap while still having Off room -> safely assign Off
             chosenShift = ShiftType.Off;
           } else if (validWorkingCandidates.length > 0) {
             if (!seqValid) {
-              // Sequence repair: prefer closest progression shift that fits limits, else highest remaining room
+              // Sequence repair: prefer closest progression shift that fits limits and male cap
               const chosenBase = getBaseShiftCode(chosenShift);
               const prefOrder: ShiftType[] =
                 chosenBase === '1'
@@ -605,7 +641,7 @@ export const enforceSequenceCompliance = (
               chosenShift =
                 prefOrder.find(c => validWorkingCandidates.includes(c)) ?? validWorkingCandidates[0];
             } else {
-              // Over working limit AND out of Off room -> pick legal working shift with largest remaining quota
+              // Exceeded male cap or working limit -> pick legal working shift with largest remaining quota
               validWorkingCandidates.sort((a, b) => getRemainingRoom(b) - getRemainingRoom(a));
               chosenShift = validWorkingCandidates[0];
             }
@@ -614,11 +650,12 @@ export const enforceSequenceCompliance = (
           }
           repairedCount++;
         } else if (chosenBucket === 'W' && !fitsOffLimit() && !isWS) {
-          // Exceeded monthly Max Off Days -> promote to a legal working shift with remaining quota if possible
+          // Exceeded monthly Max Off Days -> promote to a legal working shift with remaining quota and male room
           const validWorkingCandidates = workingPool
             .filter(
               cand =>
                 fitsWorkingLimit(cand) &&
+                fitsMaleLimit(day, cand) &&
                 isShiftSequenceCompatible(cand, day, daysInMonth, state, getAnchorForDay, rules)
             )
             .sort((a, b) => getRemainingRoom(b) - getRemainingRoom(a));
@@ -627,6 +664,13 @@ export const enforceSequenceCompliance = (
             chosenShift = validWorkingCandidates[0];
             repairedCount++;
           }
+        }
+      }
+
+      if (!anchor && member.isMale && !isHA && !isWS) {
+        const countedCode = getCountedDailyShiftCode(chosenShift);
+        if (countedCode) {
+          dailyMaleCounts[day][countedCode]++;
         }
       }
 

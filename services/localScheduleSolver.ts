@@ -74,7 +74,8 @@ const getGroupRuleParams = (config: RosterConfig, isHA: boolean): GroupRuleParam
     : (config.minNightHoliday ?? config.minNight);
 
   const minSeniorVal = isHA ? (config.haMinSenior ?? config.minSenior) : config.minSenior;
-  const maxMaleVal = isHA ? (config.haMaxMale ?? config.maxMale) : config.maxMale;
+  // Gender balance (Max Male per shift) applies strictly to Nursing staff; RulesManager specifies it is not considered for MSA staff
+  const maxMaleVal = isHA ? 0 : config.maxMale;
   const maxCaringHoursVal = isHA
     ? (config.haMaxCaringHoursPerShift ?? config.maxCaringHoursPerShift ?? 2)
     : (config.maxCaringHoursPerShift ?? 2);
@@ -125,6 +126,7 @@ interface DailyTarget {
 }
 
 interface ScheduleScore {
+  maleOverflow: number;
   totalShortage: number;
   totalExcessOff: number;
   seniorShortage: number;
@@ -133,6 +135,7 @@ interface ScheduleScore {
 }
 
 const isScoreBetter = (a: ScheduleScore, b: ScheduleScore): boolean => {
+  if (a.maleOverflow !== b.maleOverflow) return a.maleOverflow < b.maleOverflow;
   if (a.totalShortage !== b.totalShortage) return a.totalShortage < b.totalShortage;
   if (a.totalExcessOff !== b.totalExcessOff) return a.totalExcessOff < b.totalExcessOff;
   if (a.seniorShortage !== b.seniorShortage) return a.seniorShortage < b.seniorShortage;
@@ -332,10 +335,55 @@ export const optimizeGroupSchedule = (
     if (newB) countsList[sIdx][newB]++;
   };
 
-  const canApplySingle = (sIdx: number, d: number, newShift: ShiftType): boolean => {
+  const wouldExceedMaxMale = (sIdx: number, d: number, newShift: ShiftType): boolean => {
+    if (params.maxMaleVal <= 0 || !groupStaff[sIdx].isMale) return false;
+    const newCode = isCountedForDailyShiftTotal(newShift);
+    if (!newCode) return false;
+    const oldCode = isCountedForDailyShiftTotal(grid[sIdx][d]);
+    if (oldCode === newCode) return false;
+    return dayMetrics[d][newCode].males >= params.maxMaleVal;
+  };
+
+  const wouldGroupMoveExceedMaxMale = (
+    changes: Array<{ sIdx: number; d: number; newShift: ShiftType }>
+  ): boolean => {
+    if (params.maxMaleVal <= 0) return false;
+    const maleDeltas = new Map<string, number>();
+    for (const ch of changes) {
+      if (!groupStaff[ch.sIdx].isMale) continue;
+      const oldCode = isCountedForDailyShiftTotal(grid[ch.sIdx][ch.d]);
+      const newCode = isCountedForDailyShiftTotal(ch.newShift);
+      if (oldCode === newCode) continue;
+      if (oldCode) {
+        const k = `${ch.d}|${oldCode}`;
+        maleDeltas.set(k, (maleDeltas.get(k) || 0) - 1);
+      }
+      if (newCode) {
+        const k = `${ch.d}|${newCode}`;
+        maleDeltas.set(k, (maleDeltas.get(k) || 0) + 1);
+      }
+    }
+    for (const [k, delta] of maleDeltas.entries()) {
+      if (delta <= 0) continue;
+      const [dStr, code] = k.split('|') as [string, '1' | '2' | '3'];
+      const d = Number(dStr);
+      if (dayMetrics[d][code].males + delta > params.maxMaleVal) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const canApplySingle = (
+    sIdx: number,
+    d: number,
+    newShift: ShiftType,
+    ignoreMaleCapForAtomicSwap = false
+  ): boolean => {
     if (anchored[sIdx][d]) return false;
     const oldShift = grid[sIdx][d];
     if (oldShift === newShift) return false;
+    if (!ignoreMaleCapForAtomicSwap && wouldExceedMaxMale(sIdx, d, newShift)) return false;
     grid[sIdx][d] = newShift;
     const ok = isStaffRowValid(sIdx);
     grid[sIdx][d] = oldShift;
@@ -347,9 +395,19 @@ export const optimizeGroupSchedule = (
     d1: number,
     sh1: ShiftType,
     d2: number,
-    sh2: ShiftType
+    sh2: ShiftType,
+    ignoreMaleCapForAtomicSwap = false
   ): boolean => {
     if (d1 === d2 || anchored[sIdx][d1] || anchored[sIdx][d2]) return false;
+    if (
+      !ignoreMaleCapForAtomicSwap &&
+      wouldGroupMoveExceedMaxMale([
+        { sIdx, d: d1, newShift: sh1 },
+        { sIdx, d: d2, newShift: sh2 }
+      ])
+    ) {
+      return false;
+    }
     const old1 = grid[sIdx][d1];
     const old2 = grid[sIdx][d2];
     grid[sIdx][d1] = sh1;
@@ -378,7 +436,6 @@ export const optimizeGroupSchedule = (
   const violatesSoftBalanceIfAdded = (sIdx: number, d: number, code: '1' | '2' | '3'): boolean => {
     const s = groupStaff[sIdx];
     const m = dayMetrics[d][code];
-    if (s.isMale && params.maxMaleVal > 0 && m.males >= params.maxMaleVal) return true;
     if (!s.isMale && s.hasCaringHours && params.maxCaringHoursVal > 0 && m.caring >= params.maxCaringHoursVal) return true;
     return false;
   };
@@ -405,6 +462,108 @@ export const optimizeGroupSchedule = (
   const runLocalSwapPasses = (maxIters: number) => {
     for (let iter = 0; iter < maxIters; iter++) {
       let improved = false;
+
+    // --- STAGE M: Hard Max-Male Per Shift Repair (eliminates any > maxMaleVal shift first) ---
+    if (params.maxMaleVal > 0) {
+      for (let d = 0; d < daysInMonth; d++) {
+        for (const overCode of ['1', '2', '3'] as const) {
+          while (dayMetrics[d][overCode].males > params.maxMaleVal) {
+            let fixedMale = false;
+            const overType = shiftCodeToType(overCode);
+
+            // Candidate non-anchored male staff currently assigned to overCode on day d
+            const maleCandidates: number[] = [];
+            for (let mIdx = 0; mIdx < staffCount; mIdx++) {
+              if (!groupStaff[mIdx].isMale || anchored[mIdx][d]) continue;
+              if (isCountedForDailyShiftTotal(grid[mIdx][d]) !== overCode) continue;
+              maleCandidates.push(mIdx);
+            }
+            if (maleCandidates.length === 0) break;
+
+            // M1: Same-day swap of a male on overCode with a female on another shift (otherCode) that has male room
+            for (const mIdx of maleCandidates) {
+              if (fixedMale) break;
+              for (const otherCode of ['1', '2', '3'] as const) {
+                if (otherCode === overCode) continue;
+                if (dayMetrics[d][otherCode].males >= params.maxMaleVal) continue;
+                if (getStaffRemainingWorkingRoom(mIdx, otherCode) <= 0) continue;
+                const otherType = shiftCodeToType(otherCode);
+                if (!canApplySingle(mIdx, d, otherType)) continue;
+
+                for (let fIdx = 0; fIdx < staffCount; fIdx++) {
+                  if (groupStaff[fIdx].isMale || anchored[fIdx][d]) continue;
+                  if (isCountedForDailyShiftTotal(grid[fIdx][d]) !== otherCode) continue;
+                  if (getStaffRemainingWorkingRoom(fIdx, overCode) <= 0) continue;
+                  if (!canApplySingle(fIdx, d, overType)) continue;
+
+                  setCell(mIdx, d, otherType);
+                  setCell(fIdx, d, overType);
+                  improved = true;
+                  fixedMale = true;
+                  break;
+                }
+                if (fixedMale) break;
+              }
+            }
+
+            // M2: Same-day swap of a male on overCode with an Off female (preserves daily shift total)
+            if (!fixedMale) {
+              for (const mIdx of maleCandidates) {
+                if (fixedMale) break;
+                if (!canApplySingle(mIdx, d, ShiftType.Off)) continue;
+
+                let bestF = -1;
+                for (let fIdx = 0; fIdx < staffCount; fIdx++) {
+                  if (groupStaff[fIdx].isMale || anchored[fIdx][d] || grid[fIdx][d] !== ShiftType.Off) continue;
+                  if (getStaffRemainingWorkingRoom(fIdx, overCode) <= 0) continue;
+                  if (!canApplySingle(fIdx, d, overType)) continue;
+                  if (
+                    bestF === -1 ||
+                    getStaffExcessOff(fIdx) > getStaffExcessOff(bestF) ||
+                    (getStaffExcessOff(fIdx) === getStaffExcessOff(bestF) && countsList[fIdx].W > countsList[bestF].W)
+                  ) {
+                    bestF = fIdx;
+                  }
+                }
+
+                if (bestF !== -1) {
+                  setCell(mIdx, d, ShiftType.Off);
+                  setCell(bestF, d, overType);
+                  improved = true;
+                  fixedMale = true;
+                }
+              }
+            }
+
+            // M3: Move male directly to another shift on day d with male room, OR set male to Off
+            if (!fixedMale) {
+              for (const mIdx of maleCandidates) {
+                if (fixedMale) break;
+                for (const otherCode of ['1', '2', '3'] as const) {
+                  if (otherCode === overCode) continue;
+                  if (dayMetrics[d][otherCode].males >= params.maxMaleVal) continue;
+                  if (getStaffRemainingWorkingRoom(mIdx, otherCode) <= 0) continue;
+                  const otherType = shiftCodeToType(otherCode);
+                  if (canApplySingle(mIdx, d, otherType)) {
+                    setCell(mIdx, d, otherType);
+                    improved = true;
+                    fixedMale = true;
+                    break;
+                  }
+                }
+                if (!fixedMale && canApplySingle(mIdx, d, ShiftType.Off)) {
+                  setCell(mIdx, d, ShiftType.Off);
+                  improved = true;
+                  fixedMale = true;
+                }
+              }
+            }
+
+            if (!fixedMale) break;
+          }
+        }
+      }
+    }
 
     // --- STAGE A: Direct Shortage Fill (W -> needed shift) ---
     for (let d = 0; d < daysInMonth; d++) {
@@ -478,7 +637,15 @@ export const optimizeGroupSchedule = (
             for (let bIdx = 0; bIdx < staffCount; bIdx++) {
               if (bIdx === aIdx || anchored[bIdx][d] || grid[bIdx][d] !== ShiftType.Off) continue;
               if (getStaffRemainingWorkingRoom(bIdx, curCode) <= 0) continue;
-              if (!canApplySingle(bIdx, d, curType)) continue;
+              if (
+                wouldGroupMoveExceedMaxMale([
+                  { sIdx: aIdx, d, newShift: needType },
+                  { sIdx: bIdx, d, newShift: curType }
+                ])
+              ) {
+                continue;
+              }
+              if (!canApplySingle(bIdx, d, curType, true)) continue;
               if (
                 bestB === -1 ||
                 getStaffExcessOff(bIdx) > getStaffExcessOff(bestB) ||
@@ -547,7 +714,16 @@ export const optimizeGroupSchedule = (
                 for (let bIdx = 0; bIdx < staffCount; bIdx++) {
                   if (bIdx === sIdx || anchored[bIdx][dOther] || grid[bIdx][dOther] !== ShiftType.Off) continue;
                   if (getStaffRemainingWorkingRoom(bIdx, otherCode) <= 0) continue;
-                  if (!canApplySingle(bIdx, dOther, otherType)) continue;
+                  if (
+                    wouldGroupMoveExceedMaxMale([
+                      { sIdx, d: dOther, newShift: ShiftType.Off },
+                      { sIdx, d: dShort, newShift: needType },
+                      { sIdx: bIdx, d: dOther, newShift: otherType }
+                    ])
+                  ) {
+                    continue;
+                  }
+                  if (!canApplySingle(bIdx, dOther, otherType, true)) continue;
                   if (
                     bestB === -1 ||
                     getStaffExcessOff(bIdx) > getStaffExcessOff(bestB) ||
@@ -603,7 +779,16 @@ export const optimizeGroupSchedule = (
               const bCur = grid[bIdx][d - 1];
               if (bCur !== ShiftType.Off && bCur !== ShiftType.Morning) continue;
               if (getStaffRemainingWorkingRoom(bIdx, '2') <= 0) continue;
-              if (!canApplySingle(bIdx, d - 1, ShiftType.Evening)) continue;
+              if (
+                wouldGroupMoveExceedMaxMale([
+                  { sIdx, d: d - 1, newShift: ShiftType.Morning },
+                  { sIdx, d, newShift: needType },
+                  { sIdx: bIdx, d: d - 1, newShift: ShiftType.Evening }
+                ])
+              ) {
+                continue;
+              }
+              if (!canApplySingle(bIdx, d - 1, ShiftType.Evening, true)) continue;
               const score =
                 (bCur === ShiftType.Off ? 100 : 0) +
                 getStaffExcessOff(bIdx) * 50 +
@@ -714,6 +899,19 @@ export const optimizeGroupSchedule = (
               }
 
               if (allCovered) {
+                const groupChanges: Array<{ sIdx: number; d: number; newShift: ShiftType }> = [
+                  { sIdx, d: d - 2, newShift: p0 },
+                  { sIdx, d: d - 1, newShift: p1 },
+                  { sIdx, d, newShift: p2 }
+                ];
+                if (dayDSwapIdx !== -1) {
+                  groupChanges.push({ sIdx: dayDSwapIdx, d, newShift: ShiftType.Morning });
+                }
+                for (const h of helpers) {
+                  groupChanges.push({ sIdx: h.bIdx, d: h.day, newShift: ShiftType.Evening });
+                }
+                if (wouldGroupMoveExceedMaxMale(groupChanges)) continue;
+
                 setCell(sIdx, d - 2, p0);
                 setCell(sIdx, d - 1, p1);
                 setCell(sIdx, d, p2);
@@ -749,7 +947,16 @@ export const optimizeGroupSchedule = (
           for (let cIdx = 0; cIdx < staffCount; cIdx++) {
             if (cIdx === sIdx || anchored[cIdx][d] || grid[cIdx][d] !== ShiftType.Evening) continue;
             if (getStaffRemainingWorkingRoom(cIdx, '1') <= 0) continue;
-            if (canApplySingle(cIdx, d, ShiftType.Morning)) {
+            if (
+              wouldGroupMoveExceedMaxMale([
+                { sIdx, d: d - 1, newShift: ShiftType.Morning },
+                { sIdx, d, newShift: ShiftType.Evening },
+                { sIdx: cIdx, d, newShift: ShiftType.Morning }
+              ])
+            ) {
+              continue;
+            }
+            if (canApplySingle(cIdx, d, ShiftType.Morning, true)) {
               dayDSwapIdx = cIdx;
               break;
             }
@@ -773,7 +980,17 @@ export const optimizeGroupSchedule = (
             const bCur = grid[bIdx][d - 1];
             if (bCur !== ShiftType.Off && bCur !== ShiftType.Morning) continue;
             if (getStaffRemainingWorkingRoom(bIdx, '2') <= 0) continue;
-            if (!canApplySingle(bIdx, d - 1, ShiftType.Evening)) continue;
+            if (
+              wouldGroupMoveExceedMaxMale([
+                { sIdx, d: d - 1, newShift: ShiftType.Morning },
+                { sIdx, d, newShift: ShiftType.Evening },
+                { sIdx: dayDSwapIdx, d, newShift: ShiftType.Morning },
+                { sIdx: bIdx, d: d - 1, newShift: ShiftType.Evening }
+              ])
+            ) {
+              continue;
+            }
+            if (!canApplySingle(bIdx, d - 1, ShiftType.Evening, true)) continue;
             const sc = (bCur === ShiftType.Off ? 100 : 0) + getStaffExcessOff(bIdx) * 50 + countsList[bIdx].W;
             if (sc > bestScore) {
               bestScore = sc;
@@ -821,7 +1038,16 @@ export const optimizeGroupSchedule = (
             const bCur = grid[bIdx][d + 1];
             if (bCur !== ShiftType.Off && bCur !== ShiftType.Evening) continue;
             if (getStaffRemainingWorkingRoom(bIdx, '1') <= 0) continue;
-            if (!canApplySingle(bIdx, d + 1, ShiftType.Morning)) continue;
+            if (
+              wouldGroupMoveExceedMaxMale([
+                { sIdx, d, newShift: ShiftType.Evening },
+                { sIdx, d: d + 1, newShift: ShiftType.Evening },
+                { sIdx: bIdx, d: d + 1, newShift: ShiftType.Morning }
+              ])
+            ) {
+              continue;
+            }
+            if (!canApplySingle(bIdx, d + 1, ShiftType.Morning, true)) continue;
             const sc =
               (bCur === ShiftType.Off ? 100 : 0) +
               getStaffExcessOff(bIdx) * 50 +
@@ -879,6 +1105,8 @@ export const optimizeGroupSchedule = (
           }
           if (blockedAnchor) continue;
 
+          if (wouldExceedMaxMale(sIdx, d, ShiftType.Night)) continue;
+
           // Save and test sIdx row with d -> Night and non-anchored [d+1..recEnd] -> Off
           const saved: ShiftType[] = [];
           for (let k = d; k <= recEnd; k++) saved.push(grid[sIdx][k]);
@@ -911,7 +1139,15 @@ export const optimizeGroupSchedule = (
             for (let bIdx = 0; bIdx < staffCount; bIdx++) {
               if (usedHelpers.has(bIdx) || anchored[bIdx][k] || grid[bIdx][k] !== ShiftType.Off) continue;
               if (getStaffRemainingWorkingRoom(bIdx, oldCode) <= 0) continue;
-              if (!canApplySingle(bIdx, k, coverType)) continue;
+              if (
+                wouldGroupMoveExceedMaxMale([
+                  { sIdx, d: k, newShift: k === d ? ShiftType.Night : ShiftType.Off },
+                  { sIdx: bIdx, d: k, newShift: coverType }
+                ])
+              ) {
+                continue;
+              }
+              if (!canApplySingle(bIdx, k, coverType, true)) continue;
               const score = getStaffExcessOff(bIdx) * 100 + countsList[bIdx].W * 10 + getStaffRemainingWorkingRoom(bIdx, oldCode);
               if (score > bestScore) {
                 bestScore = score;
@@ -928,6 +1164,17 @@ export const optimizeGroupSchedule = (
           }
 
           if (allCovered) {
+            const atomicChanges: Array<{ sIdx: number; d: number; newShift: ShiftType }> = [
+              { sIdx, d, newShift: ShiftType.Night }
+            ];
+            for (let k = d + 1; k <= recEnd; k++) {
+              if (!anchored[sIdx][k]) atomicChanges.push({ sIdx, d: k, newShift: ShiftType.Off });
+            }
+            for (const c of covers) {
+              atomicChanges.push({ sIdx: c.bIdx, d: c.day, newShift: c.shift });
+            }
+            if (wouldGroupMoveExceedMaxMale(atomicChanges)) continue;
+
             setCell(sIdx, d, ShiftType.Night);
             for (let k = d + 1; k <= recEnd; k++) {
               if (!anchored[sIdx][k]) setCell(sIdx, k, ShiftType.Off);
@@ -1062,7 +1309,15 @@ export const optimizeGroupSchedule = (
               continue;
             }
             if (getStaffRemainingWorkingRoom(bIdx, '3') <= 0) continue;
-            if (!canApplySingle(bIdx, d, ShiftType.Night)) continue;
+            if (
+              wouldGroupMoveExceedMaxMale([
+                { sIdx, d, newShift: repType },
+                { sIdx: bIdx, d, newShift: ShiftType.Night }
+              ])
+            ) {
+              continue;
+            }
+            if (!canApplySingle(bIdx, d, ShiftType.Night, true)) continue;
 
             // Only accept if B won't end up with excess W (taking Night on day d doesn't add W unless B already has W after d, which canApplySingle verified)
             const bNewW = countsList[bIdx].W - (bCur === ShiftType.Off ? 1 : 0);
@@ -1192,6 +1447,18 @@ export const optimizeGroupSchedule = (
               }
 
               if (dailyOk) {
+                const e2bChanges: Array<{ sIdx: number; d: number; newShift: ShiftType }> = [
+                  { sIdx, d, newShift: n0 },
+                  { sIdx, d: d + 1, newShift: n1 },
+                  { sIdx, d: d + 2, newShift: n2 }
+                ];
+                for (let k = d; k <= recEnd; k++) {
+                  if (!anchored[bIdx][k]) {
+                    e2bChanges.push({ sIdx: bIdx, d: k, newShift: k < d + 2 ? ShiftType.Night : ShiftType.Off });
+                  }
+                }
+                if (wouldGroupMoveExceedMaxMale(e2bChanges)) continue;
+
                 for (let k = d; k <= recEnd; k++) {
                   if (!anchored[bIdx][k]) {
                     setCell(bIdx, k, k < d + 2 ? ShiftType.Night : ShiftType.Off);
@@ -1234,7 +1501,16 @@ export const optimizeGroupSchedule = (
           for (let bIdx = 0; bIdx < staffCount; bIdx++) {
             if (bIdx === sIdx || anchored[bIdx][d - 1] || grid[bIdx][d - 1] !== ShiftType.Morning) continue;
             if (getStaffRemainingWorkingRoom(bIdx, '2') <= 0) continue;
-            if (!canApplySingle(bIdx, d - 1, ShiftType.Evening)) continue;
+            if (
+              wouldGroupMoveExceedMaxMale([
+                { sIdx, d: d - 1, newShift: ShiftType.Morning },
+                { sIdx, d, newShift: dNew },
+                { sIdx: bIdx, d: d - 1, newShift: ShiftType.Evening }
+              ])
+            ) {
+              continue;
+            }
+            if (!canApplySingle(bIdx, d - 1, ShiftType.Evening, true)) continue;
 
             setCell(sIdx, d - 1, ShiftType.Morning);
             setCell(sIdx, d, dNew);
@@ -1275,7 +1551,7 @@ export const optimizeGroupSchedule = (
                 if (bIdx === sIdx || anchored[bIdx][vd] || grid[bIdx][vd] !== ShiftType.Morning) continue;
                 if (helpers.some(h => h.bIdx === bIdx)) continue;
                 if (getStaffRemainingWorkingRoom(bIdx, '2') <= 0) continue;
-                if (canApplySingle(bIdx, vd, ShiftType.Evening)) {
+                if (canApplySingle(bIdx, vd, ShiftType.Evening, true)) {
                   foundB = bIdx;
                   break;
                 }
@@ -1288,6 +1564,16 @@ export const optimizeGroupSchedule = (
             }
 
             if (allOk) {
+              const f2Changes: Array<{ sIdx: number; d: number; newShift: ShiftType }> = [
+                { sIdx, d: d - 2, newShift: p0 },
+                { sIdx, d: d - 1, newShift: p1 },
+                { sIdx, d, newShift: p2 }
+              ];
+              for (const h of helpers) {
+                f2Changes.push({ sIdx: h.bIdx, d: h.day, newShift: ShiftType.Evening });
+              }
+              if (wouldGroupMoveExceedMaxMale(f2Changes)) continue;
+
               setCell(sIdx, d - 2, p0);
               setCell(sIdx, d - 1, p1);
               setCell(sIdx, d, p2);
@@ -1370,7 +1656,16 @@ export const optimizeGroupSchedule = (
                 if (anchored[sIdx][recEnd] || grid[sIdx][recEnd] !== ShiftType.Off) continue;
                 const extraRoom = bVacCode === repCode ? 2 : 1;
                 if (getStaffRemainingWorkingRoom(sIdx, bVacCode) < extraRoom) continue;
-                if (!canApplyPairSameStaff(sIdx, d, repType, recEnd, shiftCodeToType(bVacCode))) continue;
+                const e3Changes: Array<{ sIdx: number; d: number; newShift: ShiftType }> = [
+                  { sIdx: bIdx, d, newShift: ShiftType.Night },
+                  { sIdx, d, newShift: repType },
+                  { sIdx, d: recEnd, newShift: shiftCodeToType(bVacCode) }
+                ];
+                for (let k = d + 1; k <= recEnd; k++) {
+                  if (!anchored[bIdx][k]) e3Changes.push({ sIdx: bIdx, d: k, newShift: ShiftType.Off });
+                }
+                if (wouldGroupMoveExceedMaxMale(e3Changes)) continue;
+                if (!canApplyPairSameStaff(sIdx, d, repType, recEnd, shiftCodeToType(bVacCode), true)) continue;
 
                 // Apply atomic merge
                 setCell(bIdx, d, ShiftType.Night);
@@ -1394,7 +1689,15 @@ export const optimizeGroupSchedule = (
                   }
                 }
                 if (!surplusOk) continue;
-                if (!canApplySingle(sIdx, d, repType)) continue;
+                const e3Changes: Array<{ sIdx: number; d: number; newShift: ShiftType }> = [
+                  { sIdx: bIdx, d, newShift: ShiftType.Night },
+                  { sIdx, d, newShift: repType }
+                ];
+                for (let k = d + 1; k <= recEnd; k++) {
+                  if (!anchored[bIdx][k]) e3Changes.push({ sIdx: bIdx, d: k, newShift: ShiftType.Off });
+                }
+                if (wouldGroupMoveExceedMaxMale(e3Changes)) continue;
+                if (!canApplySingle(sIdx, d, repType, true)) continue;
 
                 setCell(bIdx, d, ShiftType.Night);
                 for (let k = d + 1; k <= recEnd; k++) {
@@ -1442,7 +1745,15 @@ export const optimizeGroupSchedule = (
             continue;
           }
 
-          if (!canApplySingle(sIdx, d, bShift)) continue;
+          if (
+            wouldGroupMoveExceedMaxMale([
+              { sIdx, d, newShift: bShift },
+              { sIdx: bIdx, d, newShift: ShiftType.Off }
+            ])
+          ) {
+            continue;
+          }
+          if (!canApplySingle(sIdx, d, bShift, true)) continue;
           if (!canApplySingle(bIdx, d, ShiftType.Off)) continue;
 
           setCell(sIdx, d, bShift);
@@ -1468,14 +1779,22 @@ export const optimizeGroupSchedule = (
               if (!senCurCode || senCurCode === needCode) continue;
               if (dayMetrics[d][senCurCode].seniors <= params.minSeniorVal) continue;
               if (getStaffRemainingWorkingRoom(senIdx, needCode) <= 0) continue;
-              if (!canApplySingle(senIdx, d, needType)) continue;
+              if (!canApplySingle(senIdx, d, needType, true)) continue;
 
               const senCurType = shiftCodeToType(senCurCode);
               for (let jrIdx = 0; jrIdx < staffCount; jrIdx++) {
                 if (groupStaff[jrIdx].isSenior || anchored[jrIdx][d]) continue;
                 if (isCountedForDailyShiftTotal(grid[jrIdx][d]) !== needCode) continue;
                 if (getStaffRemainingWorkingRoom(jrIdx, senCurCode) <= 0) continue;
-                if (!canApplySingle(jrIdx, d, senCurType)) continue;
+                if (
+                  wouldGroupMoveExceedMaxMale([
+                    { sIdx: senIdx, d, newShift: needType },
+                    { sIdx: jrIdx, d, newShift: senCurType }
+                  ])
+                ) {
+                  continue;
+                }
+                if (!canApplySingle(jrIdx, d, senCurType, true)) continue;
 
                 setCell(senIdx, d, needType);
                 setCell(jrIdx, d, senCurType);
@@ -1490,14 +1809,17 @@ export const optimizeGroupSchedule = (
               for (let senIdx = 0; senIdx < staffCount && !fixed; senIdx++) {
                 if (!groupStaff[senIdx].isSenior || anchored[senIdx][d] || grid[senIdx][d] !== ShiftType.Off) continue;
                 if (getStaffRemainingWorkingRoom(senIdx, needCode) <= 0) continue;
-                if (!canApplySingle(senIdx, d, needType)) continue;
+                if (!canApplySingle(senIdx, d, needType, true)) continue;
 
-                // Prefer swapping with a Junior on needCode who has W headroom so total daily count stays balanced
+                const senNeedsMaleSwap = wouldExceedMaxMale(senIdx, d, needType);
+
+                // Prefer swapping with a Junior on needCode who has W headroom (and MUST swap with a Male Junior if male cap is full)
                 let jrSwap = -1;
-                if (dayMetrics[d][needCode].total >= dailyTargets[d][needCode]) {
+                if (senNeedsMaleSwap || dayMetrics[d][needCode].total >= dailyTargets[d][needCode]) {
                   for (let jrIdx = 0; jrIdx < staffCount; jrIdx++) {
                     if (groupStaff[jrIdx].isSenior || anchored[jrIdx][d]) continue;
                     if (isCountedForDailyShiftTotal(grid[jrIdx][d]) !== needCode) continue;
+                    if (senNeedsMaleSwap && !groupStaff[jrIdx].isMale) continue;
                     const jrMaxOff = limitsList[jrIdx].maxOff;
                     if (Number.isFinite(jrMaxOff) && countsList[jrIdx].W + 1 > jrMaxOff) continue;
                     if (canApplySingle(jrIdx, d, ShiftType.Off)) {
@@ -1506,6 +1828,8 @@ export const optimizeGroupSchedule = (
                     }
                   }
                 }
+
+                if (senNeedsMaleSwap && jrSwap === -1) continue;
 
                 setCell(senIdx, d, needType);
                 if (jrSwap !== -1) setCell(jrSwap, d, ShiftType.Off);
@@ -1527,6 +1851,7 @@ export const optimizeGroupSchedule = (
   runLocalSwapPasses(35);
 
   const computeCurrentScore = (): ScheduleScore => {
+    let maleOverflow = 0;
     let totalShortage = 0;
     let seniorShortage = 0;
     let softBalanceOverflow = 0;
@@ -1538,7 +1863,7 @@ export const optimizeGroupSchedule = (
           seniorShortage += Math.max(0, params.minSeniorVal - m.seniors);
         }
         if (params.maxMaleVal > 0) {
-          softBalanceOverflow += Math.max(0, m.males - params.maxMaleVal);
+          maleOverflow += Math.max(0, m.males - params.maxMaleVal);
         }
         if (params.maxCaringHoursVal > 0) {
           softBalanceOverflow += Math.max(0, m.caring - params.maxCaringHoursVal);
@@ -1560,6 +1885,7 @@ export const optimizeGroupSchedule = (
     }
 
     return {
+      maleOverflow,
       totalShortage,
       totalExcessOff,
       seniorShortage,
@@ -1571,15 +1897,14 @@ export const optimizeGroupSchedule = (
   // --- STAGE I: Full-Month Single-Staff Exact Sequence+Limit DP with Guided Local Search (GLS) ---
   // Re-optimizes an entire 31-day row for one staff member at a time using dynamic programming over
   // exact sequence states (prevShift, consecutiveDuty, consecutiveEvening, consecutiveNight, mandatoryOffRemaining)
-  // while strictly preserving every anchor and individual monthly shift limit (maxMorning, maxEvening, maxNight).
-  // Globally resolves multi-day deadlocks, shifts entire 5-day stretches to cover daily shortages, and reduces
-  // total Off (W) days down to or below monthly limits whenever needed to satisfy daily minimums!
+  // while strictly preserving every anchor, max male per shift, and individual monthly shift limits.
   const runDeepDP = options?.runDeepDP ?? true;
   const dpSweeps = options?.dpSweeps ?? 12;
 
   if (runDeepDP && staffCount > 0 && dpSweeps > 0) {
     let bestScore = computeCurrentScore();
     const isPerfect = (sc: ScheduleScore) =>
+      sc.maleOverflow === 0 &&
       sc.totalShortage === 0 &&
       sc.totalExcessOff === 0 &&
       sc.seniorShortage === 0 &&
@@ -1709,7 +2034,7 @@ export const optimizeGroupSchedule = (
           else if (packMode) s1 = otherTotM[d] === t1 ? 95 : otherTotM[d] === t1 + 1 ? 25 : -40;
           else s1 = -15 - Math.min(20, (otherTotM[d] - t1) * 8);
           if (isSen && otherSenM[d] < params.minSeniorVal) s1 += 350;
-          if (isMale && params.maxMaleVal > 0 && otherMaleM[d] >= params.maxMaleVal) s1 -= 90;
+          if (isMale && params.maxMaleVal > 0 && otherMaleM[d] >= params.maxMaleVal) s1 -= 100000;
           if (isCar && params.maxCaringHoursVal > 0 && otherCarM[d] >= params.maxCaringHoursVal) s1 -= 90;
           stepScore1[d] = s1;
 
@@ -1718,7 +2043,7 @@ export const optimizeGroupSchedule = (
           else if (packMode) s2 = otherTotE[d] === t2 ? 70 : otherTotE[d] === t2 + 1 ? 15 : -45;
           else s2 = -18 - Math.min(20, (otherTotE[d] - t2) * 8);
           if (isSen && otherSenE[d] < params.minSeniorVal) s2 += 350;
-          if (isMale && params.maxMaleVal > 0 && otherMaleE[d] >= params.maxMaleVal) s2 -= 90;
+          if (isMale && params.maxMaleVal > 0 && otherMaleE[d] >= params.maxMaleVal) s2 -= 100000;
           if (isCar && params.maxCaringHoursVal > 0 && otherCarE[d] >= params.maxCaringHoursVal) s2 -= 90;
           stepScore2[d] = s2;
 
@@ -1727,7 +2052,7 @@ export const optimizeGroupSchedule = (
           else if (packMode) s3 = otherTotN[d] === t3 ? 20 : -60;
           else s3 = -25 - Math.min(20, (otherTotN[d] - t3) * 8);
           if (isSen && otherSenN[d] < params.minSeniorVal) s3 += 350;
-          if (isMale && params.maxMaleVal > 0 && otherMaleN[d] >= params.maxMaleVal) s3 -= 90;
+          if (isMale && params.maxMaleVal > 0 && otherMaleN[d] >= params.maxMaleVal) s3 -= 100000;
           if (isCar && params.maxCaringHoursVal > 0 && otherCarN[d] >= params.maxCaringHoursVal) s3 -= 90;
           if (member.hasCaringHours) s3 -= 40;
           stepScore3[d] = s3;
@@ -1813,6 +2138,17 @@ export const optimizeGroupSchedule = (
                 if (bucket === '1' && nextM + futureM > lim.maxMorning) continue;
                 if (bucket === '2' && nextE + futureE > lim.maxEvening) continue;
                 if (bucket === '3' && nextN + futureN > lim.maxNight) continue;
+                // HARD CONSTRAINT: Never place a male staff member onto a shift that already reached maxMaleVal
+                if (isMale && params.maxMaleVal > 0) {
+                  const candCounted = isCountedForDailyShiftTotal(sh);
+                  if (
+                    (candCounted === '1' && otherMaleM[d] >= params.maxMaleVal) ||
+                    (candCounted === '2' && otherMaleE[d] >= params.maxMaleVal) ||
+                    (candCounted === '3' && otherMaleN[d] >= params.maxMaleVal)
+                  ) {
+                    continue;
+                  }
+                }
               }
 
               // Advance sequence state (matches advanceSequenceState 100%)
@@ -2336,11 +2672,18 @@ export const generateLocalRoster = (
 
         const candBase = getBaseShiftCode(candidateShift);
 
-        // Soft balance limits per shift (male cap & caring-hours cap)
+        // HARD CONSTRAINT 3 (NEVER RELAXED): max male staff per shift
+        if (
+          s.isMale &&
+          params.maxMaleVal > 0 &&
+          (candBase === '1' || candBase === '2' || candBase === '3') &&
+          shiftMetrics[candBase].males >= params.maxMaleVal
+        ) {
+          return false;
+        }
+
+        // Soft balance limit per shift (caring-hours cap)
         if (!options.ignoreSoftBalance && (candBase === '1' || candBase === '2' || candBase === '3')) {
-          if (s.isMale && params.maxMaleVal > 0 && shiftMetrics[candBase].males >= params.maxMaleVal) {
-            return false;
-          }
           if (!s.isMale && s.hasCaringHours && params.maxCaringHoursVal > 0 && shiftMetrics[candBase].caring >= params.maxCaringHoursVal) {
             return false;
           }
@@ -2669,8 +3012,9 @@ export const generateLocalRoster = (
         bestResult = optimized;
       }
 
-      // Perfect coverage + zero excess W + zero senior shortage -> no need to try further strategies
+      // Perfect coverage + zero male overflow + zero excess W + zero senior shortage -> no need to try further strategies
       if (
+        bestResult.score.maleOverflow === 0 &&
         bestResult.score.totalShortage === 0 &&
         bestResult.score.totalExcessOff === 0 &&
         bestResult.score.seniorShortage === 0 &&
@@ -2681,10 +3025,11 @@ export const generateLocalRoster = (
     }
 
     // Run Full-Month Exact Single-Staff DP + Guided Local Search (GLS) + interleaved multi-staff swaps
-    // on the winning candidate whenever any daily shortage, excess W, senior shortage, or balance overflow remains!
+    // on the winning candidate whenever any male overflow, daily shortage, excess W, senior shortage, or balance overflow remains!
     if (
       bestResult &&
-      (bestResult.score.totalShortage > 0 ||
+      (bestResult.score.maleOverflow > 0 ||
+        bestResult.score.totalShortage > 0 ||
         bestResult.score.totalExcessOff > 0 ||
         bestResult.score.seniorShortage > 0 ||
         bestResult.score.softBalanceOverflow > 0)

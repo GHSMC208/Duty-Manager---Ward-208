@@ -107,7 +107,7 @@ export const generateRoster = async (
        - Limits: Max ${config.maxConsecutiveEvening} Eve shifts and ${config.maxConsecutiveNight} Night shifts consecutively.`
       : `2. BALANCING RULES:
        - Every shift MUST have at least ${minSeniorVal} Senior staff members (isSenior: true) from this category if available.
-       - Max Male staff per shift: ${maxMaleVal}.
+       - STRICT HARD LIMIT — Max Male staff per shift: ${maxMaleVal}. NEVER assign more than ${maxMaleVal} male staff members (isMale: true) to the same shift (Morning, Evening, or Night) on any date.
        - Max Caring Hours staff per shift: ${maxCaringHoursVal}. Do NOT assign more than ${maxCaringHoursVal} female staff with caring hours (hasCaringHours: true) on duty in the same shift on any day.
        - Recovery: AT LEAST ${offAfterNightVal} Off (W) days MUST follow ANY Night (3) shift or Night shift series before returning to work.
        - Max Consecutive Duties: ${maxConsecutiveDutyVal} days max working before a 'W'.
