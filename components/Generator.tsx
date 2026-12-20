@@ -3,7 +3,7 @@ import { StaffMember, RosterConfig, Assignment } from '../types';
 import { ICONS } from '../constants';
 import { generateRoster } from '../services/geminiService';
 import { generateLocalRoster, SolverResult } from '../services/localScheduleSolver';
-import { enforceSequenceCompliance, getBaseShiftCode } from '../utils/sequenceRules';
+import { enforceSequenceCompliance, getBaseShiftCode, isMsaMember } from '../utils/sequenceRules';
 import { 
   Cpu, 
   Sparkles, 
@@ -18,7 +18,8 @@ import {
   Eye,
   EyeOff,
   RefreshCw,
-  Info
+  Info,
+  Users
 } from 'lucide-react';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -70,8 +71,24 @@ const Generator: React.FC<Props> = ({
     `${currentMonthInfo.year}-${(currentMonthInfo.monthIdx + 1).toString().padStart(2, '0')}-25`;
 
   const [targetPeriod, setTargetPeriod] = useState<'current' | 'next'>('next');
+  const [targetRotaScope, setTargetRotaScope] = useState<'nursing' | 'msa' | 'both'>('nursing');
   const [deployDate, setDeployDate] = useState<string>(defaultDeployDate);
   const [autoDeploy, setAutoDeploy] = useState<boolean>(!!config.isNextMonthDeployed);
+
+  const nursingStaff = staff.filter(s => !isMsaMember(s));
+  const msaStaff = staff.filter(s => isMsaMember(s));
+  const activeTargetStaff =
+    targetRotaScope === 'nursing'
+      ? nursingStaff
+      : targetRotaScope === 'msa'
+      ? msaStaff
+      : staff;
+  const targetRotaLabel =
+    targetRotaScope === 'nursing'
+      ? 'Nursing Duty Rota'
+      : targetRotaScope === 'msa'
+      ? 'MSA Duty Rota'
+      : 'Nursing & MSA Duty Rotas';
 
   const targetMonth = targetPeriod === 'next' ? nextMonthInfo.month : currentMonthInfo.month;
   const targetYear = targetPeriod === 'next' ? nextMonthInfo.year : currentMonthInfo.year;
@@ -82,6 +99,15 @@ const Generator: React.FC<Props> = ({
     const isSupervisor = currentUserRole === "admin" || currentUserRole === 'nurse_supervisor' || currentUserRole === 'ward_supervisor';
     if (currentUserRole && !isSupervisor) {
       setError('Authority Restriction: Only Nurse Supervisors (NS) or Admins have the authority to edit or generate the duty rota.');
+      return;
+    }
+
+    if (activeTargetStaff.length === 0) {
+      setError(
+        targetRotaScope === 'msa'
+          ? 'No MSA (Medical Service Aid) staff found in the Staff Directory. Add or designate MSA staff first.'
+          : 'No Nursing staff found in the Staff Directory.'
+      );
       return;
     }
 
@@ -103,16 +129,17 @@ const Generator: React.FC<Props> = ({
 
       const targetMonthIdx = MONTHS.indexOf(targetMonth);
       const targetPrefix = `${targetYear}-${(targetMonthIdx + 1).toString().padStart(2, '0')}-`;
+      const targetStaffIds = new Set(activeTargetStaff.map(s => s.id));
 
       if (selectedEngine === 'local') {
-        // Fast local rule-based solver
-        const result = generateLocalRoster(staff, targetConfig, assignments);
+        // Fast local rule-based solver scoped to selected duty rota
+        const result = generateLocalRoster(activeTargetStaff, targetConfig, assignments);
         newGenerated = result.assignments;
         setLastStats(result.stats);
       } else {
         // Gemini AI API generation (sequence-verified inside generateRoster)
-        newGenerated = await generateRoster(staff, targetConfig, assignments, apiKeyInput);
-        const check = enforceSequenceCompliance(staff, targetConfig, newGenerated, assignments, targetYear, targetMonthIdx);
+        newGenerated = await generateRoster(activeTargetStaff, targetConfig, assignments, apiKeyInput);
+        const check = enforceSequenceCompliance(activeTargetStaff, targetConfig, newGenerated, assignments, targetYear, targetMonthIdx);
         let morningCount = 0;
         let eveningCount = 0;
         let nightCount = 0;
@@ -137,9 +164,13 @@ const Generator: React.FC<Props> = ({
         });
       }
 
-      // Merge generated assignments cleanly with existing assignments from other months
-      const otherAssignments = assignments.filter(a => !a.date.startsWith(targetPrefix));
-      const combined = [...otherAssignments, ...newGenerated];
+      // Merge generated assignments ONLY for the targeted duty rota staff in the target month,
+      // preserving the other duty rota (MSA vs Nursing) and all other months untouched.
+      const scopedGenerated = newGenerated.filter(a => targetStaffIds.has(a.staffId));
+      const otherAssignments = assignments.filter(
+        a => !(a.date.startsWith(targetPrefix) && targetStaffIds.has(a.staffId))
+      );
+      const combined = [...otherAssignments, ...scopedGenerated];
 
       onGenerate(combined);
       if (onUpdateConfig) {
@@ -149,8 +180,8 @@ const Generator: React.FC<Props> = ({
       const engineName = selectedEngine === 'local' ? 'Local System Solver' : 'Gemini AI Engine';
       setSuccessMessage(
         targetPeriod === 'next'
-          ? `Next Scheduling Month (${targetMonth} ${targetYear}) draft generated using Shift Rules. Review in Rota Schedule and click Release to Staff when ready.`
-          : `Successfully generated Current Ongoing Month (${targetMonth} ${targetYear}) schedule using ${engineName}.`
+          ? `${targetRotaLabel} draft for ${targetMonth} ${targetYear} generated using Shift Rules. Review in Rota Schedule and click Release to Staff when ready.`
+          : `Successfully generated ${targetRotaLabel} for ${targetMonth} ${targetYear} using ${engineName}.`
       );
     } catch (err: any) {
       setError(err.message || 'Failed to generate schedule. Please check your configuration and try again.');
@@ -367,19 +398,107 @@ const Generator: React.FC<Props> = ({
         </div>
 
 
+        {/* Target Duty Rota Selector (Nursing vs MSA) */}
+        <div className="p-6 bg-slate-50/50 border-b border-slate-100 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="text-xs font-black uppercase text-slate-600 tracking-wider block">
+              3. Select Target Duty Rota
+            </label>
+            <span className="text-xs text-slate-500 font-medium">
+              MSAs are excluded from the Nursing schedule and have their own independent duty rota
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={() => setTargetRotaScope('nursing')}
+              className={`px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-all flex items-center gap-2 border shadow-2xs cursor-pointer ${
+                targetRotaScope === 'nursing'
+                  ? 'bg-indigo-600 text-white border-indigo-600 ring-2 ring-indigo-200'
+                  : 'bg-white text-slate-700 hover:bg-slate-50 border-slate-200'
+              }`}
+            >
+              <Users size={15} />
+              <span>Nursing Duty Rota</span>
+              <span className={`px-2 py-0.5 text-[10px] font-black rounded-md tabular-nums ${
+                targetRotaScope === 'nursing' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
+              }`}>
+                {nursingStaff.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTargetRotaScope('msa')}
+              className={`px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-all flex items-center gap-2 border shadow-2xs cursor-pointer ${
+                targetRotaScope === 'msa'
+                  ? 'bg-emerald-600 text-white border-emerald-600 ring-2 ring-emerald-200'
+                  : 'bg-white text-slate-700 hover:bg-slate-50 border-slate-200'
+              }`}
+            >
+              <Users size={15} />
+              <span>MSA Duty Rota</span>
+              <span className={`px-2 py-0.5 text-[10px] font-black rounded-md tabular-nums ${
+                targetRotaScope === 'msa' ? 'bg-white/20 text-white' : 'bg-emerald-50 text-emerald-700'
+              }`}>
+                {msaStaff.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTargetRotaScope('both')}
+              className={`px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-all flex items-center gap-2 border shadow-2xs cursor-pointer ${
+                targetRotaScope === 'both'
+                  ? 'bg-slate-800 text-white border-slate-800 ring-2 ring-slate-300'
+                  : 'bg-white text-slate-700 hover:bg-slate-50 border-slate-200'
+              }`}
+            >
+              <Sparkles size={15} />
+              <span>Generate Both Rotas</span>
+              <span className={`px-2 py-0.5 text-[10px] font-black rounded-md tabular-nums ${
+                targetRotaScope === 'both' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
+              }`}>
+                {nursingStaff.length} + {msaStaff.length}
+              </span>
+            </button>
+          </div>
+        </div>
+
         {/* Summary Metric Cards */}
         <div className="p-6 grid grid-cols-1 md:grid-cols-4 gap-4">
           <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200">
-            <span className="text-xs text-slate-500 uppercase font-bold tracking-wider block">Active Ward Staff</span>
-            <div className="text-2xl font-black mt-1 text-slate-800">{staff.length}</div>
+            <span className="text-xs text-slate-500 uppercase font-bold tracking-wider block">
+              {targetRotaScope === 'nursing'
+                ? 'Nursing Staff'
+                : targetRotaScope === 'msa'
+                ? 'MSA Staff'
+                : 'Nursing + MSA Staff'}
+            </span>
+            <div className="text-2xl font-black mt-1 text-slate-800 tabular-nums">{activeTargetStaff.length}</div>
+            <div className="text-[11px] font-semibold text-slate-500 mt-0.5">
+              {targetRotaScope === 'nursing'
+                ? `${msaStaff.length} MSA excluded`
+                : targetRotaScope === 'msa'
+                ? 'Dedicated MSA schedule'
+                : `${nursingStaff.length} Nursing · ${msaStaff.length} MSA`}
+            </div>
           </div>
           <div className="bg-indigo-50/60 p-4 rounded-2xl border border-indigo-100">
             <span className="text-xs text-indigo-600 uppercase font-bold tracking-wider block">Target Period</span>
             <div className="text-2xl font-black mt-1 text-indigo-950">{targetMonth} {targetYear}</div>
           </div>
           <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200">
-            <span className="text-xs text-slate-500 uppercase font-bold tracking-wider block">Min Morning Staff</span>
-            <div className="text-2xl font-black mt-1 text-slate-800">{config.minMorning}</div>
+            <span className="text-xs text-slate-500 uppercase font-bold tracking-wider block">
+              {targetRotaScope === 'msa' ? 'MSA Min Morning' : targetRotaScope === 'both' ? 'Min Morning (N / MSA)' : 'Min Morning Nurses'}
+            </span>
+            <div className="text-2xl font-black mt-1 text-slate-800 tabular-nums">
+              {targetRotaScope === 'msa'
+                ? config.haMinMorning ?? 2
+                : targetRotaScope === 'both'
+                ? `${config.minMorning} / ${config.haMinMorning ?? 2}`
+                : config.minMorning}
+            </div>
           </div>
           <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200">
             <span className="text-xs text-slate-500 uppercase font-bold tracking-wider block">Active Engine</span>
@@ -398,9 +517,9 @@ const Generator: React.FC<Props> = ({
               "Preserves all manually entered duties and requests (R1, R2, R3, RW, L, O, P, H) as fixed anchors",
               "Strictly enforces sequence rules: Morning only after W/L/O/H/P/1; Evening only after W/L/O/H/P/1/2; Night after any shift (including previous-month boundary & forward anchors)",
               "Strictly enforces all individual staff shift limits (Max M, Max E, Max N, and Max Off per month — including 0-shift exemptions and anchored reservations)",
+              "Excludes MSA staff from the Nursing schedule and generates their own dedicated MSA Duty Rota using separate MSA daily minimums",
               "Ensures minimum staffing per shift (Morning, Evening, Night for Weekdays, Weekends, Holidays — excluding WS and 1S from daily totals)",
-              "Enforces mandatory recovery days (Off) following any Night shift series and consecutive duty limits",
-              "Maintains senior nurse coverage and respects male and caring hours limits per shift"
+              "Enforces mandatory recovery days (Off) following any Night shift series, senior nurse coverage, and male/caring hours limits"
             ].map((feature, idx) => (
               <li key={idx} className="flex items-center gap-2.5 text-xs font-semibold text-slate-600 bg-slate-50 p-2.5 rounded-xl border border-slate-100">
                 <CheckCircle2 size={15} className="text-emerald-500 shrink-0" />
@@ -520,13 +639,13 @@ const Generator: React.FC<Props> = ({
             {isGenerating ? (
               <>
                 <RefreshCw size={18} className="animate-spin" />
-                <span>Generating {targetMonth} {targetYear} Duty Schedule ({engine === 'local' ? 'Local Engine' : 'Gemini AI'})...</span>
+                <span>Generating {targetRotaLabel} for {targetMonth} {targetYear} ({engine === 'local' ? 'Local Engine' : 'Gemini AI'})...</span>
               </>
             ) : (
               <>
                 {engine === 'local' ? <Cpu size={18} /> : <Sparkles size={18} className="text-amber-400" />}
                 <span>
-                  Generate with {engine === 'local' ? 'Local System' : 'Gemini AI'} for {targetMonth} {targetYear}
+                  Generate {targetRotaLabel} ({targetMonth} {targetYear})
                 </span>
               </>
             )}

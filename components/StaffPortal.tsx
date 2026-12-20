@@ -31,6 +31,7 @@ import { MONTHS, THEME_SHIFT_STYLES } from '../constants';
 import { CardLayout } from './StaffCardsView';
 import { StaffLicenseCardModal } from './StaffLicenseCardModal';
 import { PasswordAuthModal, PendingAuthUser } from './PasswordAuthModal';
+import { isMsaMember } from '../utils/sequenceRules';
 
 interface StaffPortalProps {
   staff: StaffMember[];
@@ -1224,11 +1225,11 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
                   const assignment = staffAssignments.find(a => a.date === dateStr);
                   const shiftCode = assignment ? assignment.shift : ShiftType.None;
 
-                  // Find co-workers on same shift
+                  // Find co-workers on same shift within the same duty rota (Nursing vs MSA)
                   const sameShiftCoWorkers = assignments
                     .filter(a => a.date === dateStr && a.shift === shiftCode && a.staffId !== currentStaff.id)
                     .map(a => staff.find(s => s.id === a.staffId))
-                    .filter(Boolean) as StaffMember[];
+                    .filter((cw): cw is StaffMember => Boolean(cw) && isMsaMember(cw) === isMsaMember(currentStaff));
 
                   const isExpanded = expandedDate === dateStr;
 
@@ -1274,7 +1275,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
                                   sameShiftCoWorkers.map(cw => (
                                     <div key={cw.id} className="flex justify-between text-slate-700 font-medium">
                                       <span>{cw.name}</span>
-                                      <span className="text-[9px] text-slate-400 font-mono">{cw.isSenior ? 'Senior' : 'Junior'}</span>
+                                      <span className="text-[9px] text-slate-400 font-mono">{cw.isSenior ? 'Senior' : isMsaMember(cw) ? 'MSA' : 'Junior'}</span>
                                     </div>
                                   ))
                                 )}
@@ -1690,11 +1691,13 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
                         className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500"
                       >
                         <option value="">-- Select Colleague --</option>
-                        {staff.filter(s => s.id !== currentStaff.id).map(s => (
-                          <option key={s.id} value={s.id}>
-                            {s.name} ({s.id}) {s.isSenior ? '[Senior]' : ''}
-                          </option>
-                        ))}
+                        {staff
+                          .filter(s => s.id !== currentStaff.id && isMsaMember(s) === isMsaMember(currentStaff))
+                          .map(s => (
+                            <option key={s.id} value={s.id}>
+                              {s.name} ({s.id}) {s.isSenior ? '[Senior]' : isMsaMember(s) ? '[MSA]' : ''}
+                            </option>
+                          ))}
                       </select>
                     </div>
                   </div>

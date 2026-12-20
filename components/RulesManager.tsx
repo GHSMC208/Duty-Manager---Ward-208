@@ -272,7 +272,7 @@ const RulesManager: React.FC<Props> = ({ config, onUpdate, staff, assignments })
               }`} />
               <p className="text-sm font-bold text-gray-700">
                 {smartAnalysis.status === 'critical' 
-                  ? `Insufficient Staff: You are ${smartAnalysis.minStaffNeeded - staff.length} short. Rota generation may fail.` 
+                  ? `Insufficient Staff: You are ${Math.max(0, smartAnalysis.minStaffNeeded - smartAnalysis.workingStaffCount)} short. Rota generation may fail.` 
                   : smartAnalysis.status === 'warning'
                   ? `Borderline Coverage: Minimum requirements met, but only ${smartAnalysis.maxLeaveAllowed} person can safely take leave.`
                   : `Optimal Staffing: You can afford to have up to ${smartAnalysis.maxLeaveAllowed} staff members on leave.`}

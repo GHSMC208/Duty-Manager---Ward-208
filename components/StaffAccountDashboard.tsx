@@ -98,6 +98,11 @@ function normalizeName(name?: string): string {
     .toLowerCase();
 }
 
+function isMsaRow(row?: PublishedRow | null): boolean {
+  if (!row || row.isWardSupervisor) return false;
+  return Boolean(row.isHa) || /^(?:\((?:HA|MSA)\)|HA|MSA)\b/i.test((row.name || '').trim());
+}
+
 function getShiftTimeLabel(shift: string): string {
   if ([ShiftType.Morning, ShiftType.MorningSpecial, ShiftType.MorningOnCall, ShiftType.RequestedMorning].includes(shift as ShiftType)) {
     return '07:00 - 15:00 (8 hrs)';
@@ -597,17 +602,44 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
 
   const showUnlinkedHint = Boolean(activeRoster && !activeStaffRow && activeRoster.rows.length > 0);
 
+  const [wardGridRotaScope, setWardGridRotaScope] = useState<'nursing' | 'msa'>('nursing');
+
+  useEffect(() => {
+    setWardGridRotaScope(staffProfile.isHa ? 'msa' : 'nursing');
+  }, [staffProfile.isHa]);
+
+  const nursingWardRows = useMemo(
+    () => (activeRoster?.rows || []).filter(r => !isMsaRow(r)),
+    [activeRoster]
+  );
+
+  const msaWardRows = useMemo(
+    () => (activeRoster?.rows || []).filter(r => isMsaRow(r)),
+    [activeRoster]
+  );
+
+  const effectiveWardScope: 'nursing' | 'msa' = useMemo(() => {
+    if (wardGridRotaScope === 'msa' && msaWardRows.length === 0 && nursingWardRows.length > 0) {
+      return 'nursing';
+    }
+    if (wardGridRotaScope === 'nursing' && nursingWardRows.length === 0 && msaWardRows.length > 0) {
+      return 'msa';
+    }
+    return wardGridRotaScope;
+  }, [wardGridRotaScope, msaWardRows.length, nursingWardRows.length]);
+
+  const scopedWardRows = effectiveWardScope === 'msa' ? msaWardRows : nursingWardRows;
+
   const filteredWardRows = useMemo(() => {
-    if (!activeRoster?.rows) return [];
     const q = wardGridSearch.trim().toLowerCase();
-    if (!q) return activeRoster.rows;
-    return activeRoster.rows.filter(
+    if (!q) return scopedWardRows;
+    return scopedWardRows.filter(
       r =>
         r.name.toLowerCase().includes(q) ||
         (r.id || '').toLowerCase().includes(q) ||
         (r.jobTitle || '').toLowerCase().includes(q)
     );
-  }, [activeRoster, wardGridSearch]);
+  }, [scopedWardRows, wardGridSearch]);
 
   return (
     <div className="min-h-screen bg-[#f8fafc] text-slate-900 print:bg-white">
@@ -1224,7 +1256,10 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                     const sameShiftCoWorkers =
                       shiftCode && shiftCode !== ShiftType.None && shiftCode !== ShiftType.Off && activeRoster
                         ? activeRoster.rows.filter(
-                            r => r.name !== activeStaffRow?.name && r.days?.[dayKey] === shiftCode
+                            r =>
+                              r.name !== activeStaffRow?.name &&
+                              isMsaRow(r) === Boolean(staffProfile.isHa) &&
+                              r.days?.[dayKey] === shiftCode
                           )
                         : [];
 
@@ -1329,17 +1364,44 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
             <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3 no-print">
               <div>
                 <h3 className="text-base font-black text-slate-800 flex items-center gap-2">
-                  <Table2 size={18} className="text-indigo-600" />
+                  <Table2 size={18} className={effectiveWardScope === 'msa' ? 'text-emerald-600' : 'text-indigo-600'} />
                   <span>
-                    {wardName} Ward Rota Schedule ({activePeriod.month} {activePeriod.year})
+                    {wardName} {effectiveWardScope === 'msa' ? 'MSA Duty Rota' : 'Nursing Duty Rota'} ({activePeriod.month} {activePeriod.year})
                   </span>
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Read-only published ward duty grid · {activeRoster?.rows.length || 0} staff members · Your row is highlighted
+                  Read-only published {effectiveWardScope === 'msa' ? 'MSA' : 'nursing'} duty grid · {scopedWardRows.length} staff members · Your row is highlighted
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto justify-start lg:justify-end">
+                {nursingWardRows.length > 0 && msaWardRows.length > 0 && (
+                  <div className="inline-flex bg-slate-100 p-0.5 rounded-xl border border-slate-200">
+                    <button
+                      type="button"
+                      onClick={() => setWardGridRotaScope('nursing')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-black transition cursor-pointer ${
+                        effectiveWardScope === 'nursing'
+                          ? 'bg-indigo-600 text-white shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Nursing ({nursingWardRows.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setWardGridRotaScope('msa')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-black transition cursor-pointer ${
+                        effectiveWardScope === 'msa'
+                          ? 'bg-emerald-600 text-white shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      MSA ({msaWardRows.length})
+                    </button>
+                  </div>
+                )}
+
                 <div className="relative flex-1 sm:flex-initial min-w-[190px]">
                   <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                   <input
@@ -1358,7 +1420,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 disabled:opacity-50 text-white text-xs font-black uppercase tracking-wider transition cursor-pointer whitespace-nowrap"
                 >
                   <Printer size={14} />
-                  Print Ward Rota
+                  Print {effectiveWardScope === 'msa' ? 'MSA' : 'Ward'} Rota
                 </button>
               </div>
             </div>
@@ -1366,7 +1428,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
             {/* Print-only title header for landscape Ward Rota printout */}
             <div className="hidden print:flex justify-between items-baseline border-b border-slate-400 pb-1.5 mb-2">
               <div className="font-black text-sm text-slate-900 uppercase">
-                {wardName} — Ward Duty Rota ({activePeriod.month} {activePeriod.year})
+                {wardName} — {effectiveWardScope === 'msa' ? 'MSA Duty Rota' : 'Nursing Duty Rota'} ({activePeriod.month} {activePeriod.year})
               </div>
               <div className="text-[10px] text-slate-600 font-semibold">
                 Staff Copy · {staffProfile.name}

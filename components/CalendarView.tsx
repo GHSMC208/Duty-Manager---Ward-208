@@ -21,8 +21,10 @@ import {
   Lock,
   Send,
   Clock,
-  History
+  History,
+  Users
 } from 'lucide-react';
+import { isMsaMember } from '../utils/sequenceRules';
 import ShiftGrid from './ShiftGrid';
 import StaffCardsView from './StaffCardsView';
 import DailyAssignmentsPrintView from './DailyAssignmentsPrintView';
@@ -104,6 +106,17 @@ const CalendarView: React.FC<Props> = ({
     currentUser?.nurseDesignation === 'SN' || 
     currentUser?.nurseDesignation === 'MSA' ||
     currentUser?.nurseDesignation === 'HA');
+
+  const isLoggedInMsa =
+    currentUser?.nurseDesignation === 'MSA' ||
+    currentUser?.nurseDesignation === 'HA';
+
+  // Separate Nursing Duty Rota and dedicated MSA Duty Rota (MSAs are not counted in the nursing schedule)
+  const nursingStaff = useMemo(() => staff.filter(s => !isMsaMember(s)), [staff]);
+  const msaStaff = useMemo(() => staff.filter(s => isMsaMember(s)), [staff]);
+  const [rotaScope, setRotaScope] = useState<'nursing' | 'msa'>(isLoggedInMsa ? 'msa' : 'nursing');
+  const scopedStaff = rotaScope === 'msa' ? msaStaff : nursingStaff;
+  const activeRotaLabel = rotaScope === 'msa' ? 'MSA Duty Rota' : 'Nursing Duty Rota';
 
   // Can the user edit the shifts? System Admin and Nurse Supervisors (NS) have authority to edit the duty rota
   const canEdit = (isAdmin || (isSupervisor && !isLeadership && !isStaffOrMsa)) && !!onUpdateAssignment;
@@ -205,7 +218,7 @@ const CalendarView: React.FC<Props> = ({
   );
 
   const slotShiftCounts = useMemo(() => {
-    const staffIds = new Set(staff.map(s => s.id));
+    const staffIds = new Set(scopedStaff.map(s => s.id));
     const counts: Record<string, number> = {};
     for (const slot of rotaSlots) counts[slot.key] = 0;
     for (const a of assignments) {
@@ -214,7 +227,7 @@ const CalendarView: React.FC<Props> = ({
       if (prefix in counts) counts[prefix] += 1;
     }
     return counts;
-  }, [assignments, rotaSlots, staff]);
+  }, [assignments, rotaSlots, scopedStaff]);
 
   const isPeriodReleased = (periodKey: string) => Boolean(publishedMonths[periodKey]);
 
@@ -299,46 +312,74 @@ const CalendarView: React.FC<Props> = ({
 
   const prev5AssignmentsCount = useMemo(() => {
     const datesSet = new Set(prevMonthLast5Days);
-    const staffIds = new Set(staff.map(s => s.id));
+    const staffIds = new Set(scopedStaff.map(s => s.id));
     return assignments.filter(a => datesSet.has(a.date) && a.shift !== ShiftType.None && staffIds.has(a.staffId)).length;
-  }, [assignments, prevMonthLast5Days, staff]);
+  }, [assignments, prevMonthLast5Days, scopedStaff]);
 
   const currentMonthAssignmentsCount = useMemo(() => {
+    const datesSet = new Set(currentMonthDays);
+    const staffIds = new Set(scopedStaff.map(s => s.id));
+    return assignments.filter(a => datesSet.has(a.date) && a.shift !== ShiftType.None && staffIds.has(a.staffId)).length;
+  }, [assignments, currentMonthDays, scopedStaff]);
+
+  const totalCurrentMonthAllStaffCount = useMemo(() => {
     const datesSet = new Set(currentMonthDays);
     const staffIds = new Set(staff.map(s => s.id));
     return assignments.filter(a => datesSet.has(a.date) && a.shift !== ShiftType.None && staffIds.has(a.staffId)).length;
   }, [assignments, currentMonthDays, staff]);
 
   const executeResetPrev5 = () => {
-    if (onResetPreviousMonthLast5Days) {
-      onResetPreviousMonthLast5Days();
-    } else if (onUpdateBatch) {
+    if (onUpdateBatch) {
       const updates: Assignment[] = [];
-      staff.forEach(s => {
+      scopedStaff.forEach(s => {
         prevMonthLast5Days.forEach(date => {
           updates.push({ staffId: s.id, date, shift: ShiftType.None });
         });
       });
       onUpdateBatch(updates);
+    } else if (onResetPreviousMonthLast5Days) {
+      onResetPreviousMonthLast5Days();
     }
     setConfirmModal(null);
-    showFeedback("Previous month's last 5 context days duty entries have been successfully reset.");
+    showFeedback(`Previous month's last 5 context days have been reset for ${activeRotaLabel}.`);
   };
 
   const executeResetCurrent = () => {
-    if (onResetCurrentMonth) {
-      onResetCurrentMonth();
-    } else if (onUpdateBatch) {
+    if (onUpdateBatch) {
       const updates: Assignment[] = [];
-      staff.forEach(s => {
+      scopedStaff.forEach(s => {
         currentMonthDays.forEach(date => {
           updates.push({ staffId: s.id, date, shift: ShiftType.None });
         });
       });
       onUpdateBatch(updates);
+    } else if (onResetCurrentMonth) {
+      onResetCurrentMonth();
     }
     setConfirmModal(null);
-    showFeedback(`Current month (${effectiveConfig.month} ${effectiveConfig.year}) duty entries have been successfully reset.`);
+    showFeedback(`${effectiveConfig.month} ${effectiveConfig.year} ${activeRotaLabel} duty entries have been reset.`);
+  };
+
+  const handleExportScopedCSV = () => {
+    const totalDays = new Date(effectiveConfig.year, monthIdx + 1, 0).getDate();
+    const headers = ['ID', 'Name', ...Array.from({ length: totalDays }, (_, i) => (i + 1).toString())];
+    const rows = scopedStaff.map(member => {
+      const row = [member.id, member.name.replace(/,/g, '')];
+      for (let day = 1; day <= totalDays; day++) {
+        const dateStr = `${effectiveConfig.year}-${(monthIdx + 1).toString().padStart(2, '0')}-${day.toString().padStart(2, '0')}`;
+        const assignment = assignments.find(a => a.staffId === member.id && a.date === dateStr);
+        row.push(assignment ? assignment.shift : ShiftType.None);
+      }
+      return row;
+    });
+    const csvContent = [headers, ...rows].map(e => e.join(',')).join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    const wardSlug = (effectiveConfig.wardName || 'ward').replace(/\s+/g, '_');
+    const prefix = rotaScope === 'msa' ? 'msa_duty_rota' : 'nursing_duty_rota';
+    link.setAttribute('download', `${prefix}_${wardSlug}_${effectiveConfig.month}_${effectiveConfig.year}.csv`);
+    link.click();
   };
 
   const handleImportFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -522,8 +563,8 @@ const CalendarView: React.FC<Props> = ({
           {releaseConfirmOpen && (
             <div className="bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-800">
               <span>
-                Release <strong>{effectiveConfig.month} {effectiveConfig.year}</strong> ({currentMonthAssignmentsCount}{' '}
-                assigned shifts) to all Ward 208 staff members?
+                Release <strong>{effectiveConfig.month} {effectiveConfig.year}</strong> ({totalCurrentMonthAllStaffCount}{' '}
+                assigned shifts across Nursing &amp; MSA rotas) to all Ward 208 staff members?
               </span>
               <div className="flex items-center gap-2">
                 <button
@@ -580,13 +621,66 @@ const CalendarView: React.FC<Props> = ({
         </div>
       )}
 
+      {/* Dedicated Duty Rota Switcher: Nursing Duty Rota vs MSA Duty Rota */}
+      <div className="p-3 bg-white rounded-2xl border border-slate-200/90 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex p-1 bg-slate-100 rounded-xl border border-slate-200">
+            <button
+              type="button"
+              onClick={() => setRotaScope('nursing')}
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-black uppercase tracking-wider transition-all cursor-pointer ${
+                rotaScope === 'nursing'
+                  ? 'bg-slate-900 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Users size={14} />
+              <span>Nursing Duty Rota</span>
+              <span
+                className={`px-1.5 py-0.5 rounded-md text-[10px] font-black ${
+                  rotaScope === 'nursing' ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
+                }`}
+              >
+                {nursingStaff.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setRotaScope('msa')}
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-black uppercase tracking-wider transition-all cursor-pointer ${
+                rotaScope === 'msa'
+                  ? 'bg-emerald-700 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-emerald-800'
+              }`}
+            >
+              <Users size={14} />
+              <span>MSA Duty Rota</span>
+              <span
+                className={`px-1.5 py-0.5 rounded-md text-[10px] font-black ${
+                  rotaScope === 'msa' ? 'bg-white/20 text-white' : 'bg-emerald-100 text-emerald-800'
+                }`}
+              >
+                {msaStaff.length}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <p className="text-[11px] font-semibold text-slate-500">
+          {rotaScope === 'msa'
+            ? 'Dedicated Medical Service Aid (MSA) duty rota — tracked separately from the Nursing schedule.'
+            : 'Nursing schedule only — MSA staff are not counted here and have their own dedicated MSA Duty Rota.'}
+        </p>
+      </div>
+
       {/* Top Controls & Action Bar */}
       <div className="p-4 sm:p-5 bg-white rounded-2xl border border-slate-200/90 shadow-sm flex flex-col xl:flex-row items-start xl:items-center justify-between gap-4 no-print">
         
         {/* Left: Ward Title, Ward Selector & View Modes */}
         <div className="flex flex-col sm:flex-row sm:items-center gap-4 flex-wrap">
           <div className="flex items-center gap-3 flex-wrap">
-            <div className="p-2.5 bg-blue-50 text-blue-600 rounded-xl border border-blue-100 shrink-0">
+            <div className={`p-2.5 rounded-xl border shrink-0 ${rotaScope === 'msa' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-blue-50 text-blue-600 border-blue-100'}`}>
               <CalendarIcon size={20} />
             </div>
             <div>
@@ -594,9 +688,18 @@ const CalendarView: React.FC<Props> = ({
                 <h2 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight">
                   {effectiveConfig.wardName ? `${effectiveConfig.wardName} — ` : ''}{effectiveConfig.month} {effectiveConfig.year}
                 </h2>
+                <span className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider border ${
+                  rotaScope === 'msa'
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : 'bg-blue-50 text-blue-800 border-blue-200'
+                }`}>
+                  {activeRotaLabel}
+                </span>
               </div>
               <p className="text-xs font-medium text-slate-500">
-                Official Ward Duty Rota & Assignments • {staff.length} Active Personnel
+                {rotaScope === 'msa'
+                  ? `Dedicated MSA Duty Rota & Assignments • ${scopedStaff.length} Active MSA Staff`
+                  : `Official Nursing Duty Rota & Assignments • ${scopedStaff.length} Active Nursing Personnel`}
               </p>
             </div>
           </div>
@@ -772,9 +875,9 @@ const CalendarView: React.FC<Props> = ({
             {/* Export CSV */}
             {onExportCSV && (
               <button 
-                onClick={onExportCSV}
+                onClick={handleExportScopedCSV}
                 className="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl transition font-bold text-xs shadow-2xs cursor-pointer active:scale-95"
-                title="Download Ward Rota as CSV File"
+                title={`Download ${activeRotaLabel} as CSV File`}
               >
                 <Download size={14} />
                 <span>Export CSV</span>
@@ -872,7 +975,7 @@ const CalendarView: React.FC<Props> = ({
               ) : (
                 <>
                   <p>
-                    You are about to reset <strong className="text-slate-900">all shift assignments</strong> for the entire month of <strong className="text-slate-900">{effectiveConfig.month} {effectiveConfig.year}</strong> across {staff.length} staff members.
+                    You are about to reset <strong className="text-slate-900">all shift assignments</strong> in the <strong className="text-slate-900">{activeRotaLabel}</strong> for <strong className="text-slate-900">{effectiveConfig.month} {effectiveConfig.year}</strong> across {scopedStaff.length} staff members.
                   </p>
                   <p className="text-rose-800 font-medium">
                     Currently assigned: <strong>{currentMonthAssignmentsCount}</strong> shift entries will be wiped.
@@ -922,7 +1025,8 @@ const CalendarView: React.FC<Props> = ({
         <>
           {activeViewMode === 'cards' && (
             <StaffCardsView
-              staff={staff}
+              key={rotaScope}
+              staff={scopedStaff}
               config={effectiveConfig}
               assignments={assignments}
               onBack={() => setViewMode('table')}
@@ -933,7 +1037,8 @@ const CalendarView: React.FC<Props> = ({
 
           {activeViewMode === 'daily' && (
             <DailyAssignmentsPrintView
-              staff={staff}
+              key={rotaScope}
+              staff={scopedStaff}
               config={effectiveConfig}
               assignments={assignments}
               onBack={() => setViewMode('table')}
@@ -944,8 +1049,9 @@ const CalendarView: React.FC<Props> = ({
 
           {activeViewMode === 'oncall' && (
             <OnCallPrintView
-              staff={staff}
-              allStaff={allStaff}
+              key={rotaScope}
+              staff={scopedStaff}
+              allStaff={scopedStaff}
               wards={wards}
               currentWardId={currentWardId}
               config={effectiveConfig}
@@ -962,12 +1068,15 @@ const CalendarView: React.FC<Props> = ({
                 {effectiveConfig.wardName && (
                   <h2 className="text-lg font-black uppercase tracking-widest text-gray-700 mb-0.5">{effectiveConfig.wardName}</h2>
                 )}
-                <h1 className="text-2xl font-black uppercase tracking-widest">{effectiveConfig.month} {effectiveConfig.year} DUTY ROTA</h1>
+                <h1 className="text-2xl font-black uppercase tracking-widest">
+                  {effectiveConfig.month} {effectiveConfig.year} {rotaScope === 'msa' ? 'MSA DUTY ROTA' : 'NURSING DUTY ROTA'}
+                </h1>
                 <p className="text-[10px] text-gray-500 font-bold uppercase mt-1">Generated by AI Staff Manager</p>
               </div>
 
-              <ShiftGrid 
-                staff={staff} 
+              <ShiftGrid
+                key={rotaScope}
+                staff={scopedStaff} 
                 config={effectiveConfig} 
                 assignments={assignments} 
                 onUpdate={onUpdateAssignment}
@@ -976,6 +1085,7 @@ const CalendarView: React.FC<Props> = ({
                 hideContextDays={!showContextDays}
                 includeTotalsInPrint={!isStaffOrMsa && includeTotalsInPrint}
                 hideDailyTotals={isStaffOrMsa}
+                rotaMode={rotaScope}
                 theme={theme}
               />
               

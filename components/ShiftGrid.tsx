@@ -2,7 +2,7 @@
 import React, { useMemo, useState, useRef, useEffect } from 'react';
 import { StaffMember, RosterConfig, Assignment, ShiftType, ThemeType } from '../types';
 import { THEME_SHIFT_STYLES, ICONS } from '../constants';
-import { validateShiftSequence } from '../utils/sequenceRules';
+import { validateShiftSequence, isMsaMember, isWsMember } from '../utils/sequenceRules';
 import { 
   UserCheck, 
   CheckSquare, 
@@ -55,6 +55,7 @@ interface Props {
   hideContextDays?: boolean;
   includeTotalsInPrint?: boolean;
   hideDailyTotals?: boolean;
+  rotaMode?: 'nursing' | 'msa' | 'combined';
   theme?: ThemeType;
   selectedCategory?: StaffCategoryFilter | StaffCategoryFilter[];
   selectedCategories?: StaffCategoryFilter[];
@@ -100,6 +101,7 @@ const ShiftGrid: React.FC<Props> = ({
   hideContextDays = false,
   includeTotalsInPrint = false,
   hideDailyTotals = false,
+  rotaMode = 'combined',
   theme = 'Professional',
   selectedCategory: propCategory,
   selectedCategories: propCategories,
@@ -215,29 +217,29 @@ const ShiftGrid: React.FC<Props> = ({
   };
 
   // Helper functions for staff categories
-  const isWsStaff = (s: StaffMember): boolean => {
-    return !!s.isWardSupervisor || s.name.trim().startsWith('WS') || s.name.trim().startsWith('(WS)');
-  };
+  const isWsStaff = (s: StaffMember): boolean => isWsMember(s);
 
   const isHaStaff = (name: string): boolean => {
     const trimmed = name.trim();
     return trimmed.startsWith('HA') || trimmed.startsWith('(HA)') || trimmed.startsWith('MSA') || trimmed.startsWith('(MSA)');
   };
 
+  const isMsaStaff = (s: StaffMember): boolean => isMsaMember(s);
+
   const isRegularStaff = (s: StaffMember): boolean => {
-    return !isWsStaff(s) && !isHaStaff(s.name) && !s.isHa && !s.isCounterPart;
+    return !isWsStaff(s) && !isMsaStaff(s) && !s.isCounterPart;
   };
 
   const matchesCategory = (s: StaffMember, cat: StaffCategoryFilter): boolean => {
     if (cat === 'ALL') return true;
     if (cat === 'REGULAR') return isRegularStaff(s);
     if (cat === 'WS') return isWsStaff(s);
-    if (cat === 'HA') return (isHaStaff(s.name) || !!s.isHa) && !isWsStaff(s);
+    if (cat === 'HA') return isMsaStaff(s);
     if (cat === 'COUNTERPART') return !!s.isCounterPart;
-    if (cat === 'SENIOR') return s.isSenior && !isWsStaff(s) && !isHaStaff(s.name) && !s.isHa;
-    if (cat === 'JUNIOR') return !s.isSenior && !isWsStaff(s) && !isHaStaff(s.name) && !s.isHa && !s.isCounterPart;
-    if (cat === 'MALE') return s.isMale && !isWsStaff(s) && !isHaStaff(s.name) && !s.isHa;
-    if (cat === 'FEMALE') return !s.isMale && !isWsStaff(s) && !isHaStaff(s.name) && !s.isHa;
+    if (cat === 'SENIOR') return s.isSenior && !isWsStaff(s) && !isMsaStaff(s);
+    if (cat === 'JUNIOR') return !s.isSenior && !isWsStaff(s) && !isMsaStaff(s) && !s.isCounterPart;
+    if (cat === 'MALE') return rotaMode === 'msa' ? s.isMale : (s.isMale && !isWsStaff(s) && !isMsaStaff(s));
+    if (cat === 'FEMALE') return rotaMode === 'msa' ? !s.isMale : (!s.isMale && !isWsStaff(s) && !isMsaStaff(s));
     return false;
   };
 
@@ -247,14 +249,14 @@ const ShiftGrid: React.FC<Props> = ({
       ALL: staff.length,
       REGULAR: staff.filter(s => isRegularStaff(s)).length,
       WS: staff.filter(s => isWsStaff(s)).length,
-      HA: staff.filter(s => (isHaStaff(s.name) || !!s.isHa) && !isWsStaff(s)).length,
+      HA: staff.filter(s => isMsaStaff(s)).length,
       COUNTERPART: staff.filter(s => !!s.isCounterPart).length,
-      SENIOR: staff.filter(s => s.isSenior && !isWsStaff(s) && !isHaStaff(s.name) && !s.isHa).length,
-      JUNIOR: staff.filter(s => !s.isSenior && !isWsStaff(s) && !isHaStaff(s.name) && !s.isHa && !s.isCounterPart).length,
-      MALE: staff.filter(s => s.isMale && !isWsStaff(s) && !isHaStaff(s.name) && !s.isHa).length,
-      FEMALE: staff.filter(s => !s.isMale && !isWsStaff(s) && !isHaStaff(s.name) && !s.isHa).length,
+      SENIOR: staff.filter(s => s.isSenior && !isWsStaff(s) && !isMsaStaff(s)).length,
+      JUNIOR: staff.filter(s => !s.isSenior && !isWsStaff(s) && !isMsaStaff(s) && !s.isCounterPart).length,
+      MALE: staff.filter(s => rotaMode === 'msa' ? s.isMale : (s.isMale && !isWsStaff(s) && !isMsaStaff(s))).length,
+      FEMALE: staff.filter(s => rotaMode === 'msa' ? !s.isMale : (!s.isMale && !isWsStaff(s) && !isMsaStaff(s))).length,
     };
-  }, [staff]);
+  }, [staff, rotaMode]);
 
   // Filtered staff based on category, selected staff & search
   const displayStaff = useMemo(() => {
@@ -284,8 +286,8 @@ const ShiftGrid: React.FC<Props> = ({
     if (isAllSelected && (!viewSelectedOnly || selectedStaffIds.length === 0)) {
       const ws = filtered.filter(s => isWsStaff(s));
       const regular = filtered.filter(s => isRegularStaff(s));
-      const ha = filtered.filter(s => isHaStaff(s.name) && !isWsStaff(s));
-      const cp = filtered.filter(s => !!s.isCounterPart && !isWsStaff(s) && !isHaStaff(s.name));
+      const ha = filtered.filter(s => isMsaStaff(s));
+      const cp = filtered.filter(s => !!s.isCounterPart && !isWsStaff(s) && !isMsaStaff(s));
       
       const accounted = new Set([...ws, ...regular, ...ha, ...cp].map(s => s.id));
       const others = filtered.filter(s => !accounted.has(s.id));
@@ -294,7 +296,7 @@ const ShiftGrid: React.FC<Props> = ({
     }
 
     return filtered;
-  }, [staff, isAllSelected, activeCategories, matchMode, searchQuery, viewSelectedOnly, selectedStaffIds]);
+  }, [staff, isAllSelected, activeCategories, matchMode, searchQuery, viewSelectedOnly, selectedStaffIds, rotaMode]);
 
   // Get theme-specific styles
   const SHIFT_DETAILS = THEME_SHIFT_STYLES[theme];
@@ -840,6 +842,10 @@ const ShiftGrid: React.FC<Props> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [activeCell, keyboardCell, rowSelection]);
 
+  const isMsaTotalsMode =
+    rotaMode === 'msa' ||
+    (rotaMode === 'combined' && activeCategories.length === 1 && activeCategories[0] === 'HA');
+
   const stats = useMemo(() => {
     const visibleStaffIds = new Set(displayStaff.map(s => s.id));
 
@@ -851,6 +857,13 @@ const ShiftGrid: React.FC<Props> = ({
           // Exclude Counterpart (CP) and Ward Supervisors (WS) from daily shift totals
           if (!assocStaff || assocStaff.isCounterPart || isWsStaff(assocStaff)) return false;
 
+          // MSAs are NEVER counted in the nursing schedule totals — they have their own MSA duty rota
+          if (isMsaTotalsMode) {
+            if (!isMsaStaff(assocStaff)) return false;
+          } else {
+            if (isMsaStaff(assocStaff)) return false;
+          }
+
           // Morning daily totals count regular Morning (1, R1) only — exclude Morning Special (1S)
           if (type === '1') return [ShiftType.Morning, ShiftType.RequestedMorning].includes(a.shift);
           if (type === '2') return [ShiftType.Evening, ShiftType.RequestedEvening].includes(a.shift);
@@ -861,9 +874,9 @@ const ShiftGrid: React.FC<Props> = ({
         const staffInShift = displayStaff.filter(s => staffIds.includes(s.id));
         return {
           total: matchingAssignments.length,
-          seniors: staffInShift.filter(s => s.isSenior && !isHaStaff(s.name) && !isWsStaff(s)).length,
-          males: staffInShift.filter(s => s.isMale && !isHaStaff(s.name) && !isWsStaff(s)).length,
-          caringHours: staffInShift.filter(s => !s.isMale && s.hasCaringHours && !isHaStaff(s.name) && !isWsStaff(s)).length
+          seniors: staffInShift.filter(s => s.isSenior && !isMsaStaff(s) && !isWsStaff(s)).length,
+          males: staffInShift.filter(s => s.isMale && !isMsaStaff(s) && !isWsStaff(s)).length,
+          caringHours: staffInShift.filter(s => !s.isMale && s.hasCaringHours && !isWsStaff(s)).length
         };
       };
       return {
@@ -874,7 +887,7 @@ const ShiftGrid: React.FC<Props> = ({
         n: calculateShiftDetails('3'),
       };
     });
-  }, [assignments, allVisibleDays, displayStaff]);
+  }, [assignments, allVisibleDays, displayStaff, isMsaTotalsMode]);
 
   const tableClasses = {
     Professional: "border-slate-200/90 shadow-2xs rounded-xl bg-white print:border-slate-400 print:shadow-none print:rounded-none",
@@ -923,17 +936,15 @@ const ShiftGrid: React.FC<Props> = ({
     FEMALE: 'Female',
   };
 
-  const categoriesList: StaffCategoryFilter[] = [
-    'ALL',
-    'REGULAR',
-    'WS',
-    'HA',
-    'COUNTERPART',
-    'SENIOR',
-    'JUNIOR',
-    'MALE',
-    'FEMALE',
-  ];
+  const categoriesList: StaffCategoryFilter[] = useMemo(() => {
+    if (rotaMode === 'msa') {
+      return ['ALL', 'MALE', 'FEMALE'];
+    }
+    if (rotaMode === 'nursing') {
+      return ['ALL', 'REGULAR', 'WS', 'COUNTERPART', 'SENIOR', 'JUNIOR', 'MALE', 'FEMALE'];
+    }
+    return ['ALL', 'REGULAR', 'WS', 'HA', 'COUNTERPART', 'SENIOR', 'JUNIOR', 'MALE', 'FEMALE'];
+  }, [rotaMode]);
 
   // Staff filtered inside the selector modal
   const modalStaffList = useMemo(() => {
@@ -1657,119 +1668,137 @@ const ShiftGrid: React.FC<Props> = ({
              {/* Detailed Morning Shift Totals */}
              <tr className={`${SHIFT_DETAILS[ShiftType.Morning].bg} ${SHIFT_DETAILS[ShiftType.Morning].color} border-b ${theme === 'Night' ? 'border-slate-700/60' : 'border-slate-200'} print-total-row-M`}>
                 <td className={`sticky left-0 ${SHIFT_DETAILS[ShiftType.Morning].bg} z-10 p-1.5 border-r ${theme === 'Night' ? 'border-slate-700/60' : 'border-slate-200'} font-black text-[7px] uppercase print:static print-header-personnel`}>
-                  {isAllSelected 
-                    ? 'Morning Total' 
-                    : activeCategories.length === 1 
-                      ? `${categoryShortLabels[activeCategories[0]]} Morning Total` 
-                      : `Morning Total (${activeCategories.map(c => categoryShortLabels[c]).join('+')})`}
+                  {isMsaTotalsMode
+                    ? (isAllSelected ? 'MSA Morning Total' : `MSA Morning (${activeCategories.map(c => categoryShortLabels[c]).join('+')})`)
+                    : isAllSelected 
+                      ? 'Morning Total' 
+                      : activeCategories.length === 1 
+                        ? `${categoryShortLabels[activeCategories[0]]} Morning Total` 
+                        : `Morning Total (${activeCategories.map(c => categoryShortLabels[c]).join('+')})`}
                 </td>
                 {stats.map((s, idx) => {
                   const isHoliday = config.holidays?.includes(s.dateStr);
-                  const targetMin = isHoliday ? (config.minMorningHoliday ?? config.minMorning) : s.isWeekend ? (config.minMorningWeekend ?? config.minMorning) : config.minMorning;
-                  const isShort = isAllSelected && s.m.total < targetMin;
+                  const targetMin = isMsaTotalsMode
+                    ? (isHoliday ? (config.haMinMorningHoliday ?? config.haMinMorning ?? 1) : s.isWeekend ? (config.haMinMorningWeekend ?? config.haMinMorning ?? 1) : (config.haMinMorning ?? 1))
+                    : (isHoliday ? (config.minMorningHoliday ?? config.minMorning) : s.isWeekend ? (config.minMorningWeekend ?? config.minMorning) : config.minMorning);
+                  const isShort = (isAllSelected || isMsaTotalsMode) && s.m.total < targetMin;
                   return (
-                    <td key={idx} className={`text-center font-black text-[11px] tabular-nums ${!hideContextDays && idx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-slate-400') : (theme === 'Night' ? 'border-r border-slate-700/50' : 'border-r border-slate-200/80')} ${isShort ? `print-total-short ${theme === 'Night' ? 'text-rose-300 underline decoration-rose-400 font-extrabold' : 'text-rose-700 bg-rose-100/70 font-extrabold'}` : ''}`} title={isHoliday ? `Holiday Min Requirement: ${targetMin}` : s.isWeekend ? `Weekend Min Requirement: ${targetMin}` : `Weekday Min Requirement: ${targetMin}`}>
+                    <td key={idx} className={`text-center font-black text-[11px] tabular-nums ${!hideContextDays && idx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-slate-400') : (theme === 'Night' ? 'border-r border-slate-700/50' : 'border-r border-slate-200/80')} ${isShort ? `print-total-short ${theme === 'Night' ? 'text-rose-300 underline decoration-rose-400 font-extrabold' : 'text-rose-700 bg-rose-100/70 font-extrabold'}` : ''}`} title={isHoliday ? `${isMsaTotalsMode ? 'MSA ' : ''}Holiday Min Requirement: ${targetMin}` : s.isWeekend ? `${isMsaTotalsMode ? 'MSA ' : ''}Weekend Min Requirement: ${targetMin}` : `${isMsaTotalsMode ? 'MSA ' : ''}Weekday Min Requirement: ${targetMin}`}>
                       {s.m.total}
                     </td>
                   );
                 })}
                 <td colSpan={7} className={`print-total-spacer ${theme === 'Night' ? 'bg-slate-900/40' : 'bg-slate-100/60'}`}></td>
              </tr>
-             <tr className={`print-total-subrow ${theme === 'Night' ? 'bg-[#141a23] text-slate-400' : 'bg-slate-50/80 text-slate-700'} border-b ${theme === 'Night' ? 'border-slate-800' : 'border-slate-200/70'}`}>
-                <td className={`sticky left-0 ${theme === 'Night' ? 'bg-[#1a2230]' : 'bg-slate-100/90'} z-10 p-1 border-r ${theme === 'Night' ? 'border-slate-700/60' : 'border-slate-200'} font-bold text-[6.5px] uppercase print:static print-header-personnel`}>M Seniors/Males/CH</td>
-                {stats.map((s, idx) => (
-                  <td key={idx} className={`text-center text-[6.5px] font-bold tabular-nums ${s.isWeekend ? (theme === 'Night' ? 'bg-amber-950/15' : 'bg-amber-50/40') : ''} ${!hideContextDays && idx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-slate-400') : (theme === 'Night' ? 'border-r border-slate-800' : 'border-r border-slate-200/60')}`}>
-                    <span className={s.m.seniors < config.minSenior ? (theme === 'Night' ? 'text-rose-400' : 'text-rose-700') : ''}>S{s.m.seniors}</span>
-                    <span className="mx-0.5 opacity-35">/</span>
-                    <span className={s.m.males > config.maxMale ? (theme === 'Night' ? 'text-rose-400 font-black' : 'text-rose-700 font-black') : ''}>M{s.m.males}</span>
-                    {s.m.caringHours > 0 && (
-                      <>
-                        <span className="mx-0.5 opacity-35">/</span>
-                        <span className={s.m.caringHours > (config.maxCaringHoursPerShift ?? 2) ? (theme === 'Night' ? 'text-pink-300 font-black ring-1 ring-pink-400/60' : 'text-rose-700 font-black bg-rose-100 px-0.5 rounded') : 'text-pink-600 font-bold'}>C{s.m.caringHours}</span>
-                      </>
-                    )}
-                  </td>
-                ))}
-                <td colSpan={7} className="print-total-spacer"></td>
-             </tr>
+             {!isMsaTotalsMode && (
+               <tr className={`print-total-subrow ${theme === 'Night' ? 'bg-[#141a23] text-slate-400' : 'bg-slate-50/80 text-slate-700'} border-b ${theme === 'Night' ? 'border-slate-800' : 'border-slate-200/70'}`}>
+                  <td className={`sticky left-0 ${theme === 'Night' ? 'bg-[#1a2230]' : 'bg-slate-100/90'} z-10 p-1 border-r ${theme === 'Night' ? 'border-slate-700/60' : 'border-slate-200'} font-bold text-[6.5px] uppercase print:static print-header-personnel`}>M Seniors/Males/CH</td>
+                  {stats.map((s, idx) => (
+                    <td key={idx} className={`text-center text-[6.5px] font-bold tabular-nums ${s.isWeekend ? (theme === 'Night' ? 'bg-amber-950/15' : 'bg-amber-50/40') : ''} ${!hideContextDays && idx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-slate-400') : (theme === 'Night' ? 'border-r border-slate-800' : 'border-r border-slate-200/60')}`}>
+                      <span className={s.m.seniors < config.minSenior ? (theme === 'Night' ? 'text-rose-400' : 'text-rose-700') : ''}>S{s.m.seniors}</span>
+                      <span className="mx-0.5 opacity-35">/</span>
+                      <span className={s.m.males > config.maxMale ? (theme === 'Night' ? 'text-rose-400 font-black' : 'text-rose-700 font-black') : ''}>M{s.m.males}</span>
+                      {s.m.caringHours > 0 && (
+                        <>
+                          <span className="mx-0.5 opacity-35">/</span>
+                          <span className={s.m.caringHours > (config.maxCaringHoursPerShift ?? 2) ? (theme === 'Night' ? 'text-pink-300 font-black ring-1 ring-pink-400/60' : 'text-rose-700 font-black bg-rose-100 px-0.5 rounded') : 'text-pink-600 font-bold'}>C{s.m.caringHours}</span>
+                        </>
+                      )}
+                    </td>
+                  ))}
+                  <td colSpan={7} className="print-total-spacer"></td>
+               </tr>
+             )}
 
              {/* Detailed Evening Shift Totals */}
              <tr className={`${SHIFT_DETAILS[ShiftType.Evening].bg} ${SHIFT_DETAILS[ShiftType.Evening].color} border-b ${theme === 'Night' ? 'border-slate-700/60' : 'border-slate-200'} print-total-row-E`}>
                 <td className={`sticky left-0 ${SHIFT_DETAILS[ShiftType.Evening].bg} z-10 p-1.5 border-r ${theme === 'Night' ? 'border-slate-700/60' : 'border-slate-200'} font-black text-[7px] uppercase print:static print-header-personnel`}>
-                  {isAllSelected 
-                    ? 'Evening Total' 
-                    : activeCategories.length === 1 
-                      ? `${categoryShortLabels[activeCategories[0]]} Evening Total` 
-                      : `Evening Total (${activeCategories.map(c => categoryShortLabels[c]).join('+')})`}
+                  {isMsaTotalsMode
+                    ? (isAllSelected ? 'MSA Evening Total' : `MSA Evening (${activeCategories.map(c => categoryShortLabels[c]).join('+')})`)
+                    : isAllSelected 
+                      ? 'Evening Total' 
+                      : activeCategories.length === 1 
+                        ? `${categoryShortLabels[activeCategories[0]]} Evening Total` 
+                        : `Evening Total (${activeCategories.map(c => categoryShortLabels[c]).join('+')})`}
                 </td>
                 {stats.map((s, idx) => {
                   const isHoliday = config.holidays?.includes(s.dateStr);
-                  const targetMin = isHoliday ? (config.minEveningHoliday ?? config.minEvening) : s.isWeekend ? (config.minEveningWeekend ?? config.minEvening) : config.minEvening;
-                  const isShort = isAllSelected && s.e.total < targetMin;
+                  const targetMin = isMsaTotalsMode
+                    ? (isHoliday ? (config.haMinEveningHoliday ?? config.haMinEvening ?? 1) : s.isWeekend ? (config.haMinEveningWeekend ?? config.haMinEvening ?? 1) : (config.haMinEvening ?? 1))
+                    : (isHoliday ? (config.minEveningHoliday ?? config.minEvening) : s.isWeekend ? (config.minEveningWeekend ?? config.minEvening) : config.minEvening);
+                  const isShort = (isAllSelected || isMsaTotalsMode) && s.e.total < targetMin;
                   return (
-                    <td key={idx} className={`text-center font-black text-[11px] tabular-nums ${!hideContextDays && idx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-slate-400') : (theme === 'Night' ? 'border-r border-slate-700/50' : 'border-r border-slate-200/80')} ${isShort ? `print-total-short ${theme === 'Night' ? 'text-rose-300 underline decoration-rose-400 font-extrabold' : 'text-rose-700 bg-rose-100/70 font-extrabold'}` : ''}`} title={isHoliday ? `Holiday Min Requirement: ${targetMin}` : s.isWeekend ? `Weekend Min Requirement: ${targetMin}` : `Weekday Min Requirement: ${targetMin}`}>
+                    <td key={idx} className={`text-center font-black text-[11px] tabular-nums ${!hideContextDays && idx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-slate-400') : (theme === 'Night' ? 'border-r border-slate-700/50' : 'border-r border-slate-200/80')} ${isShort ? `print-total-short ${theme === 'Night' ? 'text-rose-300 underline decoration-rose-400 font-extrabold' : 'text-rose-700 bg-rose-100/70 font-extrabold'}` : ''}`} title={isHoliday ? `${isMsaTotalsMode ? 'MSA ' : ''}Holiday Min Requirement: ${targetMin}` : s.isWeekend ? `${isMsaTotalsMode ? 'MSA ' : ''}Weekend Min Requirement: ${targetMin}` : `${isMsaTotalsMode ? 'MSA ' : ''}Weekday Min Requirement: ${targetMin}`}>
                       {s.e.total}
                     </td>
                   );
                 })}
                 <td colSpan={7} className={`print-total-spacer ${theme === 'Night' ? 'bg-slate-900/40' : 'bg-slate-100/60'}`}></td>
              </tr>
-             <tr className={`print-total-subrow ${theme === 'Night' ? 'bg-[#141a23] text-slate-400' : 'bg-slate-50/80 text-slate-700'} border-b ${theme === 'Night' ? 'border-slate-800' : 'border-slate-200/70'}`}>
-                <td className={`sticky left-0 ${theme === 'Night' ? 'bg-[#1a2230]' : 'bg-slate-100/90'} z-10 p-1 border-r ${theme === 'Night' ? 'border-slate-700/60' : 'border-slate-200'} font-bold text-[6.5px] uppercase print:static print-header-personnel`}>E Seniors/Males/CH</td>
-                {stats.map((s, idx) => (
-                  <td key={idx} className={`text-center text-[6.5px] font-bold tabular-nums ${s.isWeekend ? (theme === 'Night' ? 'bg-amber-950/15' : 'bg-amber-50/40') : ''} ${!hideContextDays && idx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-slate-400') : (theme === 'Night' ? 'border-r border-slate-800' : 'border-r border-slate-200/60')}`}>
-                    <span className={s.e.seniors < config.minSenior ? (theme === 'Night' ? 'text-rose-400' : 'text-rose-700') : ''}>S{s.e.seniors}</span>
-                    <span className="mx-0.5 opacity-35">/</span>
-                    <span className={s.e.males > config.maxMale ? (theme === 'Night' ? 'text-rose-400 font-black' : 'text-rose-700 font-black') : ''}>M{s.e.males}</span>
-                    {s.e.caringHours > 0 && (
-                      <>
-                        <span className="mx-0.5 opacity-35">/</span>
-                        <span className={s.e.caringHours > (config.maxCaringHoursPerShift ?? 2) ? (theme === 'Night' ? 'text-pink-300 font-black ring-1 ring-pink-400/60' : 'text-rose-700 font-black bg-rose-100 px-0.5 rounded') : 'text-pink-600 font-bold'}>C{s.e.caringHours}</span>
-                      </>
-                    )}
-                  </td>
-                ))}
-                <td colSpan={7} className="print-total-spacer"></td>
-             </tr>
+             {!isMsaTotalsMode && (
+               <tr className={`print-total-subrow ${theme === 'Night' ? 'bg-[#141a23] text-slate-400' : 'bg-slate-50/80 text-slate-700'} border-b ${theme === 'Night' ? 'border-slate-800' : 'border-slate-200/70'}`}>
+                  <td className={`sticky left-0 ${theme === 'Night' ? 'bg-[#1a2230]' : 'bg-slate-100/90'} z-10 p-1 border-r ${theme === 'Night' ? 'border-slate-700/60' : 'border-slate-200'} font-bold text-[6.5px] uppercase print:static print-header-personnel`}>E Seniors/Males/CH</td>
+                  {stats.map((s, idx) => (
+                    <td key={idx} className={`text-center text-[6.5px] font-bold tabular-nums ${s.isWeekend ? (theme === 'Night' ? 'bg-amber-950/15' : 'bg-amber-50/40') : ''} ${!hideContextDays && idx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-slate-400') : (theme === 'Night' ? 'border-r border-slate-800' : 'border-r border-slate-200/60')}`}>
+                      <span className={s.e.seniors < config.minSenior ? (theme === 'Night' ? 'text-rose-400' : 'text-rose-700') : ''}>S{s.e.seniors}</span>
+                      <span className="mx-0.5 opacity-35">/</span>
+                      <span className={s.e.males > config.maxMale ? (theme === 'Night' ? 'text-rose-400 font-black' : 'text-rose-700 font-black') : ''}>M{s.e.males}</span>
+                      {s.e.caringHours > 0 && (
+                        <>
+                          <span className="mx-0.5 opacity-35">/</span>
+                          <span className={s.e.caringHours > (config.maxCaringHoursPerShift ?? 2) ? (theme === 'Night' ? 'text-pink-300 font-black ring-1 ring-pink-400/60' : 'text-rose-700 font-black bg-rose-100 px-0.5 rounded') : 'text-pink-600 font-bold'}>C{s.e.caringHours}</span>
+                        </>
+                      )}
+                    </td>
+                  ))}
+                  <td colSpan={7} className="print-total-spacer"></td>
+               </tr>
+             )}
 
              {/* Detailed Night Shift Totals */}
              <tr className={`${SHIFT_DETAILS[ShiftType.Night].bg} ${SHIFT_DETAILS[ShiftType.Night].color} border-b ${theme === 'Night' ? 'border-slate-700/60' : 'border-slate-200'} print-total-row-N`}>
                 <td className={`sticky left-0 ${SHIFT_DETAILS[ShiftType.Night].bg} z-10 p-1.5 border-r ${theme === 'Night' ? 'border-slate-700/60' : 'border-slate-300/80'} font-black text-[7px] uppercase print:static print-header-personnel`}>
-                  {isAllSelected 
-                    ? 'Night Total' 
-                    : activeCategories.length === 1 
-                      ? `${categoryShortLabels[activeCategories[0]]} Night Total` 
-                      : `Night Total (${activeCategories.map(c => categoryShortLabels[c]).join('+')})`}
+                  {isMsaTotalsMode
+                    ? (isAllSelected ? 'MSA Night Total' : `MSA Night (${activeCategories.map(c => categoryShortLabels[c]).join('+')})`)
+                    : isAllSelected 
+                      ? 'Night Total' 
+                      : activeCategories.length === 1 
+                        ? `${categoryShortLabels[activeCategories[0]]} Night Total` 
+                        : `Night Total (${activeCategories.map(c => categoryShortLabels[c]).join('+')})`}
                 </td>
                 {stats.map((s, idx) => {
                   const isHoliday = config.holidays?.includes(s.dateStr);
-                  const targetMin = isHoliday ? (config.minNightHoliday ?? config.minNight) : s.isWeekend ? (config.minNightWeekend ?? config.minNight) : config.minNight;
-                  const isShort = isAllSelected && s.n.total < targetMin;
+                  const targetMin = isMsaTotalsMode
+                    ? (isHoliday ? (config.haMinNightHoliday ?? config.haMinNight ?? 1) : s.isWeekend ? (config.haMinNightWeekend ?? config.haMinNight ?? 1) : (config.haMinNight ?? 1))
+                    : (isHoliday ? (config.minNightHoliday ?? config.minNight) : s.isWeekend ? (config.minNightWeekend ?? config.minNight) : config.minNight);
+                  const isShort = (isAllSelected || isMsaTotalsMode) && s.n.total < targetMin;
                   return (
-                    <td key={idx} className={`text-center font-black text-[11px] tabular-nums ${!hideContextDays && idx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-slate-400') : (theme === 'Night' ? 'border-r border-slate-700/50' : 'border-r border-slate-300/70')} ${isShort ? `print-total-short ${theme === 'Night' ? 'text-rose-300 underline decoration-rose-400 font-extrabold' : 'text-rose-700 bg-rose-100/70 font-extrabold'}` : ''}`} title={isHoliday ? `Holiday Min Requirement: ${targetMin}` : s.isWeekend ? `Weekend Min Requirement: ${targetMin}` : `Weekday Min Requirement: ${targetMin}`}>
+                    <td key={idx} className={`text-center font-black text-[11px] tabular-nums ${!hideContextDays && idx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-slate-400') : (theme === 'Night' ? 'border-r border-slate-700/50' : 'border-r border-slate-300/70')} ${isShort ? `print-total-short ${theme === 'Night' ? 'text-rose-300 underline decoration-rose-400 font-extrabold' : 'text-rose-700 bg-rose-100/70 font-extrabold'}` : ''}`} title={isHoliday ? `${isMsaTotalsMode ? 'MSA ' : ''}Holiday Min Requirement: ${targetMin}` : s.isWeekend ? `${isMsaTotalsMode ? 'MSA ' : ''}Weekend Min Requirement: ${targetMin}` : `${isMsaTotalsMode ? 'MSA ' : ''}Weekday Min Requirement: ${targetMin}`}>
                       {s.n.total}
                     </td>
                   );
                 })}
                 <td colSpan={7} className={`print-total-spacer ${theme === 'Night' ? 'bg-slate-900/40' : 'bg-slate-200/50'}`}></td>
              </tr>
-             <tr className={`print-total-subrow ${theme === 'Night' ? 'bg-[#141a23] text-slate-400' : 'bg-slate-50/80 text-slate-700'}`}>
-                <td className={`sticky left-0 ${theme === 'Night' ? 'bg-[#1a2230]' : 'bg-slate-100/90'} z-10 p-1 border-r ${theme === 'Night' ? 'border-slate-700/60' : 'border-slate-200'} font-bold text-[6.5px] uppercase print:static print-header-personnel`}>N Seniors/Males/CH</td>
-                {stats.map((s, idx) => (
-                  <td key={idx} className={`text-center text-[6.5px] font-bold tabular-nums ${s.isWeekend ? (theme === 'Night' ? 'bg-amber-950/15' : 'bg-amber-50/40') : ''} ${!hideContextDays && idx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-slate-400') : (theme === 'Night' ? 'border-r border-slate-800' : 'border-r border-slate-200/60')}`}>
-                    <span className={s.n.seniors < config.minSenior ? (theme === 'Night' ? 'text-rose-400' : 'text-rose-700') : ''}>S{s.n.seniors}</span>
-                    <span className="mx-0.5 opacity-35">/</span>
-                    <span className={s.n.males > config.maxMale ? (theme === 'Night' ? 'text-rose-400 font-black' : 'text-rose-700 font-black') : ''}>M{s.n.males}</span>
-                    {s.n.caringHours > 0 && (
-                      <>
-                        <span className="mx-0.5 opacity-35">/</span>
-                        <span className={s.n.caringHours > (config.maxCaringHoursPerShift ?? 2) ? (theme === 'Night' ? 'text-pink-300 font-black ring-1 ring-pink-400/60' : 'text-rose-700 font-black bg-rose-100 px-0.5 rounded') : 'text-pink-600 font-bold'}>C{s.n.caringHours}</span>
-                      </>
-                    )}
-                  </td>
-                ))}
-                <td colSpan={7} className="print-total-spacer"></td>
-             </tr>
+             {!isMsaTotalsMode && (
+               <tr className={`print-total-subrow ${theme === 'Night' ? 'bg-[#141a23] text-slate-400' : 'bg-slate-50/80 text-slate-700'}`}>
+                  <td className={`sticky left-0 ${theme === 'Night' ? 'bg-[#1a2230]' : 'bg-slate-100/90'} z-10 p-1 border-r ${theme === 'Night' ? 'border-slate-700/60' : 'border-slate-200'} font-bold text-[6.5px] uppercase print:static print-header-personnel`}>N Seniors/Males/CH</td>
+                  {stats.map((s, idx) => (
+                    <td key={idx} className={`text-center text-[6.5px] font-bold tabular-nums ${s.isWeekend ? (theme === 'Night' ? 'bg-amber-950/15' : 'bg-amber-50/40') : ''} ${!hideContextDays && idx === contextDays.length - 1 ? (theme === 'Night' ? 'border-r-2 border-r-slate-600' : 'border-r-2 border-r-slate-400') : (theme === 'Night' ? 'border-r border-slate-800' : 'border-r border-slate-200/60')}`}>
+                      <span className={s.n.seniors < config.minSenior ? (theme === 'Night' ? 'text-rose-400' : 'text-rose-700') : ''}>S{s.n.seniors}</span>
+                      <span className="mx-0.5 opacity-35">/</span>
+                      <span className={s.n.males > config.maxMale ? (theme === 'Night' ? 'text-rose-400 font-black' : 'text-rose-700 font-black') : ''}>M{s.n.males}</span>
+                      {s.n.caringHours > 0 && (
+                        <>
+                          <span className="mx-0.5 opacity-35">/</span>
+                          <span className={s.n.caringHours > (config.maxCaringHoursPerShift ?? 2) ? (theme === 'Night' ? 'text-pink-300 font-black ring-1 ring-pink-400/60' : 'text-rose-700 font-black bg-rose-100 px-0.5 rounded') : 'text-pink-600 font-bold'}>C{s.n.caringHours}</span>
+                        </>
+                      )}
+                    </td>
+                  ))}
+                  <td colSpan={7} className="print-total-spacer"></td>
+               </tr>
+             )}
           </tfoot>
           )}
         </table>

@@ -45,6 +45,30 @@ export const isWorkingDuty = (shift: ShiftType): boolean => {
   return base === '1' || base === '2' || base === '3';
 };
 
+export const isWsMember = (
+  member?: { isWardSupervisor?: boolean; name?: string } | null
+): boolean => {
+  if (!member) return false;
+  if (member.isWardSupervisor) return true;
+  const trimmed = (member.name || '').trim();
+  return trimmed.startsWith('WS') || trimmed.startsWith('(WS)');
+};
+
+export const isMsaMember = (
+  member?: { isHa?: boolean; isWardSupervisor?: boolean; name?: string } | null
+): boolean => {
+  if (!member) return false;
+  if (isWsMember(member)) return false;
+  if (member.isHa) return true;
+  const trimmed = (member.name || '').trim();
+  return (
+    trimmed.startsWith('HA') ||
+    trimmed.startsWith('(HA)') ||
+    trimmed.startsWith('MSA') ||
+    trimmed.startsWith('(MSA)')
+  );
+};
+
 /**
  * Strict Sequence Rules (Shift After Previous Day):
  * - Morning shift allowed only after: "W" (off), "L" (leave), "O" (other leave), "H" (holiday), "P" (comp leave), or "1" (morning).
