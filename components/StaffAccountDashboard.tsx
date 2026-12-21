@@ -255,11 +255,10 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
   });
 
   // Request Shift / Leave form state
-  const [requestMode, setRequestMode] = useState<'next_month' | 'current_month'>('next_month');
+  const [requestMode, setRequestMode] = useState<'next_month' | 'next_released_month' | 'current_month'>('next_month');
   const [requestDates, setRequestDates] = useState<string[]>([]);
   const [nextMonthDateCodes, setNextMonthDateCodes] = useState<Record<string, DutyRequestCode>>({});
   const [activePopupDate, setActivePopupDate] = useState<string | null>(null);
-  const [requestShiftType, setRequestShiftType] = useState<string>(ShiftType.RequestedOff);
   const [requestNote, setRequestNote] = useState<string>('');
   const [submittingRequest, setSubmittingRequest] = useState(false);
   const [requestFeedback, setRequestFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -643,10 +642,36 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
     }
   };
 
-  // Request submission target month (Next Unreleased Month vs Current Month)
+  // If next month is unreleased by admin while viewing it in request mode, fall back cleanly
+  useEffect(() => {
+    if (requestMode === 'next_released_month' && !isNextPublished) {
+      setRequestMode('next_month');
+      setRequestDates([]);
+    }
+  }, [requestMode, isNextPublished]);
+
+  // Request submission target month:
+  // - Next Unreleased Month: full duty code popup (W, 1, 2, 3, L, Clear)
+  // - Current Ongoing Month & Next Released Month: strictly Duty Exchange / Shift Swap ONLY
   const isPopupCalendarMode = requestMode === 'next_month';
-  const requestTargetPeriod = isPopupCalendarMode ? nextUnreleasedPeriod : currPeriod;
+  const isNextReleasedMode = requestMode === 'next_released_month' && isNextPublished;
+  const requestTargetKey = isPopupCalendarMode
+    ? nextUnreleasedKey
+    : isNextReleasedMode
+    ? nextKey
+    : currKey;
+  const requestTargetPeriod = isPopupCalendarMode
+    ? nextUnreleasedPeriod
+    : isNextReleasedMode
+    ? nextPeriod
+    : currPeriod;
   const requestTargetPrefix = `${requestTargetPeriod.year}-${String(requestTargetPeriod.monthIdx + 1).padStart(2, '0')}-`;
+
+  const requestTargetStaffDays = useMemo(() => {
+    const targetRoster = rostersByMonth[requestTargetKey];
+    const matched = findMatchingRow(targetRoster?.rows);
+    return matched?.days || {};
+  }, [rostersByMonth, requestTargetKey, findMatchingRow]);
 
   const selectedNextMonthEntries = useMemo(
     () =>
@@ -723,20 +748,15 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
     }
 
     if (requestDates.length === 0) {
-      setRequestFeedback({ type: 'error', text: 'Please select at least one date on the calendar below.' });
+      setRequestFeedback({
+        type: 'error',
+        text: 'Please select at least one date on the calendar below for Duty Exchange / Shift Swap.'
+      });
       return;
     }
 
-    const shiftLabels: Record<string, string> = {
-      [ShiftType.RequestedOff]: 'Requested Off (RW)',
-      [ShiftType.RequestedMorning]: 'Requested Morning (R1)',
-      [ShiftType.RequestedEvening]: 'Requested Evening (R2)',
-      [ShiftType.RequestedNight]: 'Requested Night (R3)',
-      [ShiftType.Leave]: 'Approved Leave (L)',
-      SWAP: 'Duty Exchange / Shift Swap'
-    };
-
-    const label = shiftLabels[requestShiftType] || requestShiftType;
+    // Current ongoing month and released next month strictly permit Duty Exchange / Shift Swap only
+    const label = 'Duty Exchange / Shift Swap';
     const requestText = (cleanNote ? `${label} — ${cleanNote}` : label).slice(0, 400);
 
     setSubmittingRequest(true);
@@ -752,7 +772,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
       setRequestNote('');
       setRequestFeedback({
         type: 'success',
-        text: `Submitted ${sortedDates.length} request${sortedDates.length > 1 ? 's' : ''} (${label}) to the Ward Supervisor for review.`
+        text: `Submitted ${sortedDates.length} ${label} request${sortedDates.length > 1 ? 's' : ''} for ${requestTargetPeriod.month} ${requestTargetPeriod.year} to the Ward Supervisor for review.`
       });
       await loadData();
     } catch (err: any) {
@@ -1832,7 +1852,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                 <span className="text-xs font-black uppercase text-slate-800 tracking-wider">Request Period:</span>
               </div>
 
-              <div className="flex bg-slate-100 p-1 rounded-2xl border border-slate-200 w-full sm:w-auto">
+              <div className="flex flex-wrap bg-slate-100 p-1 rounded-2xl border border-slate-200 w-full sm:w-auto gap-1">
                 <button
                   type="button"
                   onClick={() => {
@@ -1852,6 +1872,26 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                     ? `Next Month (${nextUnreleasedPeriod.month} ${nextUnreleasedPeriod.year})`
                     : `Next Unreleased (${nextUnreleasedPeriod.month} ${nextUnreleasedPeriod.year})`}
                 </button>
+
+                {isNextPublished && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRequestMode('next_released_month');
+                      setRequestDates([]);
+                      setActivePopupDate(null);
+                      setRequestFeedback(null);
+                    }}
+                    className={`flex-1 sm:flex-initial px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                      requestMode === 'next_released_month'
+                        ? 'bg-indigo-600 text-white shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <RefreshCw size={13} />
+                    Next Released ({nextPeriod.month} {nextPeriod.year})
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -1878,20 +1918,24 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-slate-100 pb-5">
                 <div>
                   <span className="text-[10px] font-black uppercase tracking-widest text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-full border border-indigo-100">
-                    Staff Rota Request Portal
+                    {isPopupCalendarMode ? 'Staff Rota Request Portal' : 'Duty Exchange / Shift Swap Only'}
                   </span>
                   <h3 className="text-xl font-black text-slate-900 mt-2 flex items-center gap-2">
                     <Send size={20} className="text-indigo-600" />
-                    Submit Shift, Off-Day or Leave Request
+                    {isPopupCalendarMode
+                      ? 'Submit Shift, Off-Day or Leave Request'
+                      : 'Submit Duty Exchange / Shift Swap Request'}
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
                     {isPopupCalendarMode
                       ? `Click any date in ${requestTargetPeriod.month} ${requestTargetPeriod.year} (next unreleased month) to choose a duty code (W, 1, 2, 3, L, Clear).`
-                      : `Select one or more dates in ${requestTargetPeriod.month} ${requestTargetPeriod.year} to send directly to your Ward Supervisor for approval.`}
+                      : `Only Duty Exchange / Shift Swap requests are allowed for ${requestTargetPeriod.month} ${requestTargetPeriod.year} (${
+                          isNextReleasedMode ? 'released next month' : 'current ongoing month'
+                        }). Select the date(s) to swap and add colleague details below.`}
                   </p>
                   {isPopupCalendarMode && nextUnreleasedKey !== nextKey && (
                     <p className="text-[11px] font-bold text-amber-700 mt-1">
-                      {nextPeriod.month} {nextPeriod.year} is already released — showing next unreleased month ({nextUnreleasedPeriod.month} {nextUnreleasedPeriod.year}).
+                      {nextPeriod.month} {nextPeriod.year} is already released (Duty Exchange / Shift Swap only) — showing next unreleased month ({nextUnreleasedPeriod.month} {nextUnreleasedPeriod.year}) for advance duty requests.
                     </p>
                   )}
                 </div>
@@ -1913,11 +1957,11 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                       Click Dates in {requestTargetPeriod.month} {requestTargetPeriod.year}
                     </label>
                     <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActivePopupDate(null);
-                          if (isPopupCalendarMode) {
+                      {isPopupCalendarMode && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActivePopupDate(null);
                             setNextMonthDateCodes(prev => {
                               const next = { ...prev };
                               for (let d = 1; d <= requestTargetPeriod.daysInMonth; d++) {
@@ -1928,21 +1972,12 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                               }
                               return next;
                             });
-                          } else {
-                            const weekends: string[] = [];
-                            for (let d = 1; d <= requestTargetPeriod.daysInMonth; d++) {
-                              const dow = new Date(requestTargetPeriod.year, requestTargetPeriod.monthIdx, d).getDay();
-                              if (dow === 5 || dow === 6) {
-                                weekends.push(`${requestTargetPrefix}${String(d).padStart(2, '0')}`);
-                              }
-                            }
-                            setRequestDates(weekends);
-                          }
-                        }}
-                        className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-[11px] font-bold transition cursor-pointer"
-                      >
-                        + Select Weekends (Fri/Sat)
-                      </button>
+                          }}
+                          className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-[11px] font-bold transition cursor-pointer"
+                        >
+                          + Select Weekends (Fri/Sat)
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => {
@@ -1995,6 +2030,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                         const existingRequest = requests.find(r => r.duty_date === dateStr);
                         const existingCode = existingRequest ? extractDutyCodeFromRequest(existingRequest.request) : null;
                         const existingMeta = existingCode ? DUTY_CODE_POPUP_MAP[existingCode] : null;
+                        const assignedShiftCode = !isPopupCalendarMode ? requestTargetStaffDays[dayKey] || '' : '';
 
                         const isSelected = isPopupCalendarMode ? Boolean(draftCode) : requestDates.includes(dateStr);
                         const isPopupOpen = isPopupCalendarMode && activePopupDate === dateStr;
@@ -2056,6 +2092,10 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                                   </span>
                                 ) : !isPopupCalendarMode && isSelected ? (
                                   <CheckCircle2 size={12} className="text-amber-300" />
+                                ) : !isPopupCalendarMode && assignedShiftCode ? (
+                                  <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1 rounded-md text-[10px] font-black leading-none bg-slate-100 text-slate-700 border border-slate-200">
+                                    {assignedShiftCode}
+                                  </span>
                                 ) : null}
                               </div>
 
@@ -2077,6 +2117,10 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                                     }`}
                                   >
                                     {existingRequest.status}
+                                  </span>
+                                ) : !isPopupCalendarMode && isSelected && assignedShiftCode ? (
+                                  <span className="text-[9px] font-black uppercase tracking-tight text-indigo-100 truncate">
+                                    Swap ({assignedShiftCode})
                                   </span>
                                 ) : null}
                               </div>
@@ -2190,33 +2234,36 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                   ) : (
                     <div>
                       <label className="block text-xs font-black text-slate-700 uppercase mb-1.5">
-                        Requested Shift / Leave Type
+                        Request Type
                       </label>
-                      <select
-                        value={requestShiftType}
-                        onChange={e => setRequestShiftType(e.target.value)}
-                        className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500"
-                      >
-                        <option value={ShiftType.RequestedOff}>Requested Off (RW)</option>
-                        <option value={ShiftType.RequestedMorning}>Requested Morning (R1)</option>
-                        <option value={ShiftType.RequestedEvening}>Requested Evening (R2)</option>
-                        <option value={ShiftType.RequestedNight}>Requested Night (R3)</option>
-                        <option value={ShiftType.Leave}>Approved Leave (L)</option>
-                        <option value="SWAP">Duty Exchange / Shift Swap</option>
-                      </select>
+                      <div className="w-full p-3 bg-indigo-50/70 border border-indigo-200 rounded-2xl text-xs font-black text-indigo-950 flex items-center justify-between gap-2">
+                        <span>Duty Exchange / Shift Swap</span>
+                        <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 text-[10px] font-extrabold uppercase">
+                          Only Option
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        Only Duty Exchange / Shift Swap can be requested for the current ongoing month and released next month.
+                      </p>
                     </div>
                   )}
 
                   <div>
                     <label className="block text-xs font-black text-slate-700 uppercase mb-1.5">
-                      Note / Reason (no patient details)
+                      {isPopupCalendarMode
+                        ? 'Note / Reason (no patient details)'
+                        : 'Swap Colleague & Reason (no patient details)'}
                     </label>
                     <input
                       type="text"
                       maxLength={320}
                       value={requestNote}
                       onChange={e => setRequestNote(e.target.value)}
-                      placeholder="e.g. Family commitment / Swap with colleague..."
+                      placeholder={
+                        isPopupCalendarMode
+                          ? 'e.g. Family commitment / Requested shift preference...'
+                          : 'e.g. Swap with [Colleague Name] — my Evening (2) for Morning (1)...'
+                      }
                       className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-medium text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500"
                     />
                   </div>
@@ -2248,7 +2295,9 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                   <Send size={15} />
                   {submittingRequest
                     ? 'Submitting Request…'
-                    : `Submit Request for ${requestTargetPeriod.month} ${requestTargetPeriod.year} (${activeSelectedDateCount} Date${activeSelectedDateCount === 1 ? '' : 's'})`}
+                    : isPopupCalendarMode
+                    ? `Submit Request for ${requestTargetPeriod.month} ${requestTargetPeriod.year} (${activeSelectedDateCount} Date${activeSelectedDateCount === 1 ? '' : 's'})`
+                    : `Submit Duty Exchange / Shift Swap for ${requestTargetPeriod.month} ${requestTargetPeriod.year} (${activeSelectedDateCount} Date${activeSelectedDateCount === 1 ? '' : 's'})`}
                 </button>
               </form>
             </div>

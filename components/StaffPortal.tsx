@@ -184,7 +184,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
   const [isLicenseCardModalOpen, setIsLicenseCardModalOpen] = useState<boolean>(false);
 
   // Shift Request Form state
-  const [requestCategory, setRequestCategory] = useState<'next_month' | 'current_month_exchange'>('next_month');
+  const [requestCategory, setRequestCategory] = useState<'next_month' | 'next_released_exchange' | 'current_month_exchange'>('next_month');
   const [requestDates, setRequestDates] = useState<string[]>([]);
   const [requestDateCodes, setRequestDateCodes] = useState<Record<string, PortalDutyRequestCode>>({});
   const [activeRequestPopupDate, setActiveRequestPopupDate] = useState<string | null>(null);
@@ -263,8 +263,18 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
     return { month: MONTHS[validIdx + 1], year: config.year, monthIdx: validIdx + 1 };
   }, [config.month, config.year]);
 
-  // Target month details (Exclusively Next Month for advance requests)
+  // Target month details for advance shift/leave requests (always next unreleased month)
   const targetMonthDetails = useMemo(() => {
+    if (config.isNextMonthDeployed) {
+      const mIdx = nextMonthInfo.monthIdx === 11 ? 0 : nextMonthInfo.monthIdx + 1;
+      const yr = nextMonthInfo.monthIdx === 11 ? nextMonthInfo.year + 1 : nextMonthInfo.year;
+      return {
+        month: MONTHS[mIdx],
+        year: yr,
+        monthIdx: mIdx,
+        daysInMonth: new Date(yr, mIdx + 1, 0).getDate()
+      };
+    }
     const days = new Date(nextMonthInfo.year, nextMonthInfo.monthIdx + 1, 0).getDate();
     return {
       month: nextMonthInfo.month,
@@ -272,7 +282,34 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
       monthIdx: nextMonthInfo.monthIdx,
       daysInMonth: days
     };
-  }, [nextMonthInfo]);
+  }, [nextMonthInfo, config.isNextMonthDeployed]);
+
+  const exchangeMonthDetails = useMemo(() => {
+    if (requestCategory === 'next_released_exchange' && config.isNextMonthDeployed) {
+      return {
+        month: nextMonthInfo.month,
+        year: nextMonthInfo.year,
+        monthIdx: nextMonthInfo.monthIdx,
+        daysInMonth: new Date(nextMonthInfo.year, nextMonthInfo.monthIdx + 1, 0).getDate(),
+        isNextReleased: true
+      };
+    }
+    return {
+      month: config.month,
+      year: config.year,
+      monthIdx,
+      daysInMonth,
+      isNextReleased: false
+    };
+  }, [requestCategory, config.isNextMonthDeployed, config.month, config.year, monthIdx, daysInMonth, nextMonthInfo]);
+
+  useEffect(() => {
+    if (requestCategory === 'next_released_exchange' && !config.isNextMonthDeployed) {
+      setRequestCategory('next_month');
+      setExchangeMyDate('');
+      setExchangeTargetDate('');
+    }
+  }, [requestCategory, config.isNextMonthDeployed]);
 
   // Specified Deployment Date & 5 Days Prior Rule calculations for regular staff and HAs
   const todayDay = useMemo(() => new Date().getDate(), []);
@@ -1420,24 +1457,49 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
               <span className="text-xs font-black uppercase text-slate-800 tracking-wider">Request Mode:</span>
             </div>
 
-            <div className="flex bg-slate-100 p-1 rounded-2xl border border-slate-200 w-full sm:w-auto">
+            <div className="flex flex-wrap bg-slate-100 p-1 rounded-2xl border border-slate-200 w-full sm:w-auto gap-1">
               <button
                 type="button"
                 onClick={() => setRequestCategory('next_month')}
-                className={`flex-1 sm:flex-initial px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-2 ${
+                className={`flex-1 sm:flex-initial px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-2 cursor-pointer ${
                   requestCategory === 'next_month'
                     ? 'bg-indigo-600 text-white shadow-md'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 <Sparkles size={14} className="text-amber-300" />
-                Next Month Requests ({nextMonthInfo.month} {nextMonthInfo.year})
+                {config.isNextMonthDeployed
+                  ? `Next Unreleased (${targetMonthDetails.month} ${targetMonthDetails.year})`
+                  : `Next Month Requests (${targetMonthDetails.month} ${targetMonthDetails.year})`}
               </button>
+
+              {config.isNextMonthDeployed && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRequestCategory('next_released_exchange');
+                    setExchangeMyDate('');
+                    setExchangeTargetDate('');
+                  }}
+                  className={`flex-1 sm:flex-initial px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                    requestCategory === 'next_released_exchange'
+                      ? 'bg-indigo-600 text-white shadow-md'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <HeartHandshake size={14} />
+                  Next Released Exchange ({nextMonthInfo.month} {nextMonthInfo.year})
+                </button>
+              )}
 
               <button
                 type="button"
-                onClick={() => setRequestCategory('current_month_exchange')}
-                className={`flex-1 sm:flex-initial px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-2 ${
+                onClick={() => {
+                  setRequestCategory('current_month_exchange');
+                  setExchangeMyDate('');
+                  setExchangeTargetDate('');
+                }}
+                className={`flex-1 sm:flex-initial px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-2 cursor-pointer ${
                   requestCategory === 'current_month_exchange'
                     ? 'bg-indigo-600 text-white shadow-md'
                     : 'text-slate-600 hover:text-slate-900'
@@ -1882,21 +1944,23 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
             </>
           )}
 
-          {/* CATEGORY 2: CURRENT MONTH DUTY EXCHANGE */}
-          {requestCategory === 'current_month_exchange' && (
+          {/* CATEGORY 2: CURRENT ONGOING / NEXT RELEASED MONTH DUTY EXCHANGE ONLY */}
+          {(requestCategory === 'current_month_exchange' || requestCategory === 'next_released_exchange') && (
             <div className="space-y-8">
               {/* Form Card */}
               <div className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200 shadow-sm space-y-6">
                 <div className="border-b border-slate-100 pb-5">
                   <span className="text-[10px] font-black uppercase tracking-widest text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-full border border-indigo-100">
-                    Current Active Rota ({config.month} {config.year})
+                    {exchangeMonthDetails.isNextReleased
+                      ? `Released Next Month Rota (${exchangeMonthDetails.month} ${exchangeMonthDetails.year})`
+                      : `Current Ongoing Rota (${exchangeMonthDetails.month} ${exchangeMonthDetails.year})`}
                   </span>
                   <h3 className="text-xl font-black text-slate-900 mt-2 flex items-center gap-2">
                     <HeartHandshake size={22} className="text-indigo-600" />
                     Duty Exchange & Shift Swap Portal
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Request a shift swap or duty coverage with a fellow staff member for the current month.
+                    Only Duty Exchange / Shift Swap requests are allowed for {exchangeMonthDetails.month} {exchangeMonthDetails.year}.
                   </p>
                 </div>
 
@@ -1905,7 +1969,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                       <label className="block text-xs font-black text-slate-700 uppercase mb-1">
-                        1. Select My Duty Date ({config.month} {config.year})
+                        1. Select My Duty Date ({exchangeMonthDetails.month} {exchangeMonthDetails.year})
                       </label>
                       <select
                         value={exchangeMyDate}
@@ -1914,14 +1978,14 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
                         className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500"
                       >
                         <option value="">-- Choose my date to exchange --</option>
-                        {Array.from({ length: daysInMonth }, (_, i) => {
+                        {Array.from({ length: exchangeMonthDetails.daysInMonth }, (_, i) => {
                           const d = i + 1;
-                          const dateStr = `${config.year}-${(monthIdx + 1).toString().padStart(2, '0')}-${d.toString().padStart(2, '0')}`;
-                          const dayOfWeek = new Date(config.year, monthIdx, d).toLocaleDateString('en-US', { weekday: 'short' });
+                          const dateStr = `${exchangeMonthDetails.year}-${(exchangeMonthDetails.monthIdx + 1).toString().padStart(2, '0')}-${d.toString().padStart(2, '0')}`;
+                          const dayOfWeek = new Date(exchangeMonthDetails.year, exchangeMonthDetails.monthIdx, d).toLocaleDateString('en-US', { weekday: 'short' });
                           const myAssignedShift = assignments.find(a => a.staffId === currentStaff.id && a.date === dateStr)?.shift || ShiftType.None;
                           return (
                             <option key={dateStr} value={dateStr}>
-                              {config.month.substring(0, 3)} {d.toString().padStart(2, '0')} ({dayOfWeek}) - Shift: [{myAssignedShift}]
+                              {exchangeMonthDetails.month.substring(0, 3)} {d.toString().padStart(2, '0')} ({dayOfWeek}) - Shift: [{myAssignedShift}]
                             </option>
                           );
                         })}
@@ -2004,7 +2068,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
                   {exchangeType === 'swap' && (
                     <div>
                       <label className="block text-xs font-black text-slate-700 uppercase mb-1">
-                        4. Select Colleague's Duty Date to Take in Swap ({config.month} {config.year})
+                        4. Select Colleague's Duty Date to Take in Swap ({exchangeMonthDetails.month} {exchangeMonthDetails.year})
                       </label>
                       <select
                         value={exchangeTargetDate}
@@ -2012,16 +2076,16 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
                         className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500"
                       >
                         <option value="">-- Same date as mine ({exchangeMyDate || 'Select Date 1 First'}) --</option>
-                        {Array.from({ length: daysInMonth }, (_, i) => {
+                        {Array.from({ length: exchangeMonthDetails.daysInMonth }, (_, i) => {
                           const d = i + 1;
-                          const dateStr = `${config.year}-${(monthIdx + 1).toString().padStart(2, '0')}-${d.toString().padStart(2, '0')}`;
-                          const dayOfWeek = new Date(config.year, monthIdx, d).toLocaleDateString('en-US', { weekday: 'short' });
+                          const dateStr = `${exchangeMonthDetails.year}-${(exchangeMonthDetails.monthIdx + 1).toString().padStart(2, '0')}-${d.toString().padStart(2, '0')}`;
+                          const dayOfWeek = new Date(exchangeMonthDetails.year, exchangeMonthDetails.monthIdx, d).toLocaleDateString('en-US', { weekday: 'short' });
                           const targetShift = exchangeTargetStaffId 
                             ? (assignments.find(a => a.staffId === exchangeTargetStaffId && a.date === dateStr)?.shift || ShiftType.None)
                             : ShiftType.None;
                           return (
                             <option key={dateStr} value={dateStr}>
-                              {config.month.substring(0, 3)} {d.toString().padStart(2, '0')} ({dayOfWeek}) - Colleague Shift: [{targetShift}]
+                              {exchangeMonthDetails.month.substring(0, 3)} {d.toString().padStart(2, '0')} ({dayOfWeek}) - Colleague Shift: [{targetShift}]
                             </option>
                           );
                         })}
