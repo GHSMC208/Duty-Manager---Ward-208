@@ -135,15 +135,16 @@ function addOneDay(year: number, monthIdx: number, day: number): { y: string; m:
   };
 }
 
-type UnreleasedDutyCode = 'W' | '1' | '2' | '3';
+type DutyRequestCode = 'W' | '1' | '2' | '3' | 'L';
 
-const UNRELEASED_DUTY_CODE_OPTIONS: Array<{
-  code: UnreleasedDutyCode;
+const DUTY_CODE_POPUP_OPTIONS: Array<{
+  code: DutyRequestCode;
   shortName: string;
   fullLabel: string;
   buttonClass: string;
   activeButtonClass: string;
   badgeClass: string;
+  submittedBadgeClass: string;
   cellClass: string;
 }> = [
   {
@@ -153,24 +154,27 @@ const UNRELEASED_DUTY_CODE_OPTIONS: Array<{
     buttonClass: 'bg-emerald-50 hover:bg-emerald-600 text-emerald-800 hover:text-white border-emerald-200 hover:border-emerald-600',
     activeButtonClass: 'bg-emerald-600 text-white border-emerald-700 ring-2 ring-emerald-300',
     badgeClass: 'bg-emerald-600 text-white',
+    submittedBadgeClass: 'bg-emerald-100 text-emerald-800 border border-emerald-300',
     cellClass: 'bg-emerald-50 border-emerald-500 ring-2 ring-emerald-300/70 text-emerald-950'
   },
   {
     code: '1',
-    shortName: 'AM',
+    shortName: 'Morning',
     fullLabel: 'Requested Morning (1)',
     buttonClass: 'bg-sky-50 hover:bg-sky-600 text-sky-800 hover:text-white border-sky-200 hover:border-sky-600',
     activeButtonClass: 'bg-sky-600 text-white border-sky-700 ring-2 ring-sky-300',
     badgeClass: 'bg-sky-600 text-white',
+    submittedBadgeClass: 'bg-sky-100 text-sky-800 border border-sky-300',
     cellClass: 'bg-sky-50 border-sky-500 ring-2 ring-sky-300/70 text-sky-950'
   },
   {
     code: '2',
-    shortName: 'PM',
+    shortName: 'Evening',
     fullLabel: 'Requested Evening (2)',
     buttonClass: 'bg-amber-50 hover:bg-amber-500 text-amber-900 hover:text-white border-amber-200 hover:border-amber-500',
     activeButtonClass: 'bg-amber-500 text-white border-amber-600 ring-2 ring-amber-300',
     badgeClass: 'bg-amber-500 text-white',
+    submittedBadgeClass: 'bg-amber-100 text-amber-900 border border-amber-300',
     cellClass: 'bg-amber-50 border-amber-500 ring-2 ring-amber-300/70 text-amber-950'
   },
   {
@@ -180,18 +184,41 @@ const UNRELEASED_DUTY_CODE_OPTIONS: Array<{
     buttonClass: 'bg-indigo-50 hover:bg-indigo-600 text-indigo-900 hover:text-white border-indigo-200 hover:border-indigo-600',
     activeButtonClass: 'bg-indigo-600 text-white border-indigo-700 ring-2 ring-indigo-300',
     badgeClass: 'bg-indigo-600 text-white',
+    submittedBadgeClass: 'bg-indigo-100 text-indigo-800 border border-indigo-300',
     cellClass: 'bg-indigo-50 border-indigo-500 ring-2 ring-indigo-300/70 text-indigo-950'
+  },
+  {
+    code: 'L',
+    shortName: 'Leave',
+    fullLabel: 'Approved Leave (L)',
+    buttonClass: 'bg-rose-50 hover:bg-rose-600 text-rose-800 hover:text-white border-rose-200 hover:border-rose-600',
+    activeButtonClass: 'bg-rose-600 text-white border-rose-700 ring-2 ring-rose-300',
+    badgeClass: 'bg-rose-600 text-white',
+    submittedBadgeClass: 'bg-rose-100 text-rose-800 border border-rose-300',
+    cellClass: 'bg-rose-50 border-rose-500 ring-2 ring-rose-300/70 text-rose-950'
   }
 ];
 
-const UNRELEASED_DUTY_CODE_MAP: Record<UnreleasedDutyCode, (typeof UNRELEASED_DUTY_CODE_OPTIONS)[number]> = {
-  W: UNRELEASED_DUTY_CODE_OPTIONS[0],
-  '1': UNRELEASED_DUTY_CODE_OPTIONS[1],
-  '2': UNRELEASED_DUTY_CODE_OPTIONS[2],
-  '3': UNRELEASED_DUTY_CODE_OPTIONS[3]
+const DUTY_CODE_POPUP_MAP: Record<DutyRequestCode, (typeof DUTY_CODE_POPUP_OPTIONS)[number]> = {
+  W: DUTY_CODE_POPUP_OPTIONS[0],
+  '1': DUTY_CODE_POPUP_OPTIONS[1],
+  '2': DUTY_CODE_POPUP_OPTIONS[2],
+  '3': DUTY_CODE_POPUP_OPTIONS[3],
+  L: DUTY_CODE_POPUP_OPTIONS[4]
 };
 
 const SHORT_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+function extractDutyCodeFromRequest(reqText: string): DutyRequestCode | null {
+  const s = (reqText || '').trim();
+  if (!s) return null;
+  if (/\((R?W)\)|\bOff\b/i.test(s) || /^R?W$/i.test(s)) return 'W';
+  if (/\((R?1)\)|\bMorning\b/i.test(s) || /^R?1$/i.test(s)) return '1';
+  if (/\((R?2)\)|\bEvening\b/i.test(s) || /^R?2$/i.test(s)) return '2';
+  if (/\((R?3)\)|\bNight\b/i.test(s) || /^R?3$/i.test(s)) return '3';
+  if (/\((L)\)|\bLeave\b/i.test(s) || /^L$/i.test(s)) return 'L';
+  return null;
+}
 
 export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = ({ account }) => {
   const [rosters, setRosters] = useState<PublishedRoster[]>([]);
@@ -226,7 +253,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
   // Request Shift / Leave form state
   const [requestMode, setRequestMode] = useState<'next_month' | 'current_month'>('next_month');
   const [requestDates, setRequestDates] = useState<string[]>([]);
-  const [nextMonthDateCodes, setNextMonthDateCodes] = useState<Record<string, UnreleasedDutyCode>>({});
+  const [nextMonthDateCodes, setNextMonthDateCodes] = useState<Record<string, DutyRequestCode>>({});
   const [activePopupDate, setActivePopupDate] = useState<string | null>(null);
   const [requestShiftType, setRequestShiftType] = useState<string>(ShiftType.RequestedOff);
   const [requestNote, setRequestNote] = useState<string>('');
@@ -284,6 +311,16 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
   const isPrevPublished = Boolean(rostersByMonth[prevKey]);
   const isCurrPublished = Boolean(rostersByMonth[currKey]);
   const isNextPublished = Boolean(rostersByMonth[nextKey]);
+
+  // First upcoming month whose duty roster has not yet been released
+  const nextUnreleasedKey = useMemo(() => {
+    for (let offset = 1; offset <= 12; offset++) {
+      const candidate = getPeriodKey(new Date(now.getFullYear(), now.getMonth() + offset, 1));
+      if (!rostersByMonth[candidate]) return candidate;
+    }
+    return nextKey;
+  }, [now, rostersByMonth, nextKey]);
+  const nextUnreleasedPeriod = useMemo(() => parsePeriodKey(nextUnreleasedKey), [nextUnreleasedKey]);
 
   const extraArchiveMonths = useMemo(
     () => rosters.filter(r => r.month !== prevKey && r.month !== currKey && r.month !== nextKey),
@@ -588,10 +625,11 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
     }
   };
 
-  // Request submission target month
-  const requestTargetPeriod = requestMode === 'next_month' ? nextPeriod : currPeriod;
+  // Request submission target month (Next Unreleased Month vs Current Month)
+  const isPopupCalendarMode = requestMode === 'next_month';
+  const requestTargetPeriod = isPopupCalendarMode ? nextUnreleasedPeriod : currPeriod;
   const requestTargetPrefix = `${requestTargetPeriod.year}-${String(requestTargetPeriod.monthIdx + 1).padStart(2, '0')}-`;
-  const isNextMonthUnreleased = requestMode === 'next_month' && !isNextPublished;
+
   const selectedNextMonthEntries = useMemo(
     () =>
       Object.entries(nextMonthDateCodes)
@@ -599,14 +637,20 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
         .sort(([a], [b]) => a.localeCompare(b)),
     [nextMonthDateCodes, requestTargetPrefix]
   );
-  const activeSelectedDateCount = isNextMonthUnreleased ? selectedNextMonthEntries.length : requestDates.length;
 
-  const handleSelectUnreleasedDutyCode = (dateStr: string, code: UnreleasedDutyCode) => {
+  const submittedRequestsForTargetMonthCount = useMemo(
+    () => requests.filter(r => r.duty_date?.startsWith(requestTargetPrefix)).length,
+    [requests, requestTargetPrefix]
+  );
+
+  const activeSelectedDateCount = isPopupCalendarMode ? selectedNextMonthEntries.length : requestDates.length;
+
+  const handleSelectDutyCode = (dateStr: string, code: DutyRequestCode) => {
     setNextMonthDateCodes(prev => ({ ...prev, [dateStr]: code }));
     setActivePopupDate(null);
   };
 
-  const handleClearUnreleasedDutyCode = (dateStr: string) => {
+  const handleClearDutyCode = (dateStr: string) => {
     setNextMonthDateCodes(prev => {
       const next = { ...prev };
       delete next[dateStr];
@@ -622,11 +666,11 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
 
     const cleanNote = requestNote.trim();
 
-    if (isNextMonthUnreleased) {
+    if (isPopupCalendarMode) {
       if (selectedNextMonthEntries.length === 0) {
         setRequestFeedback({
           type: 'error',
-          text: 'Please click a date on the calendar and choose a duty code (W, 1, 2, 3).'
+          text: 'Please click a date on the calendar and choose a duty code (W, 1, 2, 3, L).'
         });
         return;
       }
@@ -635,7 +679,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
       try {
         const client = requireDb();
         const payload = selectedNextMonthEntries.map(([duty_date, code]) => {
-          const codeLabel = UNRELEASED_DUTY_CODE_MAP[code].fullLabel;
+          const codeLabel = DUTY_CODE_POPUP_MAP[code].fullLabel;
           return {
             duty_date,
             request: (cleanNote ? `${codeLabel} — ${cleanNote}` : codeLabel).slice(0, 400)
@@ -1765,7 +1809,9 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                   }`}
                 >
                   <Sparkles size={13} className={requestMode === 'next_month' ? 'text-amber-300' : 'text-amber-500'} />
-                  Next Month ({nextPeriod.month} {nextPeriod.year})
+                  {nextUnreleasedKey === nextKey
+                    ? `Next Month (${nextUnreleasedPeriod.month} ${nextUnreleasedPeriod.year})`
+                    : `Next Unreleased (${nextUnreleasedPeriod.month} ${nextUnreleasedPeriod.year})`}
                 </button>
 
                 <button
@@ -1800,14 +1846,23 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                     Submit Shift, Off-Day or Leave Request
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    {isNextMonthUnreleased
-                      ? `Click any date in ${requestTargetPeriod.month} ${requestTargetPeriod.year} to choose a duty code (W, 1, 2, 3) from the popup.`
+                    {isPopupCalendarMode
+                      ? `Click any date in ${requestTargetPeriod.month} ${requestTargetPeriod.year} (next unreleased month) to choose a duty code (W, 1, 2, 3, L, Clear).`
                       : `Select one or more dates in ${requestTargetPeriod.month} ${requestTargetPeriod.year} to send directly to your Ward Supervisor for approval.`}
                   </p>
+                  {isPopupCalendarMode && nextUnreleasedKey !== nextKey && (
+                    <p className="text-[11px] font-bold text-amber-700 mt-1">
+                      {nextPeriod.month} {nextPeriod.year} is already released — showing next unreleased month ({nextUnreleasedPeriod.month} {nextUnreleasedPeriod.year}).
+                    </p>
+                  )}
                 </div>
 
                 <div className="bg-indigo-50 px-4 py-2 rounded-2xl border border-indigo-100 text-xs font-black text-indigo-950 shrink-0">
-                  {activeSelectedDateCount > 0 ? `${activeSelectedDateCount} Date(s) Selected` : 'Select dates below'}
+                  {activeSelectedDateCount > 0
+                    ? `${activeSelectedDateCount} Ready to Submit`
+                    : submittedRequestsForTargetMonthCount > 0 && isPopupCalendarMode
+                    ? `${submittedRequestsForTargetMonthCount} Submitted on Calendar`
+                    : 'Select dates below'}
                 </div>
               </div>
 
@@ -1823,7 +1878,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                         type="button"
                         onClick={() => {
                           setActivePopupDate(null);
-                          if (isNextMonthUnreleased) {
+                          if (isPopupCalendarMode) {
                             setNextMonthDateCodes(prev => {
                               const next = { ...prev };
                               for (let d = 1; d <= requestTargetPeriod.daysInMonth; d++) {
@@ -1853,7 +1908,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                         type="button"
                         onClick={() => {
                           setActivePopupDate(null);
-                          if (isNextMonthUnreleased) {
+                          if (isPopupCalendarMode) {
                             setNextMonthDateCodes({});
                           } else {
                             setRequestDates([]);
@@ -1887,7 +1942,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
 
                     <div className="grid grid-cols-7 gap-1 sm:gap-2">
                       {Array.from({ length: requestTargetPeriod.startDayOfWeek }, (_, i) => (
-                        <div key={`pad-${i}`} className="h-12 opacity-0 pointer-events-none" />
+                        <div key={`pad-${i}`} className="h-14 opacity-0 pointer-events-none" />
                       ))}
                       {Array.from({ length: requestTargetPeriod.daysInMonth }, (_, i) => {
                         const d = i + 1;
@@ -1895,11 +1950,15 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                         const dateStr = `${requestTargetPrefix}${dayKey}`;
                         const dow = new Date(requestTargetPeriod.year, requestTargetPeriod.monthIdx, d).getDay();
                         const isWeekend = dow === 5 || dow === 6;
-                        const selectedCode = isNextMonthUnreleased ? nextMonthDateCodes[dateStr] : undefined;
-                        const selectedCodeMeta = selectedCode ? UNRELEASED_DUTY_CODE_MAP[selectedCode] : null;
-                        const isSelected = isNextMonthUnreleased ? Boolean(selectedCode) : requestDates.includes(dateStr);
-                        const isPopupOpen = isNextMonthUnreleased && activePopupDate === dateStr;
+
+                        const draftCode = isPopupCalendarMode ? nextMonthDateCodes[dateStr] : undefined;
+                        const draftMeta = draftCode ? DUTY_CODE_POPUP_MAP[draftCode] : null;
                         const existingRequest = requests.find(r => r.duty_date === dateStr);
+                        const existingCode = existingRequest ? extractDutyCodeFromRequest(existingRequest.request) : null;
+                        const existingMeta = existingCode ? DUTY_CODE_POPUP_MAP[existingCode] : null;
+
+                        const isSelected = isPopupCalendarMode ? Boolean(draftCode) : requestDates.includes(dateStr);
+                        const isPopupOpen = isPopupCalendarMode && activePopupDate === dateStr;
                         const isFirstRow = requestTargetPeriod.startDayOfWeek + i < 7;
                         const horizPosClass =
                           dow <= 1 ? 'left-0' : dow >= 5 ? 'right-0' : 'left-1/2 -translate-x-1/2';
@@ -1910,7 +1969,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                             <button
                               type="button"
                               onClick={() => {
-                                if (isNextMonthUnreleased) {
+                                if (isPopupCalendarMode) {
                                   setActivePopupDate(prev => (prev === dateStr ? null : dateStr));
                                 } else {
                                   setRequestDates(prev =>
@@ -1918,12 +1977,14 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                                   );
                                 }
                               }}
-                              className={`w-full p-2 rounded-xl border text-left transition-all flex flex-col justify-between h-14 cursor-pointer ${
-                                isNextMonthUnreleased
-                                  ? selectedCodeMeta
-                                    ? `${selectedCodeMeta.cellClass} shadow-sm`
+                              className={`w-full p-2 rounded-xl border text-left transition-all flex flex-col justify-between h-16 cursor-pointer ${
+                                isPopupCalendarMode
+                                  ? draftMeta
+                                    ? `${draftMeta.cellClass} shadow-sm`
                                     : isPopupOpen
                                     ? 'bg-indigo-50 border-indigo-500 ring-2 ring-indigo-300 text-slate-900 shadow-sm'
+                                    : existingRequest
+                                    ? 'bg-white border-indigo-200 hover:border-indigo-400 text-slate-800 shadow-2xs'
                                     : isWeekend
                                     ? 'bg-amber-50/70 border-amber-200 hover:border-indigo-400 text-slate-800'
                                     : 'bg-white border-slate-200 hover:border-indigo-300 text-slate-800'
@@ -1937,36 +1998,49 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                               <div className="flex justify-between items-center w-full gap-1">
                                 <span
                                   className={`text-xs font-black tabular-nums ${
-                                    !isNextMonthUnreleased && isSelected ? 'text-white' : 'text-slate-800'
+                                    !isPopupCalendarMode && isSelected ? 'text-white' : 'text-slate-800'
                                   }`}
                                 >
                                   {d}
                                 </span>
-                                {isNextMonthUnreleased && selectedCodeMeta ? (
+                                {isPopupCalendarMode && draftMeta ? (
                                   <span
-                                    className={`inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-md text-[11px] font-black leading-none shadow-xs ${selectedCodeMeta.badgeClass}`}
+                                    className={`inline-flex items-center justify-center min-w-[22px] h-5 px-1.5 rounded-md text-[11px] font-black leading-none shadow-xs ${draftMeta.badgeClass}`}
                                   >
-                                    {selectedCodeMeta.code}
+                                    {draftMeta.code}
                                   </span>
-                                ) : !isNextMonthUnreleased && isSelected ? (
+                                ) : isPopupCalendarMode && existingMeta ? (
+                                  <span
+                                    className={`inline-flex items-center justify-center min-w-[22px] h-5 px-1.5 rounded-md text-[11px] font-black leading-none ${existingMeta.submittedBadgeClass}`}
+                                  >
+                                    {existingMeta.code}
+                                  </span>
+                                ) : !isPopupCalendarMode && isSelected ? (
                                   <CheckCircle2 size={12} className="text-amber-300" />
                                 ) : null}
                               </div>
-                              {existingRequest && (
-                                <span
-                                  className={`text-[8px] font-black uppercase px-1 py-0.5 rounded truncate ${
-                                    !isNextMonthUnreleased && isSelected
-                                      ? 'bg-indigo-800 text-amber-200'
-                                      : existingRequest.status === 'Approved'
-                                      ? 'bg-emerald-100 text-emerald-800'
-                                      : existingRequest.status === 'Declined'
-                                      ? 'bg-rose-100 text-rose-700'
-                                      : 'bg-amber-100 text-amber-800'
-                                  }`}
-                                >
-                                  {existingRequest.status}
-                                </span>
-                              )}
+
+                              <div className="flex items-center justify-between gap-1 w-full">
+                                {isPopupCalendarMode && draftMeta ? (
+                                  <span className="text-[9px] font-extrabold uppercase tracking-tight opacity-80 truncate">
+                                    {draftMeta.shortName}
+                                  </span>
+                                ) : existingRequest ? (
+                                  <span
+                                    className={`text-[8px] font-black uppercase px-1.5 py-0.5 rounded truncate ${
+                                      !isPopupCalendarMode && isSelected
+                                        ? 'bg-indigo-800 text-amber-200'
+                                        : existingRequest.status === 'Approved'
+                                        ? 'bg-emerald-100 text-emerald-800'
+                                        : existingRequest.status === 'Declined'
+                                        ? 'bg-rose-100 text-rose-700'
+                                        : 'bg-amber-100 text-amber-800'
+                                    }`}
+                                  >
+                                    {existingRequest.status}
+                                  </span>
+                                ) : null}
+                              </div>
                             </button>
 
                             {isPopupOpen && (
@@ -1974,7 +2048,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                                 role="dialog"
                                 aria-label={`Select duty code for ${requestTargetPeriod.month} ${d}`}
                                 onClick={ev => ev.stopPropagation()}
-                                className={`absolute ${vertPosClass} ${horizPosClass} z-50 w-56 bg-white border border-slate-200 rounded-2xl shadow-xl shadow-slate-900/15 p-3 space-y-2.5`}
+                                className={`absolute ${vertPosClass} ${horizPosClass} z-50 w-60 bg-white border border-slate-200 rounded-2xl shadow-xl shadow-slate-900/15 p-3 space-y-2.5`}
                               >
                                 <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2">
                                   <div>
@@ -1995,14 +2069,14 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                                   </button>
                                 </div>
 
-                                <div className="grid grid-cols-4 gap-1.5">
-                                  {UNRELEASED_DUTY_CODE_OPTIONS.map(opt => {
-                                    const isCurrentCode = selectedCode === opt.code;
+                                <div className="grid grid-cols-3 gap-1.5">
+                                  {DUTY_CODE_POPUP_OPTIONS.map(opt => {
+                                    const isCurrentCode = draftCode === opt.code;
                                     return (
                                       <button
                                         key={opt.code}
                                         type="button"
-                                        onClick={() => handleSelectUnreleasedDutyCode(dateStr, opt.code)}
+                                        onClick={() => handleSelectDutyCode(dateStr, opt.code)}
                                         className={`flex flex-col items-center justify-center py-2 px-1 rounded-xl border transition-all cursor-pointer ${
                                           isCurrentCode ? opt.activeButtonClass : opt.buttonClass
                                         }`}
@@ -2014,17 +2088,16 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                                       </button>
                                     );
                                   })}
-                                </div>
 
-                                {selectedCode && (
                                   <button
                                     type="button"
-                                    onClick={() => handleClearUnreleasedDutyCode(dateStr)}
-                                    className="w-full py-1.5 text-[11px] font-bold text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200/80 rounded-xl transition cursor-pointer"
+                                    onClick={() => handleClearDutyCode(dateStr)}
+                                    className="flex flex-col items-center justify-center py-2 px-1 rounded-xl border bg-slate-100 hover:bg-rose-600 text-slate-700 hover:text-white border-slate-200 hover:border-rose-600 transition-all cursor-pointer"
                                   >
-                                    Remove Selection
+                                    <span className="text-xs font-black leading-none">Clear</span>
+                                    <span className="text-[9px] font-bold mt-1 opacity-80 leading-none">Remove</span>
                                   </button>
-                                )}
+                                </div>
                               </div>
                             )}
                           </div>
@@ -2034,22 +2107,22 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                   </div>
                 </div>
 
-                {/* Shift Type (or Selected Duty Codes Summary for unreleased next month) & Note */}
+                {/* Shift Type (or Selected Duty Codes Summary for next unreleased month) & Note */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  {isNextMonthUnreleased ? (
+                  {isPopupCalendarMode ? (
                     <div>
                       <label className="block text-xs font-black text-slate-700 uppercase mb-1.5">
-                        Selected Dates & Duty Codes (W, 1, 2, 3)
+                        Selected Duty Codes to Submit (W, 1, 2, 3, L)
                       </label>
                       <div className="min-h-[46px] p-2.5 bg-slate-50 border border-slate-200 rounded-2xl flex flex-wrap items-center gap-1.5">
                         {selectedNextMonthEntries.length === 0 ? (
                           <span className="text-xs font-medium text-slate-400 px-1">
-                            Click any date above to assign W (Off), 1 (Morning), 2 (Evening), or 3 (Night)
+                            Click any date above to select W (Off), 1 (Morning), 2 (Evening), 3 (Night), or L (Leave)
                           </span>
                         ) : (
                           selectedNextMonthEntries.map(([dateStr, code]) => {
                             const dayNum = Number(dateStr.split('-')[2]);
-                            const meta = UNRELEASED_DUTY_CODE_MAP[code];
+                            const meta = DUTY_CODE_POPUP_MAP[code];
                             return (
                               <span
                                 key={dateStr}
@@ -2063,7 +2136,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                                 </span>
                                 <button
                                   type="button"
-                                  onClick={() => handleClearUnreleasedDutyCode(dateStr)}
+                                  onClick={() => handleClearDutyCode(dateStr)}
                                   className="p-0.5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
                                   aria-label={`Remove ${dateStr}`}
                                 >
