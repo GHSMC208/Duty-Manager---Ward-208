@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { MONTHS } from '../constants';
-import { ShiftType, type StaffMember, type Assignment, type RosterConfig } from '../types';
+import { ShiftType, type StaffMember, type Assignment, type RosterConfig, type AnnualLeavePlanData } from '../types';
 import { requireDb, run, logout, PASSWORD_RESET_REDIRECT_URL } from '../lib/cloudClient';
 
 export interface ApprovedDutyRequestInput {
@@ -276,7 +276,14 @@ export function Controls({
   unpublishRef,
   onPublishedMonthsChange
 }: {
-  data: { staff: StaffMember[]; config: RosterConfig; assignments: Assignment[]; ward: any; users: any[] };
+  data: {
+    staff: StaffMember[];
+    config: RosterConfig;
+    assignments: Assignment[];
+    ward: any;
+    users: any[];
+    annualLeavePlan?: AnnualLeavePlanData;
+  };
   revision: number;
   shifts: Assignment[];
   restore: (s: StaffMember[]) => void;
@@ -325,7 +332,7 @@ export function Controls({
       const nextMap: Record<string, string> = {};
       if (Array.isArray(list)) {
         for (const item of list) {
-          if (item?.month && Array.isArray(item.rows) && item.rows.length > 0) {
+          if (item?.month && /^\d{4}-\d{2}$/.test(item.month) && Array.isArray(item.rows) && item.rows.length > 0) {
             nextMap[item.month] = item.published_at || new Date().toISOString();
           }
         }

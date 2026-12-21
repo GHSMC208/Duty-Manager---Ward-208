@@ -279,6 +279,58 @@ export interface AppNotification {
   createdAt: string;
 }
 
-export type TabType = 'Wards' | 'Staff' | 'Rules' | 'Manual' | 'Generate' | 'Calendar' | 'StaffPortal' | 'Hierarchy' | 'OnCall' | 'Users';
+export type AnnualLeaveColor = 'first_half' | 'second_half' | 'full_month' | 'partial';
+
+export type AnnualLeaveMonthKey =
+  | 'Jan'
+  | 'Feb'
+  | 'Mar'
+  | 'Apr'
+  | 'May'
+  | 'Jun'
+  | 'Jul'
+  | 'Aug'
+  | 'Sep'
+  | 'Oct'
+  | 'Nov'
+  | 'Dec';
+
+export interface AnnualLeaveCell {
+  range: string;
+  color: AnnualLeaveColor;
+}
+
+export interface AnnualLeaveEntry {
+  id: string;
+  staffName: string;
+  cpr: string;
+  section: 'nursing' | 'msa';
+  months: Partial<Record<AnnualLeaveMonthKey, AnnualLeaveCell>>;
+}
+
+export interface AnnualLeavePlanData {
+  year: number;
+  title: string;
+  entries: AnnualLeaveEntry[];
+  isApproved: boolean;
+  approvedAt?: string;
+  approvedBy?: string;
+  isReleased: boolean;
+  releasedAt?: string;
+  releasedBy?: string;
+}
+
+export type TabType =
+  | 'Wards'
+  | 'Staff'
+  | 'Rules'
+  | 'Manual'
+  | 'Generate'
+  | 'Calendar'
+  | 'AnnualLeave'
+  | 'StaffPortal'
+  | 'Hierarchy'
+  | 'OnCall'
+  | 'Users';
 export type ThemeType = 'Professional' | 'Colorful' | 'Attractive' | 'Day' | 'Night';
 

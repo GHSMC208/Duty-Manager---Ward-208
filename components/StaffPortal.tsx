@@ -25,13 +25,15 @@ import {
   Table2,
   CreditCard,
   Image as ImageIcon,
-  X
+  X,
+  CalendarRange
 } from 'lucide-react';
-import { StaffMember, RosterConfig, Assignment, ShiftType, ThemeType, UserAccount, DutyExchangeRequest, AppNotification } from '../types';
+import { StaffMember, RosterConfig, Assignment, ShiftType, ThemeType, UserAccount, DutyExchangeRequest, AppNotification, AnnualLeavePlanData } from '../types';
 import { MONTHS, THEME_SHIFT_STYLES } from '../constants';
 import { CardLayout } from './StaffCardsView';
 import { StaffLicenseCardModal } from './StaffLicenseCardModal';
 import { PasswordAuthModal, PendingAuthUser } from './PasswordAuthModal';
+import { AnnualLeavePlanView } from './AnnualLeavePlanView';
 import { isMsaMember } from '../utils/sequenceRules';
 
 type PortalDutyRequestCode = 'W' | '1' | '2' | '3' | 'L';
@@ -147,6 +149,7 @@ interface StaffPortalProps {
   onMarkNotificationRead?: (notificationId: string) => void;
   onClearNotifications?: () => void;
   onUpdateConfig?: (newConfig: RosterConfig) => void;
+  annualLeavePlan?: AnnualLeavePlanData;
 }
 
 export const StaffPortal: React.FC<StaffPortalProps> = ({
@@ -168,13 +171,14 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
   onMarkNotificationRead,
   onClearNotifications,
   onUpdateConfig,
-  onUpdateStaff
+  onUpdateStaff,
+  annualLeavePlan
 }) => {
   // Local sign-in state
   const [inputEmail, setInputEmail] = useState('');
   const [inputPin, setInputPin] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
-  const [activeSubTab, setActiveSubTab] = useState<'card' | 'schedule' | 'requests'>('card');
+  const [activeSubTab, setActiveSubTab] = useState<'card' | 'schedule' | 'annual_leave' | 'requests'>('card');
   const [copiedSuccess, setCopiedSuccess] = useState(false);
   const [cardColorMode, setCardColorMode] = useState<'ClassicRetro' | 'AppTheme'>('ClassicRetro');
   const [isLicenseCardModalOpen, setIsLicenseCardModalOpen] = useState<boolean>(false);
@@ -1157,6 +1161,18 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
         )}
 
         <button
+          onClick={() => setActiveSubTab('annual_leave')}
+          className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs font-black uppercase transition-all cursor-pointer ${
+            activeSubTab === 'annual_leave'
+              ? 'bg-indigo-600 text-white shadow-md'
+              : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
+          }`}
+        >
+          <CalendarRange size={16} />
+          Annual Leave Plan
+        </button>
+
+        <button
           onClick={() => setActiveSubTab('requests')}
           className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs font-black uppercase transition-all ${
             activeSubTab === 'requests'
@@ -2119,6 +2135,15 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
             </div>
           )}
         </div>
+      )}
+
+      {/* SUB-TAB: ANNUAL LEAVE PLAN */}
+      {activeSubTab === 'annual_leave' && (
+        <AnnualLeavePlanView
+          plan={annualLeavePlan?.isApproved && annualLeavePlan?.isReleased ? annualLeavePlan : null}
+          canManage={false}
+          currentStaffName={currentStaff.name}
+        />
       )}
 
       {/* Official License Card Modal (Personal Profile View) */}

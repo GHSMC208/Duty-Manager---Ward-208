@@ -18,13 +18,16 @@ import {
   LogOut,
   Table2,
   Search,
-  X
+  X,
+  CalendarRange
 } from 'lucide-react';
-import { StaffMember, RosterConfig, Assignment, ShiftType } from '../types';
+import { StaffMember, RosterConfig, Assignment, ShiftType, AnnualLeavePlanData } from '../types';
 import { MONTHS } from '../constants';
 import { CardLayout } from './StaffCardsView';
 import { StaffLicenseCardModal } from './StaffLicenseCardModal';
 import { Password } from './CloudControls';
+import { AnnualLeavePlanView } from './AnnualLeavePlanView';
+import { isAnnualLeaveRosterKey } from '../lib/initialAnnualLeavePlan';
 import { requireDb, run, logout } from '../lib/cloudClient';
 
 export interface StaffAccountMember {
@@ -222,6 +225,7 @@ function extractDutyCodeFromRequest(reqText: string): DutyRequestCode | null {
 
 export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = ({ account }) => {
   const [rosters, setRosters] = useState<PublishedRoster[]>([]);
+  const [releasedAnnualLeavePlan, setReleasedAnnualLeavePlan] = useState<AnnualLeavePlanData | null>(null);
   const [requests, setRequests] = useState<DutyRequestRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -232,9 +236,9 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
   const nextKey = useMemo(() => getPeriodKey(new Date(now.getFullYear(), now.getMonth() + 1, 1)), [now]);
 
   const [selectedPeriodKey, setSelectedPeriodKey] = useState<string>(currKey);
-  const [activeSubTab, setActiveSubTab] = useState<'card' | 'schedule' | 'ward_grid' | 'requests'>('card');
+  const [activeSubTab, setActiveSubTab] = useState<'card' | 'schedule' | 'ward_grid' | 'annual_leave' | 'requests'>('card');
   const [cardColorMode, setCardColorMode] = useState<'ClassicRetro' | 'AppTheme'>('ClassicRetro');
-  const [printMode, setPrintMode] = useState<'card' | 'ward_grid'>('card');
+  const [printMode, setPrintMode] = useState<'card' | 'ward_grid' | 'annual_leave'>('card');
   const [wardGridSearch, setWardGridSearch] = useState<string>('');
   const [copiedSuccess, setCopiedSuccess] = useState(false);
   const [expandedDate, setExpandedDate] = useState<string | null>(null);
@@ -278,10 +282,24 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
         run(client.from('w208_rosters').select('*').order('month', { ascending: false })),
         run(client.from('w208_requests').select('*').order('created_at', { ascending: false }))
       ]);
-      const normalizedRosters: PublishedRoster[] = (Array.isArray(rosterList) ? rosterList : []).filter(
-        (r: any) => Array.isArray(r?.rows) && r.rows.length > 0
+      const allRows = Array.isArray(rosterList) ? rosterList : [];
+      const normalizedRosters: PublishedRoster[] = allRows.filter(
+        (r: any) =>
+          typeof r?.month === 'string' &&
+          /^\d{4}-\d{2}$/.test(r.month) &&
+          Array.isArray(r?.rows) &&
+          r.rows.length > 0
       );
+      const annualLeaveRows = allRows.filter(
+        (r: any) => typeof r?.month === 'string' && isAnnualLeaveRosterKey(r.month) && Array.isArray(r?.rows) && r.rows.length > 0
+      );
+      const latestPlan =
+        annualLeaveRows
+          .map((r: any) => r.rows[0] as AnnualLeavePlanData)
+          .find((p: AnnualLeavePlanData) => Boolean(p && p.isApproved && p.isReleased && Array.isArray(p.entries))) || null;
+
       setRosters(normalizedRosters);
+      setReleasedAnnualLeavePlan(latestPlan);
       setRequests(Array.isArray(requestList) ? requestList : []);
     } catch (e: any) {
       setError(e?.message || 'Unable to load published duty rota.');
@@ -1147,7 +1165,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
         </section>
 
         {/* Notice when selected month is not yet released */}
-        {!loading && !activeRoster && (
+        {!loading && !activeRoster && activeSubTab !== 'annual_leave' && (
           <div className="bg-amber-50 border border-amber-200 p-5 rounded-3xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-amber-950 no-print">
             <div className="flex items-start gap-3">
               <div className="p-2.5 bg-amber-500 text-white rounded-2xl shrink-0">
@@ -1235,6 +1253,27 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
           >
             <Table2 size={15} />
             Ward Rota Grid
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('annual_leave')}
+            className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs font-black uppercase transition-all cursor-pointer whitespace-nowrap ${
+              activeSubTab === 'annual_leave'
+                ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
+                : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
+            }`}
+          >
+            <CalendarRange size={15} />
+            Annual Leave Plan
+            {releasedAnnualLeavePlan && (
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  activeSubTab === 'annual_leave' ? 'bg-emerald-300' : 'bg-emerald-500'
+                }`}
+                title="Released by Admin"
+              />
+            )}
           </button>
 
           <button
@@ -2270,6 +2309,19 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
               )}
             </div>
           </div>
+        )}
+
+        {/* SUB-TAB: ANNUAL LEAVE PLAN (AVAILABLE AFTER ADMIN APPROVAL & RELEASE) */}
+        {activeSubTab === 'annual_leave' && (
+          <AnnualLeavePlanView
+            plan={releasedAnnualLeavePlan}
+            canManage={false}
+            currentStaffName={staffProfile.name}
+            onPrint={() => {
+              setPrintMode('annual_leave');
+              setTimeout(() => window.print(), 60);
+            }}
+          />
         )}
       </main>
 

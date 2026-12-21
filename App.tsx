@@ -9,7 +9,8 @@ import {
   WardInfo,
   UserAccount,
   DutyExchangeRequest,
-  AppNotification
+  AppNotification,
+  AnnualLeavePlanData
 } from './types';
 import { ICONS, MONTHS } from './constants';
 import {
@@ -24,7 +25,8 @@ import {
   Users,
   PhoneCall,
   Eye,
-  Crown
+  Crown,
+  CalendarRange
 } from 'lucide-react';
 import StaffManager from './components/StaffManager';
 import RulesManager from './components/RulesManager';
@@ -34,6 +36,7 @@ import OnCallPrintView from './components/OnCallPrintView';
 import StaffPortal from './components/StaffPortal';
 import { WardSettings } from './components/WardSettings';
 import { NotificationCenter } from './components/NotificationCenter';
+import { AnnualLeavePlanView } from './components/AnnualLeavePlanView';
 import {
   Access,
   Controls,
@@ -42,13 +45,17 @@ import {
   type ApprovedDutyRequestInput,
   type ApprovedDutyApplyResult
 } from './components/CloudControls';
-import { logout } from './lib/cloudClient';
+import { logout, requireDb, run } from './lib/cloudClient';
 import {
   createExchangeRequestHelper,
   handlePeerResponseHelper,
   handleWsResponseHelper
 } from './lib/exchangeService';
 import { INITIAL_WARD } from './lib/initialHospitalData';
+import {
+  INITIAL_ANNUAL_LEAVE_PLAN_2027,
+  getAnnualLeaveRosterKey
+} from './lib/initialAnnualLeavePlan';
 
 const INITIAL_CONFIG: RosterConfig = {
   year: 2025,
@@ -132,6 +139,9 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
   const [exchangeRequests, setExchangeRequests] = useState<DutyExchangeRequest[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [publishedMonths, setPublishedMonths] = useState<Record<string, string>>({});
+  const [annualLeavePlan, setAnnualLeavePlan] = useState<AnnualLeavePlanData>(
+    () => initial?.data?.annualLeavePlan ?? INITIAL_ANNUAL_LEAVE_PLAN_2027
+  );
 
   const flushDraftSaveRef = useRef<(() => Promise<boolean>) | null>(null);
   const publishMonthRef = useRef<((periodOverride?: string) => Promise<{ ok: boolean; error?: string }>) | null>(null);
@@ -237,6 +247,120 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
       }
     }
     return result;
+  };
+
+  // Sync Annual Leave Plan release status from Supabase w208_rosters on load
+  useEffect(() => {
+    let active = true;
+    const syncAnnualLeaveRelease = async () => {
+      try {
+        const client = requireDb();
+        const key = getAnnualLeaveRosterKey(annualLeavePlan.year);
+        const publishedRow = await run(
+          client.from('w208_rosters').select('rows,published_at').eq('month', key).maybeSingle()
+        );
+        if (!active) return;
+        const publishedPlan =
+          publishedRow && Array.isArray(publishedRow.rows) && publishedRow.rows[0]
+            ? (publishedRow.rows[0] as AnnualLeavePlanData)
+            : null;
+        if (publishedPlan && publishedPlan.isApproved && publishedPlan.isReleased) {
+          setAnnualLeavePlan(prev => {
+            if (prev.isReleased && prev.releasedAt === publishedPlan.releasedAt) return prev;
+            if (hasFullWardAuthority) {
+              return {
+                ...prev,
+                isApproved: true,
+                isReleased: true,
+                approvedAt: prev.approvedAt || publishedPlan.approvedAt,
+                approvedBy: prev.approvedBy || publishedPlan.approvedBy,
+                releasedAt: publishedPlan.releasedAt || publishedRow.published_at || new Date().toISOString(),
+                releasedBy: prev.releasedBy || publishedPlan.releasedBy
+              };
+            }
+            return publishedPlan;
+          });
+        } else if (!hasFullWardAuthority) {
+          setAnnualLeavePlan(prev => (prev.isReleased ? { ...prev, isReleased: false } : prev));
+        }
+      } catch {
+        // Ignore offline/unconfigured cloud read errors
+      }
+    };
+    void syncAnnualLeaveRelease();
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasFullWardAuthority]);
+
+  const handleUpdateAnnualLeavePlan = (updater: (prev: AnnualLeavePlanData) => AnnualLeavePlanData) => {
+    if (!hasFullWardAuthority) return;
+    setAnnualLeavePlan(prev => updater(prev));
+  };
+
+  const handleReleaseAnnualLeavePlan = async (
+    planToRelease: AnnualLeavePlanData
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!isCurrentUserAdmin) {
+      return { ok: false, error: 'Only System Admin can release the Annual Leave Plan to staff.' };
+    }
+    if (!planToRelease.isApproved) {
+      return { ok: false, error: 'Please approve the Annual Leave Plan before releasing it.' };
+    }
+    const releasedAt = new Date().toISOString();
+    const releasedPlan: AnnualLeavePlanData = {
+      ...planToRelease,
+      isApproved: true,
+      isReleased: true,
+      approvedAt: planToRelease.approvedAt || releasedAt,
+      approvedBy: planToRelease.approvedBy || currentUser?.name || 'Ward Administrator',
+      releasedAt,
+      releasedBy: currentUser?.name || 'Ward Administrator'
+    };
+    try {
+      const client = requireDb();
+      const key = getAnnualLeaveRosterKey(releasedPlan.year);
+      await run(
+        client
+          .from('w208_rosters')
+          .upsert({ month: key, rows: [releasedPlan], published_at: releasedAt }, { onConflict: 'month' })
+      );
+      setAnnualLeavePlan(releasedPlan);
+      setTimeout(() => {
+        if (flushDraftSaveRef.current) {
+          void flushDraftSaveRef.current();
+        }
+      }, 60);
+      return { ok: true };
+    } catch (e: any) {
+      return { ok: false, error: e?.message || 'Unable to release Annual Leave Plan to cloud.' };
+    }
+  };
+
+  const handleUnreleaseAnnualLeavePlan = async (year: number): Promise<{ ok: boolean; error?: string }> => {
+    if (!isCurrentUserAdmin) {
+      return { ok: false, error: 'Only System Admin can unrelease the Annual Leave Plan.' };
+    }
+    try {
+      const client = requireDb();
+      const key = getAnnualLeaveRosterKey(year);
+      await run(client.from('w208_rosters').delete().eq('month', key));
+      setAnnualLeavePlan(prev => ({
+        ...prev,
+        isReleased: false,
+        releasedAt: undefined,
+        releasedBy: undefined
+      }));
+      setTimeout(() => {
+        if (flushDraftSaveRef.current) {
+          void flushDraftSaveRef.current();
+        }
+      }, 60);
+      return { ok: true };
+    } catch (e: any) {
+      return { ok: false, error: e?.message || 'Unable to unrelease Annual Leave Plan.' };
+    }
   };
 
   // Single Ward Update Handler
@@ -1155,8 +1279,8 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
       );
     }
 
-    // Head Nurse (HN) is strictly restricted to: Ward Manpower (with NS management), Table Grid, and On-Call List
-    if (isCurrentUserHeadNurse && !['Wards', 'Calendar', 'OnCall'].includes(activeTab)) {
+    // Head Nurse (HN) is strictly restricted to: Ward Manpower (with NS management), Table Grid, On-Call List, and Annual Leave Plan
+    if (isCurrentUserHeadNurse && !['Wards', 'Calendar', 'OnCall', 'AnnualLeave'].includes(activeTab)) {
       return (
         <div className="max-w-xl mx-auto my-12 p-8 bg-white rounded-3xl border border-amber-200 shadow-xl text-center space-y-4">
           <div className="w-16 h-16 bg-amber-100 text-amber-700 rounded-full flex items-center justify-center mx-auto">
@@ -1348,6 +1472,20 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
             onClearNotifications={handleClearNotifications}
             onUpdateConfig={handleUpdateConfig}
             onUpdateStaff={updateStaff}
+            annualLeavePlan={annualLeavePlan}
+          />
+        );
+      case 'AnnualLeave':
+        return (
+          <AnnualLeavePlanView
+            plan={annualLeavePlan}
+            canManage={hasFullWardAuthority}
+            isAdmin={isCurrentUserAdmin}
+            currentStaffName={currentUser?.name}
+            adminDisplayName={currentUser?.name || 'Ward Administrator'}
+            onUpdatePlan={hasFullWardAuthority ? handleUpdateAnnualLeavePlan : undefined}
+            onReleasePlan={isCurrentUserAdmin ? handleReleaseAnnualLeavePlan : undefined}
+            onUnreleasePlan={isCurrentUserAdmin ? handleUnreleaseAnnualLeavePlan : undefined}
           />
         );
       default:
@@ -1378,6 +1516,7 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
       { id: 'Users', icon: <Crown size={18} />, label: 'User Control' },
       { id: 'Calendar', icon: <Table2 size={18} />, label: 'Rota Schedule' },
       { id: 'Generate', icon: <Sparkles size={18} />, label: 'AI Generator' },
+      { id: 'AnnualLeave', icon: <CalendarRange size={18} />, label: 'Annual Leave Plan' },
       { id: 'Staff', icon: <ICONS.Users size={18} />, label: 'Staff Directory' },
       { id: 'Rules', icon: <ICONS.Settings size={18} />, label: 'Shift Rules' },
       { id: 'Wards', icon: <Building2 size={18} />, label: 'Ward Settings' }
@@ -1386,6 +1525,7 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
     visibleTabs = [
       { id: 'Calendar', icon: <Table2 size={18} />, label: 'Rota Schedule' },
       { id: 'Generate', icon: <Sparkles size={18} />, label: 'AI Generator' },
+      { id: 'AnnualLeave', icon: <CalendarRange size={18} />, label: 'Annual Leave Plan' },
       { id: 'Staff', icon: <ICONS.Users size={18} />, label: 'Staff Directory' },
       { id: 'Rules', icon: <ICONS.Settings size={18} />, label: 'Shift Rules' },
       { id: 'Wards', icon: <Building2 size={18} />, label: 'Ward Settings' }
@@ -1394,12 +1534,14 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
     visibleTabs = [
       { id: 'Wards', icon: <Users size={18} />, label: 'Ward Manpower' },
       { id: 'Calendar', icon: <Table2 size={18} />, label: 'Table Grid' },
+      { id: 'AnnualLeave', icon: <CalendarRange size={18} />, label: 'Annual Leave Plan' },
       { id: 'OnCall', icon: <PhoneCall size={18} />, label: 'On-Call List' }
     ];
   } else {
     visibleTabs = [
       { id: 'StaffPortal', icon: <UserCheck size={18} />, label: 'My Duty Card & Swaps' },
-      { id: 'Calendar', icon: <Table2 size={18} />, label: 'Ward Duty Rota' }
+      { id: 'Calendar', icon: <Table2 size={18} />, label: 'Ward Duty Rota' },
+      { id: 'AnnualLeave', icon: <CalendarRange size={18} />, label: 'Annual Leave Plan' }
     ];
   }
 
@@ -1408,7 +1550,7 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
       className={`w-full min-h-screen max-w-[100vw] mx-auto px-2 sm:px-4 py-8 overflow-x-hidden transition-all duration-500 print:bg-white print:text-black print:p-0 print:m-0 print:min-h-0 ${themeClasses[theme]}`}
     >
       <Controls
-        data={{ staff, config, assignments, ward, users }}
+        data={{ staff, config, assignments, ward, users, annualLeavePlan }}
         revision={initial?.revision ?? 0}
         shifts={resolvedAssignments}
         restore={setStaff}
