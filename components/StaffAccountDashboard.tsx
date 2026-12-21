@@ -17,7 +17,8 @@ import {
   RefreshCw,
   LogOut,
   Table2,
-  Search
+  Search,
+  X
 } from 'lucide-react';
 import { StaffMember, RosterConfig, Assignment, ShiftType } from '../types';
 import { MONTHS } from '../constants';
@@ -134,6 +135,64 @@ function addOneDay(year: number, monthIdx: number, day: number): { y: string; m:
   };
 }
 
+type UnreleasedDutyCode = 'W' | '1' | '2' | '3';
+
+const UNRELEASED_DUTY_CODE_OPTIONS: Array<{
+  code: UnreleasedDutyCode;
+  shortName: string;
+  fullLabel: string;
+  buttonClass: string;
+  activeButtonClass: string;
+  badgeClass: string;
+  cellClass: string;
+}> = [
+  {
+    code: 'W',
+    shortName: 'Off',
+    fullLabel: 'Requested Off (W)',
+    buttonClass: 'bg-emerald-50 hover:bg-emerald-600 text-emerald-800 hover:text-white border-emerald-200 hover:border-emerald-600',
+    activeButtonClass: 'bg-emerald-600 text-white border-emerald-700 ring-2 ring-emerald-300',
+    badgeClass: 'bg-emerald-600 text-white',
+    cellClass: 'bg-emerald-50 border-emerald-500 ring-2 ring-emerald-300/70 text-emerald-950'
+  },
+  {
+    code: '1',
+    shortName: 'AM',
+    fullLabel: 'Requested Morning (1)',
+    buttonClass: 'bg-sky-50 hover:bg-sky-600 text-sky-800 hover:text-white border-sky-200 hover:border-sky-600',
+    activeButtonClass: 'bg-sky-600 text-white border-sky-700 ring-2 ring-sky-300',
+    badgeClass: 'bg-sky-600 text-white',
+    cellClass: 'bg-sky-50 border-sky-500 ring-2 ring-sky-300/70 text-sky-950'
+  },
+  {
+    code: '2',
+    shortName: 'PM',
+    fullLabel: 'Requested Evening (2)',
+    buttonClass: 'bg-amber-50 hover:bg-amber-500 text-amber-900 hover:text-white border-amber-200 hover:border-amber-500',
+    activeButtonClass: 'bg-amber-500 text-white border-amber-600 ring-2 ring-amber-300',
+    badgeClass: 'bg-amber-500 text-white',
+    cellClass: 'bg-amber-50 border-amber-500 ring-2 ring-amber-300/70 text-amber-950'
+  },
+  {
+    code: '3',
+    shortName: 'Night',
+    fullLabel: 'Requested Night (3)',
+    buttonClass: 'bg-indigo-50 hover:bg-indigo-600 text-indigo-900 hover:text-white border-indigo-200 hover:border-indigo-600',
+    activeButtonClass: 'bg-indigo-600 text-white border-indigo-700 ring-2 ring-indigo-300',
+    badgeClass: 'bg-indigo-600 text-white',
+    cellClass: 'bg-indigo-50 border-indigo-500 ring-2 ring-indigo-300/70 text-indigo-950'
+  }
+];
+
+const UNRELEASED_DUTY_CODE_MAP: Record<UnreleasedDutyCode, (typeof UNRELEASED_DUTY_CODE_OPTIONS)[number]> = {
+  W: UNRELEASED_DUTY_CODE_OPTIONS[0],
+  '1': UNRELEASED_DUTY_CODE_OPTIONS[1],
+  '2': UNRELEASED_DUTY_CODE_OPTIONS[2],
+  '3': UNRELEASED_DUTY_CODE_OPTIONS[3]
+};
+
+const SHORT_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
 export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = ({ account }) => {
   const [rosters, setRosters] = useState<PublishedRoster[]>([]);
   const [requests, setRequests] = useState<DutyRequestRecord[]>([]);
@@ -167,10 +226,21 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
   // Request Shift / Leave form state
   const [requestMode, setRequestMode] = useState<'next_month' | 'current_month'>('next_month');
   const [requestDates, setRequestDates] = useState<string[]>([]);
+  const [nextMonthDateCodes, setNextMonthDateCodes] = useState<Record<string, UnreleasedDutyCode>>({});
+  const [activePopupDate, setActivePopupDate] = useState<string | null>(null);
   const [requestShiftType, setRequestShiftType] = useState<string>(ShiftType.RequestedOff);
   const [requestNote, setRequestNote] = useState<string>('');
   const [submittingRequest, setSubmittingRequest] = useState(false);
   const [requestFeedback, setRequestFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!activePopupDate) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setActivePopupDate(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activePopupDate]);
 
   const loadData = useCallback(async () => {
     setError('');
@@ -521,10 +591,74 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
   // Request submission target month
   const requestTargetPeriod = requestMode === 'next_month' ? nextPeriod : currPeriod;
   const requestTargetPrefix = `${requestTargetPeriod.year}-${String(requestTargetPeriod.monthIdx + 1).padStart(2, '0')}-`;
+  const isNextMonthUnreleased = requestMode === 'next_month' && !isNextPublished;
+  const selectedNextMonthEntries = useMemo(
+    () =>
+      Object.entries(nextMonthDateCodes)
+        .filter(([date]) => date.startsWith(requestTargetPrefix))
+        .sort(([a], [b]) => a.localeCompare(b)),
+    [nextMonthDateCodes, requestTargetPrefix]
+  );
+  const activeSelectedDateCount = isNextMonthUnreleased ? selectedNextMonthEntries.length : requestDates.length;
+
+  const handleSelectUnreleasedDutyCode = (dateStr: string, code: UnreleasedDutyCode) => {
+    setNextMonthDateCodes(prev => ({ ...prev, [dateStr]: code }));
+    setActivePopupDate(null);
+  };
+
+  const handleClearUnreleasedDutyCode = (dateStr: string) => {
+    setNextMonthDateCodes(prev => {
+      const next = { ...prev };
+      delete next[dateStr];
+      return next;
+    });
+    setActivePopupDate(null);
+  };
 
   const handleSubmitRequests = async (e: React.FormEvent) => {
     e.preventDefault();
     setRequestFeedback(null);
+    setActivePopupDate(null);
+
+    const cleanNote = requestNote.trim();
+
+    if (isNextMonthUnreleased) {
+      if (selectedNextMonthEntries.length === 0) {
+        setRequestFeedback({
+          type: 'error',
+          text: 'Please click a date on the calendar and choose a duty code (W, 1, 2, 3).'
+        });
+        return;
+      }
+
+      setSubmittingRequest(true);
+      try {
+        const client = requireDb();
+        const payload = selectedNextMonthEntries.map(([duty_date, code]) => {
+          const codeLabel = UNRELEASED_DUTY_CODE_MAP[code].fullLabel;
+          return {
+            duty_date,
+            request: (cleanNote ? `${codeLabel} — ${cleanNote}` : codeLabel).slice(0, 400)
+          };
+        });
+        await run(client.from('w208_requests').insert(payload));
+        setNextMonthDateCodes({});
+        setRequestNote('');
+        setRequestFeedback({
+          type: 'success',
+          text: `Submitted ${payload.length} duty request${payload.length > 1 ? 's' : ''} for ${requestTargetPeriod.month} ${requestTargetPeriod.year} to the Ward Supervisor for review.`
+        });
+        await loadData();
+      } catch (err: any) {
+        setRequestFeedback({
+          type: 'error',
+          text: err?.message || 'Unable to submit request. Please try again.'
+        });
+      } finally {
+        setSubmittingRequest(false);
+      }
+      return;
+    }
 
     if (requestDates.length === 0) {
       setRequestFeedback({ type: 'error', text: 'Please select at least one date on the calendar below.' });
@@ -541,7 +675,6 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
     };
 
     const label = shiftLabels[requestShiftType] || requestShiftType;
-    const cleanNote = requestNote.trim();
     const requestText = (cleanNote ? `${label} — ${cleanNote}` : label).slice(0, 400);
 
     setSubmittingRequest(true);
@@ -1622,6 +1755,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                   onClick={() => {
                     setRequestMode('next_month');
                     setRequestDates([]);
+                    setActivePopupDate(null);
                     setRequestFeedback(null);
                   }}
                   className={`flex-1 sm:flex-initial px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
@@ -1639,6 +1773,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                   onClick={() => {
                     setRequestMode('current_month');
                     setRequestDates([]);
+                    setActivePopupDate(null);
                     setRequestFeedback(null);
                   }}
                   className={`flex-1 sm:flex-initial px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
@@ -1665,12 +1800,14 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                     Submit Shift, Off-Day or Leave Request
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Select one or more dates in {requestTargetPeriod.month} {requestTargetPeriod.year} to send directly to your Ward Supervisor for approval.
+                    {isNextMonthUnreleased
+                      ? `Click any date in ${requestTargetPeriod.month} ${requestTargetPeriod.year} to choose a duty code (W, 1, 2, 3) from the popup.`
+                      : `Select one or more dates in ${requestTargetPeriod.month} ${requestTargetPeriod.year} to send directly to your Ward Supervisor for approval.`}
                   </p>
                 </div>
 
                 <div className="bg-indigo-50 px-4 py-2 rounded-2xl border border-indigo-100 text-xs font-black text-indigo-950 shrink-0">
-                  {requestDates.length > 0 ? `${requestDates.length} Date(s) Selected` : 'Select dates below'}
+                  {activeSelectedDateCount > 0 ? `${activeSelectedDateCount} Date(s) Selected` : 'Select dates below'}
                 </div>
               </div>
 
@@ -1685,14 +1822,28 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                       <button
                         type="button"
                         onClick={() => {
-                          const weekends: string[] = [];
-                          for (let d = 1; d <= requestTargetPeriod.daysInMonth; d++) {
-                            const dow = new Date(requestTargetPeriod.year, requestTargetPeriod.monthIdx, d).getDay();
-                            if (dow === 5 || dow === 6) {
-                              weekends.push(`${requestTargetPrefix}${String(d).padStart(2, '0')}`);
+                          setActivePopupDate(null);
+                          if (isNextMonthUnreleased) {
+                            setNextMonthDateCodes(prev => {
+                              const next = { ...prev };
+                              for (let d = 1; d <= requestTargetPeriod.daysInMonth; d++) {
+                                const dow = new Date(requestTargetPeriod.year, requestTargetPeriod.monthIdx, d).getDay();
+                                if (dow === 5 || dow === 6) {
+                                  next[`${requestTargetPrefix}${String(d).padStart(2, '0')}`] = 'W';
+                                }
+                              }
+                              return next;
+                            });
+                          } else {
+                            const weekends: string[] = [];
+                            for (let d = 1; d <= requestTargetPeriod.daysInMonth; d++) {
+                              const dow = new Date(requestTargetPeriod.year, requestTargetPeriod.monthIdx, d).getDay();
+                              if (dow === 5 || dow === 6) {
+                                weekends.push(`${requestTargetPrefix}${String(d).padStart(2, '0')}`);
+                              }
                             }
+                            setRequestDates(weekends);
                           }
-                          setRequestDates(weekends);
                         }}
                         className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-[11px] font-bold transition cursor-pointer"
                       >
@@ -1700,13 +1851,28 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                       </button>
                       <button
                         type="button"
-                        onClick={() => setRequestDates([])}
+                        onClick={() => {
+                          setActivePopupDate(null);
+                          if (isNextMonthUnreleased) {
+                            setNextMonthDateCodes({});
+                          } else {
+                            setRequestDates([]);
+                          }
+                        }}
                         className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-[11px] font-bold transition cursor-pointer"
                       >
                         Clear All
                       </button>
                     </div>
                   </div>
+
+                  {activePopupDate && (
+                    <div
+                      className="fixed inset-0 z-30 bg-transparent"
+                      onClick={() => setActivePopupDate(null)}
+                      aria-hidden="true"
+                    />
+                  )}
 
                   <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl space-y-3">
                     <div className="grid grid-cols-7 gap-1 sm:gap-2 text-center text-[10px] font-black uppercase text-slate-400 border-b border-slate-200/80 pb-2">
@@ -1729,73 +1895,205 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                         const dateStr = `${requestTargetPrefix}${dayKey}`;
                         const dow = new Date(requestTargetPeriod.year, requestTargetPeriod.monthIdx, d).getDay();
                         const isWeekend = dow === 5 || dow === 6;
-                        const isSelected = requestDates.includes(dateStr);
+                        const selectedCode = isNextMonthUnreleased ? nextMonthDateCodes[dateStr] : undefined;
+                        const selectedCodeMeta = selectedCode ? UNRELEASED_DUTY_CODE_MAP[selectedCode] : null;
+                        const isSelected = isNextMonthUnreleased ? Boolean(selectedCode) : requestDates.includes(dateStr);
+                        const isPopupOpen = isNextMonthUnreleased && activePopupDate === dateStr;
                         const existingRequest = requests.find(r => r.duty_date === dateStr);
+                        const isFirstRow = requestTargetPeriod.startDayOfWeek + i < 7;
+                        const horizPosClass =
+                          dow <= 1 ? 'left-0' : dow >= 5 ? 'right-0' : 'left-1/2 -translate-x-1/2';
+                        const vertPosClass = isFirstRow ? 'top-full mt-2' : 'bottom-full mb-2';
 
                         return (
-                          <button
-                            key={dateStr}
-                            type="button"
-                            onClick={() => {
-                              setRequestDates(prev =>
-                                prev.includes(dateStr) ? prev.filter(x => x !== dateStr) : [...prev, dateStr]
-                              );
-                            }}
-                            className={`p-2 rounded-xl border text-left transition-all flex flex-col justify-between h-14 cursor-pointer ${
-                              isSelected
-                                ? 'bg-indigo-600 text-white border-indigo-700 shadow-md ring-2 ring-indigo-400'
-                                : isWeekend
-                                ? 'bg-amber-50/70 border-amber-200 hover:border-indigo-400 text-slate-800'
-                                : 'bg-white border-slate-200 hover:border-indigo-300 text-slate-800'
-                            }`}
-                          >
-                            <div className="flex justify-between items-center w-full">
-                              <span className={`text-xs font-black tabular-nums ${isSelected ? 'text-white' : 'text-slate-800'}`}>
-                                {d}
-                              </span>
-                              {isSelected && <CheckCircle2 size={12} className="text-amber-300" />}
-                            </div>
-                            {existingRequest && (
-                              <span
-                                className={`text-[8px] font-black uppercase px-1 py-0.5 rounded truncate ${
-                                  isSelected
-                                    ? 'bg-indigo-800 text-amber-200'
-                                    : existingRequest.status === 'Approved'
-                                    ? 'bg-emerald-100 text-emerald-800'
-                                    : existingRequest.status === 'Declined'
-                                    ? 'bg-rose-100 text-rose-700'
-                                    : 'bg-amber-100 text-amber-800'
-                                }`}
+                          <div key={dateStr} className={`relative ${isPopupOpen ? 'z-40' : ''}`}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (isNextMonthUnreleased) {
+                                  setActivePopupDate(prev => (prev === dateStr ? null : dateStr));
+                                } else {
+                                  setRequestDates(prev =>
+                                    prev.includes(dateStr) ? prev.filter(x => x !== dateStr) : [...prev, dateStr]
+                                  );
+                                }
+                              }}
+                              className={`w-full p-2 rounded-xl border text-left transition-all flex flex-col justify-between h-14 cursor-pointer ${
+                                isNextMonthUnreleased
+                                  ? selectedCodeMeta
+                                    ? `${selectedCodeMeta.cellClass} shadow-sm`
+                                    : isPopupOpen
+                                    ? 'bg-indigo-50 border-indigo-500 ring-2 ring-indigo-300 text-slate-900 shadow-sm'
+                                    : isWeekend
+                                    ? 'bg-amber-50/70 border-amber-200 hover:border-indigo-400 text-slate-800'
+                                    : 'bg-white border-slate-200 hover:border-indigo-300 text-slate-800'
+                                  : isSelected
+                                  ? 'bg-indigo-600 text-white border-indigo-700 shadow-md ring-2 ring-indigo-400'
+                                  : isWeekend
+                                  ? 'bg-amber-50/70 border-amber-200 hover:border-indigo-400 text-slate-800'
+                                  : 'bg-white border-slate-200 hover:border-indigo-300 text-slate-800'
+                              }`}
+                            >
+                              <div className="flex justify-between items-center w-full gap-1">
+                                <span
+                                  className={`text-xs font-black tabular-nums ${
+                                    !isNextMonthUnreleased && isSelected ? 'text-white' : 'text-slate-800'
+                                  }`}
+                                >
+                                  {d}
+                                </span>
+                                {isNextMonthUnreleased && selectedCodeMeta ? (
+                                  <span
+                                    className={`inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-md text-[11px] font-black leading-none shadow-xs ${selectedCodeMeta.badgeClass}`}
+                                  >
+                                    {selectedCodeMeta.code}
+                                  </span>
+                                ) : !isNextMonthUnreleased && isSelected ? (
+                                  <CheckCircle2 size={12} className="text-amber-300" />
+                                ) : null}
+                              </div>
+                              {existingRequest && (
+                                <span
+                                  className={`text-[8px] font-black uppercase px-1 py-0.5 rounded truncate ${
+                                    !isNextMonthUnreleased && isSelected
+                                      ? 'bg-indigo-800 text-amber-200'
+                                      : existingRequest.status === 'Approved'
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : existingRequest.status === 'Declined'
+                                      ? 'bg-rose-100 text-rose-700'
+                                      : 'bg-amber-100 text-amber-800'
+                                  }`}
+                                >
+                                  {existingRequest.status}
+                                </span>
+                              )}
+                            </button>
+
+                            {isPopupOpen && (
+                              <div
+                                role="dialog"
+                                aria-label={`Select duty code for ${requestTargetPeriod.month} ${d}`}
+                                onClick={ev => ev.stopPropagation()}
+                                className={`absolute ${vertPosClass} ${horizPosClass} z-50 w-56 bg-white border border-slate-200 rounded-2xl shadow-xl shadow-slate-900/15 p-3 space-y-2.5`}
                               >
-                                {existingRequest.status}
-                              </span>
+                                <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                                  <div>
+                                    <div className="text-[11px] font-black text-slate-900 leading-tight">
+                                      {requestTargetPeriod.month.slice(0, 3)} {d} · {SHORT_WEEKDAYS[dow]}
+                                    </div>
+                                    <div className="text-[10px] font-bold text-slate-400">
+                                      Select Duty Code
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => setActivePopupDate(null)}
+                                    className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+                                    aria-label="Close duty code selector"
+                                  >
+                                    <X size={14} />
+                                  </button>
+                                </div>
+
+                                <div className="grid grid-cols-4 gap-1.5">
+                                  {UNRELEASED_DUTY_CODE_OPTIONS.map(opt => {
+                                    const isCurrentCode = selectedCode === opt.code;
+                                    return (
+                                      <button
+                                        key={opt.code}
+                                        type="button"
+                                        onClick={() => handleSelectUnreleasedDutyCode(dateStr, opt.code)}
+                                        className={`flex flex-col items-center justify-center py-2 px-1 rounded-xl border transition-all cursor-pointer ${
+                                          isCurrentCode ? opt.activeButtonClass : opt.buttonClass
+                                        }`}
+                                      >
+                                        <span className="text-sm font-black leading-none">{opt.code}</span>
+                                        <span className="text-[9px] font-bold mt-1 opacity-85 leading-none">
+                                          {opt.shortName}
+                                        </span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+
+                                {selectedCode && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleClearUnreleasedDutyCode(dateStr)}
+                                    className="w-full py-1.5 text-[11px] font-bold text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200/80 rounded-xl transition cursor-pointer"
+                                  >
+                                    Remove Selection
+                                  </button>
+                                )}
+                              </div>
                             )}
-                          </button>
+                          </div>
                         );
                       })}
                     </div>
                   </div>
                 </div>
 
-                {/* Shift Type & Note */}
+                {/* Shift Type (or Selected Duty Codes Summary for unreleased next month) & Note */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-black text-slate-700 uppercase mb-1.5">
-                      Requested Shift / Leave Type
-                    </label>
-                    <select
-                      value={requestShiftType}
-                      onChange={e => setRequestShiftType(e.target.value)}
-                      className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500"
-                    >
-                      <option value={ShiftType.RequestedOff}>Requested Off (RW)</option>
-                      <option value={ShiftType.RequestedMorning}>Requested Morning (R1)</option>
-                      <option value={ShiftType.RequestedEvening}>Requested Evening (R2)</option>
-                      <option value={ShiftType.RequestedNight}>Requested Night (R3)</option>
-                      <option value={ShiftType.Leave}>Approved Leave (L)</option>
-                      <option value="SWAP">Duty Exchange / Shift Swap</option>
-                    </select>
-                  </div>
+                  {isNextMonthUnreleased ? (
+                    <div>
+                      <label className="block text-xs font-black text-slate-700 uppercase mb-1.5">
+                        Selected Dates & Duty Codes (W, 1, 2, 3)
+                      </label>
+                      <div className="min-h-[46px] p-2.5 bg-slate-50 border border-slate-200 rounded-2xl flex flex-wrap items-center gap-1.5">
+                        {selectedNextMonthEntries.length === 0 ? (
+                          <span className="text-xs font-medium text-slate-400 px-1">
+                            Click any date above to assign W (Off), 1 (Morning), 2 (Evening), or 3 (Night)
+                          </span>
+                        ) : (
+                          selectedNextMonthEntries.map(([dateStr, code]) => {
+                            const dayNum = Number(dateStr.split('-')[2]);
+                            const meta = UNRELEASED_DUTY_CODE_MAP[code];
+                            return (
+                              <span
+                                key={dateStr}
+                                className="inline-flex items-center gap-1.5 pl-2 pr-1 py-1 bg-white border border-slate-200 rounded-xl text-[11px] font-bold text-slate-800 shadow-2xs"
+                              >
+                                <span className="tabular-nums">
+                                  {requestTargetPeriod.month.slice(0, 3)} {dayNum}
+                                </span>
+                                <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-black leading-none ${meta.badgeClass}`}>
+                                  {code}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleClearUnreleasedDutyCode(dateStr)}
+                                  className="p-0.5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                                  aria-label={`Remove ${dateStr}`}
+                                >
+                                  <X size={11} />
+                                </button>
+                              </span>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="block text-xs font-black text-slate-700 uppercase mb-1.5">
+                        Requested Shift / Leave Type
+                      </label>
+                      <select
+                        value={requestShiftType}
+                        onChange={e => setRequestShiftType(e.target.value)}
+                        className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500"
+                      >
+                        <option value={ShiftType.RequestedOff}>Requested Off (RW)</option>
+                        <option value={ShiftType.RequestedMorning}>Requested Morning (R1)</option>
+                        <option value={ShiftType.RequestedEvening}>Requested Evening (R2)</option>
+                        <option value={ShiftType.RequestedNight}>Requested Night (R3)</option>
+                        <option value={ShiftType.Leave}>Approved Leave (L)</option>
+                        <option value="SWAP">Duty Exchange / Shift Swap</option>
+                      </select>
+                    </div>
+                  )}
 
                   <div>
                     <label className="block text-xs font-black text-slate-700 uppercase mb-1.5">
@@ -1838,7 +2136,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                   <Send size={15} />
                   {submittingRequest
                     ? 'Submitting Request…'
-                    : `Submit Request for ${requestTargetPeriod.month} ${requestTargetPeriod.year} (${requestDates.length} Date${requestDates.length === 1 ? '' : 's'})`}
+                    : `Submit Request for ${requestTargetPeriod.month} ${requestTargetPeriod.year} (${activeSelectedDateCount} Date${activeSelectedDateCount === 1 ? '' : 's'})`}
                 </button>
               </form>
             </div>

@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { motion } from 'motion/react';
 import { 
   Mail, 
@@ -24,7 +24,8 @@ import {
   KeyRound,
   Table2,
   CreditCard,
-  Image as ImageIcon
+  Image as ImageIcon,
+  X
 } from 'lucide-react';
 import { StaffMember, RosterConfig, Assignment, ShiftType, ThemeType, UserAccount, DutyExchangeRequest, AppNotification } from '../types';
 import { MONTHS, THEME_SHIFT_STYLES } from '../constants';
@@ -32,6 +33,64 @@ import { CardLayout } from './StaffCardsView';
 import { StaffLicenseCardModal } from './StaffLicenseCardModal';
 import { PasswordAuthModal, PendingAuthUser } from './PasswordAuthModal';
 import { isMsaMember } from '../utils/sequenceRules';
+
+type PortalUnreleasedDutyCode = 'W' | '1' | '2' | '3';
+
+const PORTAL_DUTY_CODE_OPTIONS: Array<{
+  code: PortalUnreleasedDutyCode;
+  shortName: string;
+  shiftType: ShiftType;
+  buttonClass: string;
+  activeButtonClass: string;
+  badgeClass: string;
+  cellClass: string;
+}> = [
+  {
+    code: 'W',
+    shortName: 'Off',
+    shiftType: ShiftType.RequestedOff,
+    buttonClass: 'bg-emerald-50 hover:bg-emerald-600 text-emerald-800 hover:text-white border-emerald-200 hover:border-emerald-600',
+    activeButtonClass: 'bg-emerald-600 text-white border-emerald-700 ring-2 ring-emerald-300',
+    badgeClass: 'bg-emerald-600 text-white',
+    cellClass: 'bg-emerald-50 border-emerald-500 ring-2 ring-emerald-300/70 text-emerald-950'
+  },
+  {
+    code: '1',
+    shortName: 'AM',
+    shiftType: ShiftType.RequestedMorning,
+    buttonClass: 'bg-sky-50 hover:bg-sky-600 text-sky-800 hover:text-white border-sky-200 hover:border-sky-600',
+    activeButtonClass: 'bg-sky-600 text-white border-sky-700 ring-2 ring-sky-300',
+    badgeClass: 'bg-sky-600 text-white',
+    cellClass: 'bg-sky-50 border-sky-500 ring-2 ring-sky-300/70 text-sky-950'
+  },
+  {
+    code: '2',
+    shortName: 'PM',
+    shiftType: ShiftType.RequestedEvening,
+    buttonClass: 'bg-amber-50 hover:bg-amber-500 text-amber-900 hover:text-white border-amber-200 hover:border-amber-500',
+    activeButtonClass: 'bg-amber-500 text-white border-amber-600 ring-2 ring-amber-300',
+    badgeClass: 'bg-amber-500 text-white',
+    cellClass: 'bg-amber-50 border-amber-500 ring-2 ring-amber-300/70 text-amber-950'
+  },
+  {
+    code: '3',
+    shortName: 'Night',
+    shiftType: ShiftType.RequestedNight,
+    buttonClass: 'bg-indigo-50 hover:bg-indigo-600 text-indigo-900 hover:text-white border-indigo-200 hover:border-indigo-600',
+    activeButtonClass: 'bg-indigo-600 text-white border-indigo-700 ring-2 ring-indigo-300',
+    badgeClass: 'bg-indigo-600 text-white',
+    cellClass: 'bg-indigo-50 border-indigo-500 ring-2 ring-indigo-300/70 text-indigo-950'
+  }
+];
+
+const PORTAL_DUTY_CODE_MAP: Record<PortalUnreleasedDutyCode, (typeof PORTAL_DUTY_CODE_OPTIONS)[number]> = {
+  W: PORTAL_DUTY_CODE_OPTIONS[0],
+  '1': PORTAL_DUTY_CODE_OPTIONS[1],
+  '2': PORTAL_DUTY_CODE_OPTIONS[2],
+  '3': PORTAL_DUTY_CODE_OPTIONS[3]
+};
+
+const PORTAL_SHORT_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 interface StaffPortalProps {
   staff: StaffMember[];
@@ -98,10 +157,21 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
   // Shift Request Form state
   const [requestCategory, setRequestCategory] = useState<'next_month' | 'current_month_exchange'>('next_month');
   const [requestDates, setRequestDates] = useState<string[]>([]);
+  const [requestDateCodes, setRequestDateCodes] = useState<Record<string, PortalUnreleasedDutyCode>>({});
+  const [activeRequestPopupDate, setActiveRequestPopupDate] = useState<string | null>(null);
   const [requestSingleDate, setRequestSingleDate] = useState<string>('');
   const [requestShift, setRequestShift] = useState<ShiftType>(ShiftType.RequestedOff);
   const [requestNote, setRequestNote] = useState<string>('');
   const [requestSubmittedMsg, setRequestSubmittedMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!activeRequestPopupDate) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setActiveRequestPopupDate(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeRequestPopupDate]);
 
   // Current Month Duty Exchange state
   const [exchangeMyDate, setExchangeMyDate] = useState<string>('');
@@ -467,10 +537,39 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
     );
   }, [assignments, currentStaff, targetMonthDetails]);
 
+  const isNextMonthDutyUnreleased = !config.isNextMonthDeployed;
+  const targetMonthPrefix = `${targetMonthDetails.year}-${(targetMonthDetails.monthIdx + 1).toString().padStart(2, '0')}-`;
+  const selectedPortalDateCodeEntries = useMemo(
+    () =>
+      Object.entries(requestDateCodes)
+        .filter(([date]) => date.startsWith(targetMonthPrefix))
+        .sort(([a], [b]) => a.localeCompare(b)),
+    [requestDateCodes, targetMonthPrefix]
+  );
+
   // Submit Shift Request for single or multiple dates
   const handleShiftRequestSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentStaff) return;
+    setActiveRequestPopupDate(null);
+
+    if (isNextMonthDutyUnreleased) {
+      if (selectedPortalDateCodeEntries.length === 0) {
+        setRequestSubmittedMsg("Please click a date on the calendar and select a duty code (W, 1, 2, 3).");
+        return;
+      }
+
+      selectedPortalDateCodeEntries.forEach(([dateStr, code]) => {
+        onUpdateAssignment(currentStaff.id, dateStr, PORTAL_DUTY_CODE_MAP[code].shiftType);
+      });
+
+      setRequestSubmittedMsg(
+        `Successfully submitted ${selectedPortalDateCodeEntries.length} duty request(s) for ${targetMonthDetails.month} ${targetMonthDetails.year}!`
+      );
+      setRequestDateCodes({});
+      setTimeout(() => setRequestSubmittedMsg(null), 4000);
+      return;
+    }
 
     let datesToProcess: string[] = [];
     if (requestDates.length > 0) {
@@ -1380,10 +1479,14 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
                     </div>
 
                     <div className="text-xs font-extrabold text-indigo-900 bg-white px-3 py-1.5 rounded-xl border border-indigo-100">
-                      {requestDates.length > 0 
+                      {isNextMonthDutyUnreleased
+                        ? selectedPortalDateCodeEntries.length > 0
+                          ? `${selectedPortalDateCodeEntries.length} Date(s) Selected`
+                          : 'Click dates to pick W, 1, 2, 3'
+                        : requestDates.length > 0
                         ? `${requestDates.length} Date(s) Selected`
-                        : requestSingleDate 
-                        ? `1 Date Selected (${requestSingleDate})` 
+                        : requestSingleDate
+                        ? `1 Date Selected (${requestSingleDate})`
                         : 'No dates selected yet'}
                     </div>
                   </div>
@@ -1399,17 +1502,31 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            // Select all weekend dates
-                            const weekendDates: string[] = [];
-                            for (let d = 1; d <= targetMonthDetails.daysInMonth; d++) {
-                              const dateStr = `${targetMonthDetails.year}-${(targetMonthDetails.monthIdx + 1).toString().padStart(2, '0')}-${d.toString().padStart(2, '0')}`;
-                              const dayOfWeek = new Date(targetMonthDetails.year, targetMonthDetails.monthIdx, d).getDay();
-                              if (dayOfWeek === 0 || dayOfWeek === 6) {
-                                weekendDates.push(dateStr);
+                            setActiveRequestPopupDate(null);
+                            if (isNextMonthDutyUnreleased) {
+                              setRequestDateCodes(prev => {
+                                const next = { ...prev };
+                                for (let d = 1; d <= targetMonthDetails.daysInMonth; d++) {
+                                  const dateStr = `${targetMonthDetails.year}-${(targetMonthDetails.monthIdx + 1).toString().padStart(2, '0')}-${d.toString().padStart(2, '0')}`;
+                                  const dayOfWeek = new Date(targetMonthDetails.year, targetMonthDetails.monthIdx, d).getDay();
+                                  if (dayOfWeek === 5 || dayOfWeek === 6) {
+                                    next[dateStr] = 'W';
+                                  }
+                                }
+                                return next;
+                              });
+                            } else {
+                              const weekendDates: string[] = [];
+                              for (let d = 1; d <= targetMonthDetails.daysInMonth; d++) {
+                                const dateStr = `${targetMonthDetails.year}-${(targetMonthDetails.monthIdx + 1).toString().padStart(2, '0')}-${d.toString().padStart(2, '0')}`;
+                                const dayOfWeek = new Date(targetMonthDetails.year, targetMonthDetails.monthIdx, d).getDay();
+                                if (dayOfWeek === 0 || dayOfWeek === 6) {
+                                  weekendDates.push(dateStr);
+                                }
                               }
+                              setRequestDates(weekendDates);
+                              setRequestSingleDate('');
                             }
-                            setRequestDates(weekendDates);
-                            setRequestSingleDate('');
                           }}
                           className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-[11px] font-bold transition"
                         >
@@ -1419,8 +1536,13 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            setRequestDates([]);
-                            setRequestSingleDate('');
+                            setActiveRequestPopupDate(null);
+                            if (isNextMonthDutyUnreleased) {
+                              setRequestDateCodes({});
+                            } else {
+                              setRequestDates([]);
+                              setRequestSingleDate('');
+                            }
                           }}
                           className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-[11px] font-bold transition"
                         >
@@ -1428,6 +1550,14 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
                         </button>
                       </div>
                     </div>
+
+                    {activeRequestPopupDate && (
+                      <div
+                        className="fixed inset-0 z-30 bg-transparent"
+                        onClick={() => setActiveRequestPopupDate(null)}
+                        aria-hidden="true"
+                      />
+                    )}
 
                     {/* Calendar Grid Box */}
                     <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl space-y-3">
@@ -1437,91 +1567,242 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
                         <span>Tue</span>
                         <span>Wed</span>
                         <span>Thu</span>
-                        <span>Fri</span>
-                        <span>Sat</span>
+                        <span className="text-amber-600">Fri</span>
+                        <span className="text-amber-600">Sat</span>
                       </div>
 
                       <div className="grid grid-cols-7 gap-1 sm:gap-2">
                         {/* Padding before first day of month */}
-                        {Array.from({ length: new Date(targetMonthDetails.year, targetMonthDetails.monthIdx, 1).getDay() }, (_, i) => (
-                          <div key={`pad-${i}`} className="h-12 bg-transparent opacity-0 pointer-events-none" />
-                        ))}
-
-                        {/* Day Cards */}
-                        {Array.from({ length: targetMonthDetails.daysInMonth }, (_, i) => {
-                          const d = i + 1;
-                          const dateStr = `${targetMonthDetails.year}-${(targetMonthDetails.monthIdx + 1).toString().padStart(2, '0')}-${d.toString().padStart(2, '0')}`;
-                          const dayOfWeek = new Date(targetMonthDetails.year, targetMonthDetails.monthIdx, d).getDay();
-                          const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
-
-                          const isSelected = requestDates.includes(dateStr) || requestSingleDate === dateStr;
-
-                          // Existing request for this date
-                          const existingReq = assignments.find(a => a.staffId === currentStaff.id && a.date === dateStr);
-
+                        {(() => {
+                          const firstDow = new Date(targetMonthDetails.year, targetMonthDetails.monthIdx, 1).getDay();
                           return (
-                            <button
-                              key={dateStr}
-                              type="button"
-                              onClick={() => {
-                                if (requestDates.includes(dateStr)) {
-                                  setRequestDates(prev => prev.filter(x => x !== dateStr));
-                                } else {
-                                  setRequestDates(prev => [...prev, dateStr]);
-                                }
-                                setRequestSingleDate('');
-                              }}
-                              className={`p-2 rounded-xl border text-left transition-all flex flex-col justify-between h-14 relative ${
-                                isSelected
-                                  ? 'bg-indigo-600 text-white border-indigo-700 shadow-md ring-2 ring-indigo-400'
-                                  : isWeekend
-                                  ? 'bg-amber-50/70 border-amber-200 hover:border-indigo-400 text-slate-800'
-                                  : 'bg-white border-slate-200 hover:border-indigo-300 text-slate-800'
-                              }`}
-                            >
-                              <div className="flex justify-between items-center w-full">
-                                <span className={`text-xs font-black ${isSelected ? 'text-white' : 'text-slate-800'}`}>
-                                  {d}
-                                </span>
-                                {isSelected && (
-                                  <CheckCircle2 size={12} className="text-amber-300" />
-                                )}
-                              </div>
+                            <>
+                              {Array.from({ length: firstDow }, (_, i) => (
+                                <div key={`pad-${i}`} className="h-12 bg-transparent opacity-0 pointer-events-none" />
+                              ))}
 
-                              {existingReq && existingReq.shift !== ShiftType.None && (
-                                <span className={`text-[9px] font-mono font-black px-1 rounded ${
-                                  isSelected 
-                                    ? 'bg-indigo-800 text-amber-200' 
-                                    : 'bg-indigo-100 text-indigo-900'
-                                }`}>
-                                  {existingReq.shift}
-                                </span>
-                              )}
-                            </button>
+                              {/* Day Cards */}
+                              {Array.from({ length: targetMonthDetails.daysInMonth }, (_, i) => {
+                                const d = i + 1;
+                                const dateStr = `${targetMonthDetails.year}-${(targetMonthDetails.monthIdx + 1).toString().padStart(2, '0')}-${d.toString().padStart(2, '0')}`;
+                                const dayOfWeek = new Date(targetMonthDetails.year, targetMonthDetails.monthIdx, d).getDay();
+                                const isWeekend = dayOfWeek === 5 || dayOfWeek === 6;
+
+                                const selectedCode = isNextMonthDutyUnreleased ? requestDateCodes[dateStr] : undefined;
+                                const selectedCodeMeta = selectedCode ? PORTAL_DUTY_CODE_MAP[selectedCode] : null;
+                                const isSelected = isNextMonthDutyUnreleased
+                                  ? Boolean(selectedCode)
+                                  : requestDates.includes(dateStr) || requestSingleDate === dateStr;
+                                const isPopupOpen = isNextMonthDutyUnreleased && activeRequestPopupDate === dateStr;
+                                const isFirstRow = firstDow + i < 7;
+                                const horizPosClass =
+                                  dayOfWeek <= 1 ? 'left-0' : dayOfWeek >= 5 ? 'right-0' : 'left-1/2 -translate-x-1/2';
+                                const vertPosClass = isFirstRow ? 'top-full mt-2' : 'bottom-full mb-2';
+
+                                // Existing request for this date
+                                const existingReq = assignments.find(a => a.staffId === currentStaff.id && a.date === dateStr);
+
+                                return (
+                                  <div key={dateStr} className={`relative ${isPopupOpen ? 'z-40' : ''}`}>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (isNextMonthDutyUnreleased) {
+                                          setActiveRequestPopupDate(prev => (prev === dateStr ? null : dateStr));
+                                        } else {
+                                          if (requestDates.includes(dateStr)) {
+                                            setRequestDates(prev => prev.filter(x => x !== dateStr));
+                                          } else {
+                                            setRequestDates(prev => [...prev, dateStr]);
+                                          }
+                                          setRequestSingleDate('');
+                                        }
+                                      }}
+                                      className={`w-full p-2 rounded-xl border text-left transition-all flex flex-col justify-between h-14 relative cursor-pointer ${
+                                        isNextMonthDutyUnreleased
+                                          ? selectedCodeMeta
+                                            ? `${selectedCodeMeta.cellClass} shadow-sm`
+                                            : isPopupOpen
+                                            ? 'bg-indigo-50 border-indigo-500 ring-2 ring-indigo-300 text-slate-900 shadow-sm'
+                                            : isWeekend
+                                            ? 'bg-amber-50/70 border-amber-200 hover:border-indigo-400 text-slate-800'
+                                            : 'bg-white border-slate-200 hover:border-indigo-300 text-slate-800'
+                                          : isSelected
+                                          ? 'bg-indigo-600 text-white border-indigo-700 shadow-md ring-2 ring-indigo-400'
+                                          : isWeekend
+                                          ? 'bg-amber-50/70 border-amber-200 hover:border-indigo-400 text-slate-800'
+                                          : 'bg-white border-slate-200 hover:border-indigo-300 text-slate-800'
+                                      }`}
+                                    >
+                                      <div className="flex justify-between items-center w-full gap-1">
+                                        <span className={`text-xs font-black ${!isNextMonthDutyUnreleased && isSelected ? 'text-white' : 'text-slate-800'}`}>
+                                          {d}
+                                        </span>
+                                        {isNextMonthDutyUnreleased && selectedCodeMeta ? (
+                                          <span
+                                            className={`inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-md text-[11px] font-black leading-none shadow-xs ${selectedCodeMeta.badgeClass}`}
+                                          >
+                                            {selectedCodeMeta.code}
+                                          </span>
+                                        ) : !isNextMonthDutyUnreleased && isSelected ? (
+                                          <CheckCircle2 size={12} className="text-amber-300" />
+                                        ) : null}
+                                      </div>
+
+                                      {existingReq && existingReq.shift !== ShiftType.None && (
+                                        <span className={`text-[9px] font-mono font-black px-1 rounded ${
+                                          !isNextMonthDutyUnreleased && isSelected
+                                            ? 'bg-indigo-800 text-amber-200'
+                                            : 'bg-indigo-100 text-indigo-900'
+                                        }`}>
+                                          {existingReq.shift}
+                                        </span>
+                                      )}
+                                    </button>
+
+                                    {isPopupOpen && (
+                                      <div
+                                        role="dialog"
+                                        aria-label={`Select duty code for ${targetMonthDetails.month} ${d}`}
+                                        onClick={ev => ev.stopPropagation()}
+                                        className={`absolute ${vertPosClass} ${horizPosClass} z-50 w-56 bg-white border border-slate-200 rounded-2xl shadow-xl shadow-slate-900/15 p-3 space-y-2.5`}
+                                      >
+                                        <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                                          <div>
+                                            <div className="text-[11px] font-black text-slate-900 leading-tight">
+                                              {targetMonthDetails.month.slice(0, 3)} {d} · {PORTAL_SHORT_WEEKDAYS[dayOfWeek]}
+                                            </div>
+                                            <div className="text-[10px] font-bold text-slate-400">
+                                              Select Duty Code
+                                            </div>
+                                          </div>
+                                          <button
+                                            type="button"
+                                            onClick={() => setActiveRequestPopupDate(null)}
+                                            className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+                                            aria-label="Close duty code selector"
+                                          >
+                                            <X size={14} />
+                                          </button>
+                                        </div>
+
+                                        <div className="grid grid-cols-4 gap-1.5">
+                                          {PORTAL_DUTY_CODE_OPTIONS.map(opt => {
+                                            const isCurrentCode = selectedCode === opt.code;
+                                            return (
+                                              <button
+                                                key={opt.code}
+                                                type="button"
+                                                onClick={() => {
+                                                  setRequestDateCodes(prev => ({ ...prev, [dateStr]: opt.code }));
+                                                  setActiveRequestPopupDate(null);
+                                                }}
+                                                className={`flex flex-col items-center justify-center py-2 px-1 rounded-xl border transition-all cursor-pointer ${
+                                                  isCurrentCode ? opt.activeButtonClass : opt.buttonClass
+                                                }`}
+                                              >
+                                                <span className="text-sm font-black leading-none">{opt.code}</span>
+                                                <span className="text-[9px] font-bold mt-1 opacity-85 leading-none">
+                                                  {opt.shortName}
+                                                </span>
+                                              </button>
+                                            );
+                                          })}
+                                        </div>
+
+                                        {selectedCode && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setRequestDateCodes(prev => {
+                                                const next = { ...prev };
+                                                delete next[dateStr];
+                                                return next;
+                                              });
+                                              setActiveRequestPopupDate(null);
+                                            }}
+                                            className="w-full py-1.5 text-[11px] font-bold text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200/80 rounded-xl transition cursor-pointer"
+                                          >
+                                            Remove Selection
+                                          </button>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </>
                           );
-                        })}
+                        })()}
                       </div>
                     </div>
                   </div>
 
-                  {/* Shift Type and Note Controls */}
+                  {/* Shift Type (or Selected Duty Codes Summary when unreleased) and Note Controls */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-black text-slate-700 uppercase mb-1">
-                        Requested Shift Type
-                      </label>
-                      <select
-                        value={requestShift}
-                        onChange={(e) => setRequestShift(e.target.value as ShiftType)}
-                        className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500"
-                      >
-                        <option value={ShiftType.RequestedOff}>Requested Off (RW)</option>
-                        <option value={ShiftType.RequestedMorning}>Requested Morning (R1)</option>
-                        <option value={ShiftType.RequestedEvening}>Requested Evening (R2)</option>
-                        <option value={ShiftType.RequestedNight}>Requested Night (R3)</option>
-                        <option value={ShiftType.Leave}>Approved Leave (L)</option>
-                      </select>
-                    </div>
+                    {isNextMonthDutyUnreleased ? (
+                      <div>
+                        <label className="block text-xs font-black text-slate-700 uppercase mb-1">
+                          Selected Dates & Duty Codes (W, 1, 2, 3)
+                        </label>
+                        <div className="min-h-[46px] p-2.5 bg-slate-50 border border-slate-200 rounded-2xl flex flex-wrap items-center gap-1.5">
+                          {selectedPortalDateCodeEntries.length === 0 ? (
+                            <span className="text-xs font-medium text-slate-400 px-1">
+                              Click any date above to assign W (Off), 1 (Morning), 2 (Evening), or 3 (Night)
+                            </span>
+                          ) : (
+                            selectedPortalDateCodeEntries.map(([dateStr, code]) => {
+                              const dayNum = Number(dateStr.split('-')[2]);
+                              const meta = PORTAL_DUTY_CODE_MAP[code];
+                              return (
+                                <span
+                                  key={dateStr}
+                                  className="inline-flex items-center gap-1.5 pl-2 pr-1 py-1 bg-white border border-slate-200 rounded-xl text-[11px] font-bold text-slate-800 shadow-2xs"
+                                >
+                                  <span className="tabular-nums">
+                                    {targetMonthDetails.month.slice(0, 3)} {dayNum}
+                                  </span>
+                                  <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-black leading-none ${meta.badgeClass}`}>
+                                    {code}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setRequestDateCodes(prev => {
+                                        const next = { ...prev };
+                                        delete next[dateStr];
+                                        return next;
+                                      });
+                                    }}
+                                    className="p-0.5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                                    aria-label={`Remove ${dateStr}`}
+                                  >
+                                    <X size={11} />
+                                  </button>
+                                </span>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      <div>
+                        <label className="block text-xs font-black text-slate-700 uppercase mb-1">
+                          Requested Shift Type
+                        </label>
+                        <select
+                          value={requestShift}
+                          onChange={(e) => setRequestShift(e.target.value as ShiftType)}
+                          className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500"
+                        >
+                          <option value={ShiftType.RequestedOff}>Requested Off (RW)</option>
+                          <option value={ShiftType.RequestedMorning}>Requested Morning (R1)</option>
+                          <option value={ShiftType.RequestedEvening}>Requested Evening (R2)</option>
+                          <option value={ShiftType.RequestedNight}>Requested Night (R3)</option>
+                          <option value={ShiftType.Leave}>Approved Leave (L)</option>
+                        </select>
+                      </div>
+                    )}
 
                     <div>
                       <label className="block text-xs font-black text-slate-700 uppercase mb-1">
@@ -1549,7 +1830,11 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
                     className="w-full py-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl font-black text-xs uppercase tracking-wider transition-all shadow-lg shadow-indigo-600/20 flex items-center justify-center gap-2"
                   >
                     <Send size={16} />
-                    Submit Requests for {targetMonthDetails.month} {targetMonthDetails.year} ({requestDates.length || (requestSingleDate ? 1 : 0)} Selected Dates)
+                    Submit Requests for {targetMonthDetails.month} {targetMonthDetails.year} (
+                    {isNextMonthDutyUnreleased
+                      ? selectedPortalDateCodeEntries.length
+                      : requestDates.length || (requestSingleDate ? 1 : 0)}{' '}
+                    Selected Dates)
                   </button>
                 </form>
               </div>
