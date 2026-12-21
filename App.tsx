@@ -280,8 +280,12 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
             }
             return publishedPlan;
           });
-        } else if (!hasFullWardAuthority) {
-          setAnnualLeavePlan(prev => (prev.isReleased ? { ...prev, isReleased: false } : prev));
+        } else {
+          setAnnualLeavePlan(prev =>
+            prev.isReleased
+              ? { ...prev, isReleased: false, releasedAt: undefined, releasedBy: undefined }
+              : prev
+          );
         }
       } catch {
         // Ignore offline/unconfigured cloud read errors
@@ -345,7 +349,11 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
     try {
       const client = requireDb();
       const key = getAnnualLeaveRosterKey(year);
-      await run(client.from('w208_rosters').delete().eq('month', key));
+      // Try deleting the published row first; if DELETE is not granted in an existing DB, safely clear rows to []
+      const delRes = await client.from('w208_rosters').delete().eq('month', key);
+      if (delRes.error) {
+        await run(client.from('w208_rosters').update({ rows: [] }).eq('month', key));
+      }
       setAnnualLeavePlan(prev => ({
         ...prev,
         isReleased: false,
