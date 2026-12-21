@@ -34,7 +34,14 @@ import OnCallPrintView from './components/OnCallPrintView';
 import StaffPortal from './components/StaffPortal';
 import { WardSettings } from './components/WardSettings';
 import { NotificationCenter } from './components/NotificationCenter';
-import { Access, Controls } from './components/CloudControls';
+import {
+  Access,
+  Controls,
+  findStaffMemberForRequest,
+  parseRequestedDutyShift,
+  type ApprovedDutyRequestInput,
+  type ApprovedDutyApplyResult
+} from './components/CloudControls';
 import { logout } from './lib/cloudClient';
 import {
   createExchangeRequestHelper,
@@ -695,6 +702,68 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
     });
   };
 
+  // Automatically place approved staff duty requests for the next unreleased month into the Rota Schedule grid
+  const handleApplyApprovedDutyRequest = (req: ApprovedDutyRequestInput): ApprovedDutyApplyResult => {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec((req.dutyDate || '').trim());
+    if (!match) {
+      return { applied: false, reason: 'invalid_date' };
+    }
+    const year = Number(match[1]);
+    const monthIdx = Number(match[2]) - 1;
+    const monthName = MONTHS[monthIdx];
+    if (!monthName) {
+      return { applied: false, reason: 'invalid_date' };
+    }
+    const monthKey = `${match[1]}-${match[2]}`;
+
+    if (publishedMonths[monthKey]) {
+      return { applied: false, reason: 'already_released', year, monthName, monthKey };
+    }
+
+    const now = new Date();
+    const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    if (monthKey <= currentMonthKey) {
+      return { applied: false, reason: 'not_future_month', year, monthName, monthKey };
+    }
+
+    const parsedShift = parseRequestedDutyShift(req.requestText);
+    if (!parsedShift) {
+      return { applied: false, reason: 'shift_unrecognized', year, monthName, monthKey };
+    }
+
+    const matchedStaff = findStaffMemberForRequest(staff, req.ownerName, req.ownerEmail);
+    if (!matchedStaff) {
+      return { applied: false, reason: 'staff_not_found', year, monthName, monthKey };
+    }
+
+    updateAssignment(matchedStaff.id, req.dutyDate, parsedShift.shift, true);
+    setTimeout(() => {
+      void flushDraftSaveRef.current?.();
+    }, 150);
+
+    return {
+      applied: true,
+      staffId: matchedStaff.id,
+      staffName: matchedStaff.name,
+      shift: parsedShift.shift,
+      displayCode: parsedShift.displayCode,
+      year,
+      monthName,
+      monthKey
+    };
+  };
+
+  const handleNavigateToRotaMonth = (year: number, monthName: string) => {
+    if (MONTHS.includes(monthName)) {
+      handleUpdateConfig(prev => ({
+        ...prev,
+        year,
+        month: monthName
+      }));
+    }
+    setActiveTab('Calendar');
+  };
+
   // Duty Exchange Workflow Handlers
   const handleCreateExchangeRequest = (params: {
     requestor: StaffMember;
@@ -1148,7 +1217,16 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
 
     switch (activeTab) {
       case 'Users':
-        return <Access account={currentUser} />;
+        return (
+          <Access
+            account={currentUser}
+            staff={staff}
+            assignments={assignments}
+            publishedMonths={publishedMonths}
+            onApplyApprovedRequest={handleApplyApprovedDutyRequest}
+            onNavigateToMonth={handleNavigateToRotaMonth}
+          />
+        );
       case 'Wards':
         return (
           <WardSettings

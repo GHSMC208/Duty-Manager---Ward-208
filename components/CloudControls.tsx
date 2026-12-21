@@ -1,7 +1,103 @@
 import React, { useState, useEffect } from 'react';
 import { MONTHS } from '../constants';
-import type { StaffMember, Assignment, RosterConfig } from '../types';
+import { ShiftType, type StaffMember, type Assignment, type RosterConfig } from '../types';
 import { requireDb, run, logout, PASSWORD_RESET_REDIRECT_URL } from '../lib/cloudClient';
+
+export interface ApprovedDutyRequestInput {
+  ownerId?: string;
+  ownerName?: string;
+  ownerEmail?: string;
+  dutyDate: string;
+  requestText: string;
+}
+
+export interface ApprovedDutyApplyResult {
+  applied: boolean;
+  reason?: 'already_released' | 'not_future_month' | 'staff_not_found' | 'shift_unrecognized' | 'invalid_date';
+  staffId?: string;
+  staffName?: string;
+  shift?: ShiftType;
+  displayCode?: string;
+  year?: number;
+  monthName?: string;
+  monthKey?: string;
+}
+
+const normalizeStaffMatchName = (value?: string) =>
+  (value || '')
+    .toLowerCase()
+    .replace(/^\((msa|ws|ha|cp)\)\s*/i, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+
+export function findStaffMemberForRequest(
+  staffList: StaffMember[],
+  ownerName?: string,
+  ownerEmail?: string
+): StaffMember | null {
+  if (!Array.isArray(staffList) || staffList.length === 0) return null;
+  const pools = [staffList.filter(s => !s.isInactive), staffList];
+  const targetEmail = (ownerEmail || '').trim().toLowerCase();
+  const targetName = normalizeStaffMatchName(ownerName);
+
+  for (const pool of pools) {
+    if (targetEmail) {
+      const byEmail = pool.find(s => (s.email || '').trim().toLowerCase() === targetEmail);
+      if (byEmail) return byEmail;
+    }
+    if (targetName) {
+      const exact = pool.find(s => normalizeStaffMatchName(s.name) === targetName);
+      if (exact) return exact;
+
+      const partial = pool.find(s => {
+        const sn = normalizeStaffMatchName(s.name);
+        return sn && (sn.includes(targetName) || targetName.includes(sn));
+      });
+      if (partial) return partial;
+
+      const targetTokens = targetName.split(' ').filter(t => t.length >= 2);
+      if (targetTokens.length >= 2) {
+        const byTokens = pool.find(s => {
+          const staffTokens = new Set(normalizeStaffMatchName(s.name).split(' ').filter(Boolean));
+          return targetTokens.every(tok => staffTokens.has(tok));
+        });
+        if (byTokens) return byTokens;
+      }
+    }
+  }
+  return null;
+}
+
+export function parseRequestedDutyShift(reqText: string): { shift: ShiftType; displayCode: string } | null {
+  const mainPart = (reqText || '').split(/\s+[—–-]\s+/)[0].trim();
+  if (!mainPart) return null;
+
+  if (/\((R?W)\)/i.test(mainPart) || /^R?W$/i.test(mainPart) || /\b(requested\s+)?off\b/i.test(mainPart)) {
+    return { shift: ShiftType.RequestedOff, displayCode: 'W (Requested Off)' };
+  }
+  if (/\((R?1)\)/i.test(mainPart) || /^R?1$/i.test(mainPart) || /\bmorning\b/i.test(mainPart)) {
+    return { shift: ShiftType.RequestedMorning, displayCode: '1 (Requested Morning)' };
+  }
+  if (/\((R?2)\)/i.test(mainPart) || /^R?2$/i.test(mainPart) || /\bevening\b/i.test(mainPart)) {
+    return { shift: ShiftType.RequestedEvening, displayCode: '2 (Requested Evening)' };
+  }
+  if (/\((R?3)\)/i.test(mainPart) || /^R?3$/i.test(mainPart) || /\bnight\b/i.test(mainPart)) {
+    return { shift: ShiftType.RequestedNight, displayCode: '3 (Requested Night)' };
+  }
+  if (/\((P)\)/i.test(mainPart) || /^P$/i.test(mainPart) || /\bcomp(ensation)?\s+leave\b/i.test(mainPart)) {
+    return { shift: ShiftType.CompensationLeave, displayCode: 'P (Comp Leave)' };
+  }
+  if (/\((H)\)/i.test(mainPart) || /^H$/i.test(mainPart) || /\bpublic\s+holiday\b/i.test(mainPart)) {
+    return { shift: ShiftType.PublicHoliday, displayCode: 'H (Public Holiday)' };
+  }
+  if (/\((O)\)/i.test(mainPart) || /^O$/i.test(mainPart) || /\bother\s+leave\b/i.test(mainPart)) {
+    return { shift: ShiftType.OtherLeave, displayCode: 'O (Other Leave)' };
+  }
+  if (/\((L)\)/i.test(mainPart) || /^L$/i.test(mainPart) || /\bleave\b/i.test(mainPart)) {
+    return { shift: ShiftType.Leave, displayCode: 'L (Leave)' };
+  }
+  return null;
+}
 
 const button =
   'rounded-lg bg-teal-700 px-4 py-2 text-sm font-bold text-white hover:bg-teal-800 disabled:opacity-50 cursor-pointer';
@@ -628,7 +724,21 @@ type PendingConfirm = {
   runAction: () => Promise<void>;
 };
 
-export function Access({ account }: { account: any }) {
+export function Access({
+  account,
+  staff = [],
+  assignments = [],
+  publishedMonths = {},
+  onApplyApprovedRequest,
+  onNavigateToMonth
+}: {
+  account: any;
+  staff?: StaffMember[];
+  assignments?: Assignment[];
+  publishedMonths?: Record<string, string>;
+  onApplyApprovedRequest?: (req: ApprovedDutyRequestInput) => ApprovedDutyApplyResult;
+  onNavigateToMonth?: (year: number, monthName: string) => void;
+}) {
   const [members, list] = useState<any[]>([]);
   const [emails, setEmails] = useState<Record<string, string>>({});
   const [notice, msg] = useState('');
@@ -1129,14 +1239,48 @@ export function Access({ account }: { account: any }) {
           Staff Directory.
         </p>
       </section>
-      <Requests members={members} />
+      <Requests
+        members={members}
+        memberEmails={emails}
+        staff={staff}
+        assignments={assignments}
+        publishedMonths={publishedMonths}
+        onApplyApprovedRequest={onApplyApprovedRequest}
+        onNavigateToMonth={onNavigateToMonth}
+      />
     </div>
   );
 }
 
-export function Requests({ members }: { members?: any[] }) {
+export function Requests({
+  members,
+  memberEmails = {},
+  staff = [],
+  assignments = [],
+  publishedMonths = {},
+  onApplyApprovedRequest,
+  onNavigateToMonth
+}: {
+  members?: any[];
+  memberEmails?: Record<string, string>;
+  staff?: StaffMember[];
+  assignments?: Assignment[];
+  publishedMonths?: Record<string, string>;
+  onApplyApprovedRequest?: (req: ApprovedDutyRequestInput) => ApprovedDutyApplyResult;
+  onNavigateToMonth?: (year: number, monthName: string) => void;
+}) {
   const [items, set] = useState<any[]>([]);
   const [status, setStatus] = useState('');
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [applyNotice, setApplyNotice] = useState<{
+    tone: 'success' | 'warning';
+    text: string;
+    year?: number;
+    monthName?: string;
+  } | null>(null);
+
+  const now = new Date();
+  const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 
   async function load() {
     const client = requireDb();
@@ -1157,11 +1301,62 @@ export function Requests({ members }: { members?: any[] }) {
     await load();
   }
 
-  async function decide(id: string, nextStatus: string) {
+  function applyRequestToRota(r: any, verb: string) {
+    if (!onApplyApprovedRequest) return;
+    const member = members?.find(m => m.id === r.owner);
+    const ownerEmail = memberEmails[r.owner] || member?.email || '';
+    const res = onApplyApprovedRequest({
+      ownerId: r.owner,
+      ownerName: member?.name,
+      ownerEmail,
+      dutyDate: r.duty_date,
+      requestText: r.request
+    });
+
+    if (res.applied) {
+      setApplyNotice({
+        tone: 'success',
+        text: `${verb} & added to Rota Schedule (${res.monthName} ${res.year}): ${res.staffName} · ${r.duty_date} → ${res.displayCode}`,
+        year: res.year,
+        monthName: res.monthName
+      });
+    } else if (res.reason === 'already_released') {
+      setApplyNotice({
+        tone: 'warning',
+        text: `${verb} (${r.duty_date}). ${res.monthName} ${res.year} is already released, so its table grid was not overwritten automatically.`
+      });
+    } else if (res.reason === 'not_future_month') {
+      setApplyNotice({
+        tone: 'warning',
+        text: `${verb} (${r.duty_date}). Auto-fill applies to next unreleased months only; edit the current month grid manually if needed.`
+      });
+    } else if (res.reason === 'staff_not_found') {
+      setApplyNotice({
+        tone: 'warning',
+        text: `${verb} (${r.duty_date}), but no matching staff row was found in Staff Directory for "${member?.name || 'this user'}".`
+      });
+    } else if (res.reason === 'shift_unrecognized') {
+      setApplyNotice({
+        tone: 'warning',
+        text: `${verb} (${r.duty_date}), but the request text did not contain a standard duty code (W, 1, 2, 3, L).`
+      });
+    }
+  }
+
+  async function decide(r: any, nextStatus: string) {
     setStatus('');
-    const client = requireDb();
-    await run(client.from('w208_requests').update({ status: nextStatus }).eq('id', id).select().single());
-    await load();
+    setApplyNotice(null);
+    setBusyId(r.id);
+    try {
+      const client = requireDb();
+      await run(client.from('w208_requests').update({ status: nextStatus }).eq('id', r.id).select().single());
+      if (nextStatus === 'Approved') {
+        applyRequestToRota(r, 'Approved');
+      }
+      await load();
+    } finally {
+      setBusyId(null);
+    }
   }
 
   return (
@@ -1181,8 +1376,32 @@ export function Requests({ members }: { members?: any[] }) {
           {status}
         </p>
       )}
+      {applyNotice && (
+        <div
+          role="status"
+          className={`rounded-xl border px-3.5 py-2.5 text-sm flex flex-wrap items-center justify-between gap-2 ${
+            applyNotice.tone === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              : 'bg-amber-50 border-amber-200 text-amber-900'
+          }`}
+        >
+          <span className="font-semibold">{applyNotice.text}</span>
+          {applyNotice.tone === 'success' && applyNotice.year && applyNotice.monthName && onNavigateToMonth && (
+            <button
+              type="button"
+              className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-800 cursor-pointer"
+              onClick={() => onNavigateToMonth(applyNotice.year!, applyNotice.monthName!)}
+            >
+              Open {applyNotice.monthName} {applyNotice.year} Rota Grid
+            </button>
+          )}
+        </div>
+      )}
       {members ? (
-        <p className="text-sm text-slate-600">After approval, edit the rota and publish the revised month.</p>
+        <p className="text-sm text-slate-600">
+          Approving a request for the next unreleased month automatically adds the requested duty to the Rota Schedule
+          (table grid).
+        </p>
       ) : (
         <form
           className="flex flex-wrap gap-2"
@@ -1202,27 +1421,79 @@ export function Requests({ members }: { members?: any[] }) {
         </form>
       )}
       {!items.length && <p className="text-sm text-slate-500">No requests to display.</p>}
-      {items.map(r => (
-        <div className="border-t pt-2 flex flex-wrap items-center gap-3 text-sm" key={r.id}>
-          <strong>
-            {members?.find(m => m.id === r.owner)?.name} {r.duty_date}
-          </strong>
-          <span className="flex-1 break-all">{r.request}</span>
-          <span className="font-semibold">{r.status}</span>
-          {members &&
-            r.status === 'Pending' &&
-            ['Approved', 'Declined'].map(s => (
+      {items.map(r => {
+        const member = members?.find(m => m.id === r.owner);
+        const ownerEmail = memberEmails[r.owner] || member?.email || '';
+        const monthKey = typeof r.duty_date === 'string' ? r.duty_date.slice(0, 7) : '';
+        const isNextUnreleased = Boolean(monthKey && monthKey > currentMonthKey && !publishedMonths[monthKey]);
+        const parsedShift = parseRequestedDutyShift(r.request);
+        const matchedStaff = members ? findStaffMemberForRequest(staff, member?.name, ownerEmail) : null;
+        const existingGridAssignment =
+          matchedStaff && r.duty_date
+            ? assignments.find(a => a.staffId === matchedStaff.id && a.date === r.duty_date && a.shift !== ShiftType.None)
+            : null;
+        const isSyncedInGrid = Boolean(
+          r.status === 'Approved' &&
+            existingGridAssignment &&
+            (!parsedShift || existingGridAssignment.shift === parsedShift.shift)
+        );
+        const canManualSync = Boolean(
+          members &&
+            onApplyApprovedRequest &&
+            r.status === 'Approved' &&
+            isNextUnreleased &&
+            matchedStaff &&
+            parsedShift &&
+            !isSyncedInGrid
+        );
+
+        return (
+          <div className="border-t pt-2 flex flex-wrap items-center gap-3 text-sm" key={r.id}>
+            <strong>
+              {member?.name} {r.duty_date}
+            </strong>
+            <span className="flex-1 break-all">{r.request}</span>
+            <span
+              className={`font-semibold ${
+                r.status === 'Approved'
+                  ? 'text-emerald-700'
+                  : r.status === 'Declined'
+                  ? 'text-rose-700'
+                  : 'text-amber-700'
+              }`}
+            >
+              {r.status}
+            </span>
+            {isSyncedInGrid && (
+              <span className="rounded-md bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-xs font-bold text-emerald-800">
+                In Rota Grid
+              </span>
+            )}
+            {canManualSync && (
               <button
                 type="button"
-                className={button}
-                key={s}
-                onClick={() => decide(r.id, s).catch((err: any) => setStatus(err?.message || 'Update failed.'))}
+                className={minor}
+                onClick={() => applyRequestToRota(r, 'Synced')}
               >
-                {s === 'Approved' ? 'Approve' : 'Decline'}
+                Add to Rota Grid
               </button>
-            ))}
-        </div>
-      ))}
+            )}
+            {members &&
+              r.status === 'Pending' &&
+              ['Approved', 'Declined'].map(s => (
+                <button
+                  type="button"
+                  disabled={busyId === r.id}
+                  className={s === 'Approved' ? button : minor}
+                  key={s}
+                  onClick={() => decide(r, s).catch((err: any) => setStatus(err?.message || 'Update failed.'))}
+                >
+                  {busyId === r.id ? 'Saving…' : s === 'Approved' ? 'Approve' : 'Decline'}
+                </button>
+              ))}
+          </div>
+        );
+      })}
     </section>
   );
 }
