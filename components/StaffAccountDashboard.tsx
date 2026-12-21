@@ -19,7 +19,8 @@ import {
   Table2,
   Search,
   X,
-  CalendarRange
+  CalendarRange,
+  ArrowLeftRight
 } from 'lucide-react';
 import { StaffMember, RosterConfig, Assignment, ShiftType, AnnualLeavePlanData } from '../types';
 import { MONTHS } from '../constants';
@@ -140,6 +141,13 @@ function addOneDay(year: number, monthIdx: number, day: number): { y: string; m:
 
 type DutyRequestCode = 'W' | '1' | '2' | '3' | 'L';
 
+interface SwapSelection {
+  targetStaffName: string;
+  targetDate: string;
+  myShift?: string;
+  targetShift?: string;
+}
+
 const DUTY_CODE_POPUP_OPTIONS: Array<{
   code: DutyRequestCode;
   shortName: string;
@@ -256,21 +264,29 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
 
   // Request Shift / Leave form state
   const [requestMode, setRequestMode] = useState<'next_month' | 'next_released_month' | 'current_month'>('next_month');
-  const [requestDates, setRequestDates] = useState<string[]>([]);
   const [nextMonthDateCodes, setNextMonthDateCodes] = useState<Record<string, DutyRequestCode>>({});
   const [activePopupDate, setActivePopupDate] = useState<string | null>(null);
+  const [swapDateSelections, setSwapDateSelections] = useState<Record<string, SwapSelection>>({});
+  const [activeSwapModalDate, setActiveSwapModalDate] = useState<string | null>(null);
+  const [swapDraftStaffName, setSwapDraftStaffName] = useState<string>('');
+  const [swapDraftTargetDate, setSwapDraftTargetDate] = useState<string>('');
+  const [swapStaffSearch, setSwapStaffSearch] = useState<string>('');
+  const [swapModalError, setSwapModalError] = useState<string>('');
   const [requestNote, setRequestNote] = useState<string>('');
   const [submittingRequest, setSubmittingRequest] = useState(false);
   const [requestFeedback, setRequestFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
-    if (!activePopupDate) return;
+    if (!activePopupDate && !activeSwapModalDate) return;
     const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') setActivePopupDate(null);
+      if (ev.key === 'Escape') {
+        setActivePopupDate(null);
+        setActiveSwapModalDate(null);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activePopupDate]);
+  }, [activePopupDate, activeSwapModalDate]);
 
   const loadData = useCallback(async () => {
     setError('');
@@ -646,7 +662,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
   useEffect(() => {
     if (requestMode === 'next_released_month' && !isNextPublished) {
       setRequestMode('next_month');
-      setRequestDates([]);
+      setActiveSwapModalDate(null);
     }
   }, [requestMode, isNextPublished]);
 
@@ -673,6 +689,43 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
     return matched?.days || {};
   }, [rostersByMonth, requestTargetKey, findMatchingRow]);
 
+  // Colleagues available for Duty Exchange / Shift Swap in the selected month
+  const availableSwapColleagues = useMemo(() => {
+    const targetRoster = rostersByMonth[requestTargetKey];
+    const sourceRows: PublishedRow[] =
+      targetRoster && targetRoster.rows.length > 0
+        ? targetRoster.rows
+        : (() => {
+            const seen = new Map<string, PublishedRow>();
+            for (const r of rosters) {
+              for (const row of r.rows) {
+                const k = normalizeName(row.name);
+                if (k && !seen.has(k)) seen.set(k, row);
+              }
+            }
+            return Array.from(seen.values());
+          })();
+
+    const selfNorm = normalizeName(staffProfile.name);
+    const others = sourceRows.filter(r => normalizeName(r.name) && normalizeName(r.name) !== selfNorm);
+    const sameGroup = others.filter(r => isMsaRow(r) === Boolean(staffProfile.isHa));
+    const list = sameGroup.length > 0 ? sameGroup : others;
+    return [...list].sort((a, b) => a.name.localeCompare(b.name));
+  }, [rostersByMonth, requestTargetKey, rosters, staffProfile.name, staffProfile.isHa]);
+
+  const filteredSwapColleagues = useMemo(() => {
+    const q = swapStaffSearch.trim().toLowerCase();
+    if (!q) return availableSwapColleagues;
+    return availableSwapColleagues.filter(
+      r => r.name.toLowerCase().includes(q) || (r.jobTitle || '').toLowerCase().includes(q)
+    );
+  }, [availableSwapColleagues, swapStaffSearch]);
+
+  const selectedSwapColleagueRow = useMemo(
+    () => availableSwapColleagues.find(r => r.name === swapDraftStaffName) || null,
+    [availableSwapColleagues, swapDraftStaffName]
+  );
+
   const selectedNextMonthEntries = useMemo(
     () =>
       Object.entries(nextMonthDateCodes)
@@ -681,12 +734,20 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
     [nextMonthDateCodes, requestTargetPrefix]
   );
 
+  const selectedSwapEntries = useMemo(
+    () =>
+      Object.entries(swapDateSelections)
+        .filter(([date]) => date.startsWith(requestTargetPrefix))
+        .sort(([a], [b]) => a.localeCompare(b)),
+    [swapDateSelections, requestTargetPrefix]
+  );
+
   const submittedRequestsForTargetMonthCount = useMemo(
     () => requests.filter(r => r.duty_date?.startsWith(requestTargetPrefix)).length,
     [requests, requestTargetPrefix]
   );
 
-  const activeSelectedDateCount = isPopupCalendarMode ? selectedNextMonthEntries.length : requestDates.length;
+  const activeSelectedDateCount = isPopupCalendarMode ? selectedNextMonthEntries.length : selectedSwapEntries.length;
 
   const handleSelectDutyCode = (dateStr: string, code: DutyRequestCode) => {
     setNextMonthDateCodes(prev => ({ ...prev, [dateStr]: code }));
@@ -702,10 +763,59 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
     setActivePopupDate(null);
   };
 
+  const handleOpenSwapModal = (dateStr: string) => {
+    const existing = swapDateSelections[dateStr];
+    setActiveSwapModalDate(dateStr);
+    setSwapDraftStaffName(existing?.targetStaffName || '');
+    setSwapDraftTargetDate(existing?.targetDate || dateStr);
+    setSwapStaffSearch('');
+    setSwapModalError('');
+  };
+
+  const handleSaveSwapSelection = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeSwapModalDate) return;
+    const cleanStaff = swapDraftStaffName.trim();
+    const cleanTargetDate = swapDraftTargetDate.trim() || activeSwapModalDate;
+    if (!cleanStaff) {
+      setSwapModalError('Please select a staff member to exchange or swap with.');
+      return;
+    }
+    const myDayKey = activeSwapModalDate.slice(-2);
+    const targetDayKey = cleanTargetDate.slice(-2);
+    const myShift = requestTargetStaffDays[myDayKey] || '';
+    const colleagueRow = availableSwapColleagues.find(r => r.name === cleanStaff);
+    const targetShift = colleagueRow?.days?.[targetDayKey] || '';
+
+    setSwapDateSelections(prev => ({
+      ...prev,
+      [activeSwapModalDate]: {
+        targetStaffName: cleanStaff,
+        targetDate: cleanTargetDate,
+        myShift,
+        targetShift
+      }
+    }));
+    setActiveSwapModalDate(null);
+    setSwapModalError('');
+  };
+
+  const handleClearSwapSelection = (dateStr: string) => {
+    setSwapDateSelections(prev => {
+      const next = { ...prev };
+      delete next[dateStr];
+      return next;
+    });
+    if (activeSwapModalDate === dateStr) {
+      setActiveSwapModalDate(null);
+    }
+  };
+
   const handleSubmitRequests = async (e: React.FormEvent) => {
     e.preventDefault();
     setRequestFeedback(null);
     setActivePopupDate(null);
+    setActiveSwapModalDate(null);
 
     const cleanNote = requestNote.trim();
 
@@ -747,32 +857,42 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
       return;
     }
 
-    if (requestDates.length === 0) {
+    if (selectedSwapEntries.length === 0) {
       setRequestFeedback({
         type: 'error',
-        text: 'Please select at least one date on the calendar below for Duty Exchange / Shift Swap.'
+        text: 'Please click a date on the calendar and select a staff member & exchange date.'
       });
       return;
     }
 
     // Current ongoing month and released next month strictly permit Duty Exchange / Shift Swap only
-    const label = 'Duty Exchange / Shift Swap';
-    const requestText = (cleanNote ? `${label} — ${cleanNote}` : label).slice(0, 400);
-
     setSubmittingRequest(true);
     try {
       const client = requireDb();
-      const sortedDates = [...requestDates].sort();
-      const payload = sortedDates.map(duty_date => ({
-        duty_date,
-        request: requestText
-      }));
+      const payload = selectedSwapEntries.map(([duty_date, sel]) => {
+        const myShiftPart = sel.myShift ? ` (Shift: ${sel.myShift})` : '';
+        const targetShiftPart = sel.targetShift ? ` (Shift: ${sel.targetShift})` : '';
+        const baseText =
+          sel.targetDate === duty_date
+            ? `Duty Exchange / Shift Swap — With: ${sel.targetStaffName} on ${duty_date}${myShiftPart}${
+                targetShiftPart ? ` ⇄ Colleague${targetShiftPart}` : ''
+              }`
+            : `Duty Exchange / Shift Swap — With: ${sel.targetStaffName} | My Date: ${duty_date}${myShiftPart} ⇄ Swap Date: ${sel.targetDate}${targetShiftPart}`;
+        return {
+          duty_date,
+          request: (cleanNote ? `${baseText} — ${cleanNote}` : baseText).slice(0, 400)
+        };
+      });
       await run(client.from('w208_requests').insert(payload));
-      setRequestDates([]);
+      setSwapDateSelections(prev => {
+        const next = { ...prev };
+        for (const [duty_date] of selectedSwapEntries) delete next[duty_date];
+        return next;
+      });
       setRequestNote('');
       setRequestFeedback({
         type: 'success',
-        text: `Submitted ${sortedDates.length} ${label} request${sortedDates.length > 1 ? 's' : ''} for ${requestTargetPeriod.month} ${requestTargetPeriod.year} to the Ward Supervisor for review.`
+        text: `Submitted ${payload.length} Duty Exchange / Shift Swap request${payload.length > 1 ? 's' : ''} for ${requestTargetPeriod.month} ${requestTargetPeriod.year} to the Ward Supervisor for review.`
       });
       await loadData();
     } catch (err: any) {
@@ -1857,8 +1977,8 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                   type="button"
                   onClick={() => {
                     setRequestMode('next_month');
-                    setRequestDates([]);
                     setActivePopupDate(null);
+                    setActiveSwapModalDate(null);
                     setRequestFeedback(null);
                   }}
                   className={`flex-1 sm:flex-initial px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
@@ -1878,8 +1998,8 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                     type="button"
                     onClick={() => {
                       setRequestMode('next_released_month');
-                      setRequestDates([]);
                       setActivePopupDate(null);
+                      setActiveSwapModalDate(null);
                       setRequestFeedback(null);
                     }}
                     className={`flex-1 sm:flex-initial px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
@@ -1897,8 +2017,8 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                   type="button"
                   onClick={() => {
                     setRequestMode('current_month');
-                    setRequestDates([]);
                     setActivePopupDate(null);
+                    setActiveSwapModalDate(null);
                     setRequestFeedback(null);
                   }}
                   className={`flex-1 sm:flex-initial px-4 py-2 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
@@ -1982,10 +2102,17 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                         type="button"
                         onClick={() => {
                           setActivePopupDate(null);
+                          setActiveSwapModalDate(null);
                           if (isPopupCalendarMode) {
                             setNextMonthDateCodes({});
                           } else {
-                            setRequestDates([]);
+                            setSwapDateSelections(prev => {
+                              const next = { ...prev };
+                              Object.keys(next).forEach(k => {
+                                if (k.startsWith(requestTargetPrefix)) delete next[k];
+                              });
+                              return next;
+                            });
                           }
                         }}
                         className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-[11px] font-bold transition cursor-pointer"
@@ -2027,17 +2154,25 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
 
                         const draftCode = isPopupCalendarMode ? nextMonthDateCodes[dateStr] : undefined;
                         const draftMeta = draftCode ? DUTY_CODE_POPUP_MAP[draftCode] : null;
+                        const swapSelection = !isPopupCalendarMode ? swapDateSelections[dateStr] : undefined;
                         const existingRequest = requests.find(r => r.duty_date === dateStr);
                         const existingCode = existingRequest ? extractDutyCodeFromRequest(existingRequest.request) : null;
                         const existingMeta = existingCode ? DUTY_CODE_POPUP_MAP[existingCode] : null;
                         const assignedShiftCode = !isPopupCalendarMode ? requestTargetStaffDays[dayKey] || '' : '';
 
-                        const isSelected = isPopupCalendarMode ? Boolean(draftCode) : requestDates.includes(dateStr);
+                        const isSelected = isPopupCalendarMode ? Boolean(draftCode) : Boolean(swapSelection);
                         const isPopupOpen = isPopupCalendarMode && activePopupDate === dateStr;
                         const isFirstRow = requestTargetPeriod.startDayOfWeek + i < 7;
                         const horizPosClass =
                           dow <= 1 ? 'left-0' : dow >= 5 ? 'right-0' : 'left-1/2 -translate-x-1/2';
                         const vertPosClass = isFirstRow ? 'top-full mt-2' : 'bottom-full mb-2';
+                        const swapColleagueShort = swapSelection
+                          ? swapSelection.targetStaffName.split(/\s+/)[0]
+                          : '';
+                        const swapTargetDay =
+                          swapSelection && swapSelection.targetDate !== dateStr
+                            ? Number(swapSelection.targetDate.slice(-2))
+                            : null;
 
                         return (
                           <div key={dateStr} className={`relative ${isPopupOpen ? 'z-40' : ''}`}>
@@ -2047,9 +2182,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                                 if (isPopupCalendarMode) {
                                   setActivePopupDate(prev => (prev === dateStr ? null : dateStr));
                                 } else {
-                                  setRequestDates(prev =>
-                                    prev.includes(dateStr) ? prev.filter(x => x !== dateStr) : [...prev, dateStr]
-                                  );
+                                  handleOpenSwapModal(dateStr);
                                 }
                               }}
                               className={`w-full p-2 rounded-xl border text-left transition-all flex flex-col justify-between h-16 cursor-pointer ${
@@ -2091,7 +2224,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                                     {existingMeta.code}
                                   </span>
                                 ) : !isPopupCalendarMode && isSelected ? (
-                                  <CheckCircle2 size={12} className="text-amber-300" />
+                                  <ArrowLeftRight size={12} className="text-amber-300 shrink-0" />
                                 ) : !isPopupCalendarMode && assignedShiftCode ? (
                                   <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1 rounded-md text-[10px] font-black leading-none bg-slate-100 text-slate-700 border border-slate-200">
                                     {assignedShiftCode}
@@ -2103,6 +2236,11 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                                 {isPopupCalendarMode && draftMeta ? (
                                   <span className="text-[9px] font-extrabold uppercase tracking-tight opacity-80 truncate">
                                     {draftMeta.shortName}
+                                  </span>
+                                ) : !isPopupCalendarMode && swapSelection ? (
+                                  <span className="text-[9px] font-black tracking-tight text-indigo-100 truncate">
+                                    ⇄ {swapColleagueShort}
+                                    {swapTargetDay ? ` · ${swapTargetDay}` : ''}
                                   </span>
                                 ) : existingRequest ? (
                                   <span
@@ -2117,10 +2255,6 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                                     }`}
                                   >
                                     {existingRequest.status}
-                                  </span>
-                                ) : !isPopupCalendarMode && isSelected && assignedShiftCode ? (
-                                  <span className="text-[9px] font-black uppercase tracking-tight text-indigo-100 truncate">
-                                    Swap ({assignedShiftCode})
                                   </span>
                                 ) : null}
                               </div>
@@ -2232,19 +2366,66 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                       </div>
                     </div>
                   ) : (
-                    <div>
-                      <label className="block text-xs font-black text-slate-700 uppercase mb-1.5">
-                        Request Type
+                    <div className="space-y-2">
+                      <label className="block text-xs font-black text-slate-700 uppercase">
+                        Selected Duty Exchange / Shift Swaps
                       </label>
-                      <div className="w-full p-3 bg-indigo-50/70 border border-indigo-200 rounded-2xl text-xs font-black text-indigo-950 flex items-center justify-between gap-2">
-                        <span>Duty Exchange / Shift Swap</span>
-                        <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 text-[10px] font-extrabold uppercase">
-                          Only Option
-                        </span>
+                      <div className="min-h-[46px] p-2.5 bg-indigo-50/50 border border-indigo-200 rounded-2xl space-y-2">
+                        <div className="flex items-center justify-between gap-2 px-1">
+                          <span className="text-xs font-black text-indigo-950 flex items-center gap-1.5">
+                            <ArrowLeftRight size={13} className="text-indigo-600" />
+                            Duty Exchange / Shift Swap
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 text-[10px] font-extrabold uppercase">
+                            Only Option
+                          </span>
+                        </div>
+
+                        {selectedSwapEntries.length === 0 ? (
+                          <p className="text-[11px] font-medium text-slate-500 px-1">
+                            Click any date on the calendar above to choose a staff member and exchange date.
+                          </p>
+                        ) : (
+                          <div className="flex flex-wrap gap-1.5 pt-0.5">
+                            {selectedSwapEntries.map(([dateStr, sel]) => {
+                              const myDayNum = Number(dateStr.slice(-2));
+                              const targetDayNum = Number(sel.targetDate.slice(-2));
+                              return (
+                                <span
+                                  key={dateStr}
+                                  className="inline-flex items-center gap-1.5 pl-2.5 pr-1 py-1 bg-white border border-indigo-200 rounded-xl text-[11px] font-bold text-slate-800 shadow-2xs"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenSwapModal(dateStr)}
+                                    className="inline-flex items-center gap-1 hover:text-indigo-700 cursor-pointer"
+                                    title="Edit swap selection"
+                                  >
+                                    <span className="tabular-nums font-black text-indigo-700">
+                                      {requestTargetPeriod.month.slice(0, 3)} {myDayNum}
+                                      {sel.myShift ? ` (${sel.myShift})` : ''}
+                                    </span>
+                                    <span className="text-slate-400">⇄</span>
+                                    <span className="truncate max-w-[140px]">{sel.targetStaffName}</span>
+                                    <span className="tabular-nums text-slate-500">
+                                      ({requestTargetPeriod.month.slice(0, 3)} {targetDayNum}
+                                      {sel.targetShift ? ` · ${sel.targetShift}` : ''})
+                                    </span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleClearSwapSelection(dateStr)}
+                                    className="p-0.5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                                    aria-label={`Remove swap on ${dateStr}`}
+                                  >
+                                    <X size={11} />
+                                  </button>
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
-                      <p className="text-[11px] text-slate-500 mt-1">
-                        Only Duty Exchange / Shift Swap can be requested for the current ongoing month and released next month.
-                      </p>
                     </div>
                   )}
 
@@ -2373,6 +2554,246 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
           />
         )}
       </main>
+
+      {/* Duty Exchange / Shift Swap Selection Popup Modal */}
+      {activeSwapModalDate && (() => {
+        const myDayNum = Number(activeSwapModalDate.slice(-2));
+        const myDow = new Date(requestTargetPeriod.year, requestTargetPeriod.monthIdx, myDayNum).getDay();
+        const myShiftOnModalDate = requestTargetStaffDays[activeSwapModalDate.slice(-2)] || '';
+        const targetDayKey = (swapDraftTargetDate || activeSwapModalDate).slice(-2);
+        const targetDayNum = Number(targetDayKey);
+        const colleagueShiftOnTargetDate = selectedSwapColleagueRow?.days?.[targetDayKey] || '';
+        const hasExistingSwap = Boolean(swapDateSelections[activeSwapModalDate]);
+
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4 no-print"
+            onClick={() => setActiveSwapModalDate(null)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Select Staff and Date for Duty Exchange or Shift Swap"
+              onClick={ev => ev.stopPropagation()}
+              className="w-full max-w-lg bg-white rounded-3xl border border-slate-200 shadow-2xl overflow-hidden"
+            >
+              {/* Modal Header */}
+              <div className="bg-gradient-to-r from-indigo-700 to-indigo-900 text-white px-6 py-4 flex items-start justify-between gap-3">
+                <div>
+                  <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-indigo-200">
+                    <ArrowLeftRight size={12} />
+                    Duty Exchange / Shift Swap
+                  </span>
+                  <h4 className="text-base font-black mt-0.5">
+                    Select Staff &amp; Date for Exchange / Swap
+                  </h4>
+                  <p className="text-xs text-indigo-100 mt-0.5">
+                    Your Selected Date:{' '}
+                    <strong className="text-white">
+                      {SHORT_WEEKDAYS[myDow]}, {requestTargetPeriod.month} {myDayNum}, {requestTargetPeriod.year}
+                    </strong>
+                    {myShiftOnModalDate ? (
+                      <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded-md bg-white/15 border border-white/25 text-[11px] font-black text-amber-200">
+                        Your Shift: {myShiftOnModalDate}
+                      </span>
+                    ) : null}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveSwapModalDate(null)}
+                  className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white transition cursor-pointer shrink-0"
+                  aria-label="Close popup"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              {/* Modal Body */}
+              <form onSubmit={handleSaveSwapSelection} className="p-6 space-y-5">
+                {/* Step 1: Select Staff Member */}
+                <div className="space-y-2">
+                  <label className="block text-xs font-black text-slate-700 uppercase tracking-wider">
+                    1. Select Staff Member for Exchange / Swap
+                  </label>
+
+                  {availableSwapColleagues.length > 0 ? (
+                    <div className="space-y-2">
+                      <div className="relative">
+                        <Search
+                          size={14}
+                          className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                        />
+                        <input
+                          type="text"
+                          value={swapStaffSearch}
+                          onChange={e => setSwapStaffSearch(e.target.value)}
+                          placeholder="Search colleague name..."
+                          className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500"
+                        />
+                      </div>
+
+                      <div className="max-h-48 overflow-y-auto border border-slate-200 rounded-2xl divide-y divide-slate-100 bg-white">
+                        {filteredSwapColleagues.length === 0 ? (
+                          <div className="p-4 text-center text-xs text-slate-400">
+                            No staff member matches &ldquo;{swapStaffSearch}&rdquo;.
+                          </div>
+                        ) : (
+                          filteredSwapColleagues.map(colleague => {
+                            const isPicked = swapDraftStaffName === colleague.name;
+                            const shiftOnTarget = colleague.days?.[targetDayKey] || '';
+                            return (
+                              <button
+                                key={colleague.name}
+                                type="button"
+                                onClick={() => {
+                                  setSwapDraftStaffName(colleague.name);
+                                  setSwapModalError('');
+                                }}
+                                className={`w-full px-3.5 py-2.5 text-left flex items-center justify-between gap-2 transition cursor-pointer ${
+                                  isPicked
+                                    ? 'bg-indigo-600 text-white'
+                                    : 'hover:bg-indigo-50/70 text-slate-800'
+                                }`}
+                              >
+                                <div className="min-w-0">
+                                  <div className="text-xs font-bold truncate">{colleague.name}</div>
+                                  {colleague.jobTitle && (
+                                    <div
+                                      className={`text-[10px] truncate ${
+                                        isPicked ? 'text-indigo-200' : 'text-slate-400'
+                                      }`}
+                                    >
+                                      {colleague.jobTitle}
+                                    </div>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  {shiftOnTarget && (
+                                    <span
+                                      className={`px-2 py-0.5 rounded-md text-[10px] font-black ${
+                                        isPicked
+                                          ? 'bg-white/20 text-amber-200'
+                                          : 'bg-slate-100 text-slate-700 border border-slate-200'
+                                      }`}
+                                    >
+                                      Shift: {shiftOnTarget}
+                                    </span>
+                                  )}
+                                  {isPicked && <CheckCircle2 size={14} className="text-amber-300" />}
+                                </div>
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <input
+                      type="text"
+                      value={swapDraftStaffName}
+                      onChange={e => {
+                        setSwapDraftStaffName(e.target.value);
+                        setSwapModalError('');
+                      }}
+                      placeholder="Enter staff member full name..."
+                      className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  )}
+                </div>
+
+                {/* Step 2: Select Date for Exchange / Swap */}
+                <div className="space-y-2">
+                  <label className="block text-xs font-black text-slate-700 uppercase tracking-wider">
+                    2. Select Date for Exchange / Swap ({requestTargetPeriod.month} {requestTargetPeriod.year})
+                  </label>
+                  <select
+                    value={swapDraftTargetDate || activeSwapModalDate}
+                    onChange={e => setSwapDraftTargetDate(e.target.value)}
+                    className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                  >
+                    {Array.from({ length: requestTargetPeriod.daysInMonth }, (_, idx) => {
+                      const d = idx + 1;
+                      const dKey = String(d).padStart(2, '0');
+                      const dStr = `${requestTargetPrefix}${dKey}`;
+                      const dDow = new Date(requestTargetPeriod.year, requestTargetPeriod.monthIdx, d).getDay();
+                      const colShift = selectedSwapColleagueRow?.days?.[dKey] || '';
+                      const sameTag = dStr === activeSwapModalDate ? ' (Same Date)' : '';
+                      const shiftTag = colShift ? ` — Shift: [${colShift}]` : '';
+                      return (
+                        <option key={dStr} value={dStr}>
+                          {requestTargetPeriod.month.slice(0, 3)} {dKey} ({SHORT_WEEKDAYS[dDow]})
+                          {sameTag}
+                          {shiftTag}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+
+                {/* Live Exchange Preview */}
+                {swapDraftStaffName.trim() && (
+                  <div className="p-3.5 bg-indigo-50 border border-indigo-200 rounded-2xl text-xs text-indigo-950 flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-bold">
+                      <span className="text-indigo-700 font-black">
+                        My {requestTargetPeriod.month.slice(0, 3)} {myDayNum}
+                        {myShiftOnModalDate ? ` [${myShiftOnModalDate}]` : ''}
+                      </span>
+                      <span className="mx-2 text-indigo-500 font-black">⇄</span>
+                      <span className="font-black">{swapDraftStaffName.trim()}</span>
+                      <span className="text-slate-600 ml-1">
+                        · {requestTargetPeriod.month.slice(0, 3)} {targetDayNum}
+                        {colleagueShiftOnTargetDate ? ` [${colleagueShiftOnTargetDate}]` : ''}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {swapModalError && (
+                  <div
+                    role="alert"
+                    className="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs font-bold flex items-center gap-2"
+                  >
+                    <AlertCircle size={15} className="shrink-0" />
+                    <span>{swapModalError}</span>
+                  </div>
+                )}
+
+                {/* Modal Actions */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                  <div>
+                    {hasExistingSwap && (
+                      <button
+                        type="button"
+                        onClick={() => handleClearSwapSelection(activeSwapModalDate)}
+                        className="px-3.5 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-black transition cursor-pointer"
+                      >
+                        Clear Date
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setActiveSwapModalDate(null)}
+                      className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-black transition cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black uppercase tracking-wider shadow-md shadow-indigo-600/20 transition flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <CheckCircle2 size={14} />
+                      Confirm Swap Selection
+                    </button>
+                  </div>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Official License Card Modal */}
       {isLicenseCardModalOpen && (
