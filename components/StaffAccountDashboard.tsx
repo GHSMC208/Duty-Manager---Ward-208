@@ -139,7 +139,7 @@ function addOneDay(year: number, monthIdx: number, day: number): { y: string; m:
   };
 }
 
-type DutyRequestCode = 'W' | '1' | '2' | '3' | 'L';
+type DutyRequestCode = 'W' | '1' | '2' | '3';
 
 interface SwapSelection {
   targetStaffName: string;
@@ -197,16 +197,6 @@ const DUTY_CODE_POPUP_OPTIONS: Array<{
     badgeClass: 'bg-indigo-600 text-white',
     submittedBadgeClass: 'bg-indigo-100 text-indigo-800 border border-indigo-300',
     cellClass: 'bg-indigo-50 border-indigo-500 ring-2 ring-indigo-300/70 text-indigo-950'
-  },
-  {
-    code: 'L',
-    shortName: 'Leave',
-    fullLabel: 'Approved Leave (L)',
-    buttonClass: 'bg-rose-50 hover:bg-rose-600 text-rose-800 hover:text-white border-rose-200 hover:border-rose-600',
-    activeButtonClass: 'bg-rose-600 text-white border-rose-700 ring-2 ring-rose-300',
-    badgeClass: 'bg-rose-600 text-white',
-    submittedBadgeClass: 'bg-rose-100 text-rose-800 border border-rose-300',
-    cellClass: 'bg-rose-50 border-rose-500 ring-2 ring-rose-300/70 text-rose-950'
   }
 ];
 
@@ -214,8 +204,7 @@ const DUTY_CODE_POPUP_MAP: Record<DutyRequestCode, (typeof DUTY_CODE_POPUP_OPTIO
   W: DUTY_CODE_POPUP_OPTIONS[0],
   '1': DUTY_CODE_POPUP_OPTIONS[1],
   '2': DUTY_CODE_POPUP_OPTIONS[2],
-  '3': DUTY_CODE_POPUP_OPTIONS[3],
-  L: DUTY_CODE_POPUP_OPTIONS[4]
+  '3': DUTY_CODE_POPUP_OPTIONS[3]
 };
 
 const SHORT_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -228,7 +217,6 @@ function extractDutyCodeFromRequest(reqText: string): DutyRequestCode | null {
   if (/\((R?1)\)|\bMorning\b/i.test(s) || /^R?1$/i.test(s)) return '1';
   if (/\((R?2)\)|\bEvening\b/i.test(s) || /^R?2$/i.test(s)) return '2';
   if (/\((R?3)\)|\bNight\b/i.test(s) || /^R?3$/i.test(s)) return '3';
-  if (/\((L)\)|\bLeave\b/i.test(s) || /^L$/i.test(s)) return 'L';
   return null;
 }
 
@@ -668,7 +656,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
   }, [requestMode, isNextPublished]);
 
   // Request submission target month:
-  // - Next Unreleased Month: full duty code popup (W, 1, 2, 3, L, Clear)
+  // - Next Unreleased Month: full duty code popup (W, 1, 2, 3, Clear)
   // - Current Ongoing Month & Next Released Month: strictly Duty Exchange / Shift Swap ONLY
   const isPopupCalendarMode = requestMode === 'next_month';
   const isNextReleasedMode = requestMode === 'next_released_month' && isNextPublished;
@@ -824,7 +812,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
       if (selectedNextMonthEntries.length === 0) {
         setRequestFeedback({
           type: 'error',
-          text: 'Please click a date on the calendar and choose a duty code (W, 1, 2, 3, L).'
+          text: 'Please click a date on the calendar and choose a duty code (W, 1, 2, 3).'
         });
         return;
       }
@@ -2049,7 +2037,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
                     {isPopupCalendarMode
-                      ? `Click any date in ${requestTargetPeriod.month} ${requestTargetPeriod.year} (next unreleased month) to choose a duty code (W, 1, 2, 3, L, Clear). Requests are entered automatically into the Rota Grid (no admin approval needed).`
+                      ? `Click any date in ${requestTargetPeriod.month} ${requestTargetPeriod.year} (next unreleased month) to choose a duty code (W, 1, 2, 3, Clear). Requests are entered automatically into the Rota Grid (no admin approval needed).`
                       : `Only Duty Exchange / Shift Swap requests are allowed for ${requestTargetPeriod.month} ${requestTargetPeriod.year} (${
                           isNextReleasedMode ? 'released next month' : 'current ongoing month'
                         }). Click a date to select a staff member and exchange date.`}
@@ -2290,7 +2278,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                                   </button>
                                 </div>
 
-                                <div className="grid grid-cols-3 gap-1.5">
+                                <div className="grid grid-cols-4 gap-1.5">
                                   {DUTY_CODE_POPUP_OPTIONS.map(opt => {
                                     const isCurrentCode = draftCode === opt.code;
                                     return (
@@ -2313,10 +2301,10 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                                   <button
                                     type="button"
                                     onClick={() => handleClearDutyCode(dateStr)}
-                                    className="flex flex-col items-center justify-center py-2 px-1 rounded-xl border bg-slate-100 hover:bg-rose-600 text-slate-700 hover:text-white border-slate-200 hover:border-rose-600 transition-all cursor-pointer"
+                                    className="col-span-4 flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl border bg-slate-100 hover:bg-rose-600 text-slate-700 hover:text-white border-slate-200 hover:border-rose-600 transition-all cursor-pointer"
                                   >
                                     <span className="text-xs font-black leading-none">Clear</span>
-                                    <span className="text-[9px] font-bold mt-1 opacity-80 leading-none">Remove</span>
+                                    <span className="text-[10px] font-bold opacity-80 leading-none">Remove Selection</span>
                                   </button>
                                 </div>
                               </div>
@@ -2333,12 +2321,12 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                   {isPopupCalendarMode ? (
                     <div>
                       <label className="block text-xs font-black text-slate-700 uppercase mb-1.5">
-                        Selected Duty Codes to Submit (W, 1, 2, 3, L)
+                        Selected Duty Codes to Submit (W, 1, 2, 3)
                       </label>
                       <div className="min-h-[46px] p-2.5 bg-slate-50 border border-slate-200 rounded-2xl flex flex-wrap items-center gap-1.5">
                         {selectedNextMonthEntries.length === 0 ? (
                           <span className="text-xs font-medium text-slate-400 px-1">
-                            Click any date above to select W (Off), 1 (Morning), 2 (Evening), 3 (Night), or L (Leave)
+                            Click any date above to select W (Off), 1 (Morning), 2 (Evening), or 3 (Night)
                           </span>
                         ) : (
                           selectedNextMonthEntries.map(([dateStr, code]) => {
@@ -2493,7 +2481,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                 <div>
                   <h4 className="text-sm font-black text-slate-800">My Submitted Duty Requests</h4>
                   <p className="text-xs text-slate-500">
-                    Next-month unreleased duty codes (W, 1, 2, 3, L) enter the Rota Grid automatically; Duty Exchange / Shift Swap requests require supervisor approval.
+                    Next-month unreleased duty codes (W, 1, 2, 3) enter the Rota Grid automatically; Duty Exchange / Shift Swap requests require supervisor approval.
                   </p>
                 </div>
                 <span className="px-3 py-1 bg-indigo-50 text-indigo-700 border border-indigo-100 rounded-xl text-xs font-black tabular-nums">

@@ -36,7 +36,7 @@ import { PasswordAuthModal, PendingAuthUser } from './PasswordAuthModal';
 import { AnnualLeavePlanView } from './AnnualLeavePlanView';
 import { isMsaMember } from '../utils/sequenceRules';
 
-type PortalDutyRequestCode = 'W' | '1' | '2' | '3' | 'L';
+type PortalDutyRequestCode = 'W' | '1' | '2' | '3';
 
 const PORTAL_DUTY_CODE_OPTIONS: Array<{
   code: PortalDutyRequestCode;
@@ -87,16 +87,6 @@ const PORTAL_DUTY_CODE_OPTIONS: Array<{
     badgeClass: 'bg-indigo-600 text-white',
     submittedBadgeClass: 'bg-indigo-100 text-indigo-800 border border-indigo-300',
     cellClass: 'bg-indigo-50 border-indigo-500 ring-2 ring-indigo-300/70 text-indigo-950'
-  },
-  {
-    code: 'L',
-    shortName: 'Leave',
-    shiftType: ShiftType.Leave,
-    buttonClass: 'bg-rose-50 hover:bg-rose-600 text-rose-800 hover:text-white border-rose-200 hover:border-rose-600',
-    activeButtonClass: 'bg-rose-600 text-white border-rose-700 ring-2 ring-rose-300',
-    badgeClass: 'bg-rose-600 text-white',
-    submittedBadgeClass: 'bg-rose-100 text-rose-800 border border-rose-300',
-    cellClass: 'bg-rose-50 border-rose-500 ring-2 ring-rose-300/70 text-rose-950'
   }
 ];
 
@@ -104,8 +94,7 @@ const PORTAL_DUTY_CODE_MAP: Record<PortalDutyRequestCode, (typeof PORTAL_DUTY_CO
   W: PORTAL_DUTY_CODE_OPTIONS[0],
   '1': PORTAL_DUTY_CODE_OPTIONS[1],
   '2': PORTAL_DUTY_CODE_OPTIONS[2],
-  '3': PORTAL_DUTY_CODE_OPTIONS[3],
-  L: PORTAL_DUTY_CODE_OPTIONS[4]
+  '3': PORTAL_DUTY_CODE_OPTIONS[3]
 };
 
 const PORTAL_SHORT_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -115,7 +104,6 @@ function shiftToPortalDutyCode(shift: ShiftType): PortalDutyRequestCode | null {
   if (shift === ShiftType.RequestedMorning || shift === ShiftType.Morning) return '1';
   if (shift === ShiftType.RequestedEvening || shift === ShiftType.Evening) return '2';
   if (shift === ShiftType.RequestedNight || shift === ShiftType.Night) return '3';
-  if (shift === ShiftType.Leave || shift === ShiftType.OtherLeave || shift === ShiftType.CompensationLeave) return 'L';
   return null;
 }
 
@@ -619,7 +607,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
     setActiveRequestPopupDate(null);
 
     if (selectedPortalDateCodeEntries.length === 0) {
-      setRequestSubmittedMsg("Please click a date on the calendar and select a duty code (W, 1, 2, 3, L).");
+      setRequestSubmittedMsg("Please click a date on the calendar and select a duty code (W, 1, 2, 3).");
       return;
     }
 
@@ -1561,7 +1549,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
                         ? `${selectedPortalDateCodeEntries.length} Ready to Submit`
                         : submittedRequestsForTargetMonth.length > 0
                         ? `${submittedRequestsForTargetMonth.length} Submitted on Calendar`
-                        : 'Click dates to pick W, 1, 2, 3, L'}
+                        : 'Click dates to pick W, 1, 2, 3'}
                     </div>
                   </div>
 
@@ -1737,7 +1725,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
                                           </button>
                                         </div>
 
-                                        <div className="grid grid-cols-3 gap-1.5">
+                                        <div className="grid grid-cols-4 gap-1.5">
                                           {PORTAL_DUTY_CODE_OPTIONS.map(opt => {
                                             const isCurrentCode = draftCode === opt.code;
                                             return (
@@ -1774,10 +1762,10 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
                                               }
                                               setActiveRequestPopupDate(null);
                                             }}
-                                            className="flex flex-col items-center justify-center py-2 px-1 rounded-xl border bg-slate-100 hover:bg-rose-600 text-slate-700 hover:text-white border-slate-200 hover:border-rose-600 transition-all cursor-pointer"
+                                            className="col-span-4 flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl border bg-slate-100 hover:bg-rose-600 text-slate-700 hover:text-white border-slate-200 hover:border-rose-600 transition-all cursor-pointer"
                                           >
                                             <span className="text-xs font-black leading-none">Clear</span>
-                                            <span className="text-[9px] font-bold mt-1 opacity-80 leading-none">Remove</span>
+                                            <span className="text-[10px] font-bold opacity-80 leading-none">Remove Selection</span>
                                           </button>
                                         </div>
                                       </div>
@@ -1796,12 +1784,12 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label className="block text-xs font-black text-slate-700 uppercase mb-1">
-                        Selected Duty Codes to Submit (W, 1, 2, 3, L)
+                        Selected Duty Codes to Submit (W, 1, 2, 3)
                       </label>
                       <div className="min-h-[46px] p-2.5 bg-slate-50 border border-slate-200 rounded-2xl flex flex-wrap items-center gap-1.5">
                         {selectedPortalDateCodeEntries.length === 0 ? (
                           <span className="text-xs font-medium text-slate-400 px-1">
-                            Click any date above to select W (Off), 1 (Morning), 2 (Evening), 3 (Night), or L (Leave)
+                            Click any date above to select W (Off), 1 (Morning), 2 (Evening), or 3 (Night)
                           </span>
                         ) : (
                           selectedPortalDateCodeEntries.map(([dateStr, code]) => {

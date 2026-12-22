@@ -1389,7 +1389,7 @@ export function Requests({
     } else if (res.reason === 'shift_unrecognized') {
       setApplyNotice({
         tone: 'warning',
-        text: `${verb} (${r.duty_date}), but the request text did not contain a standard duty code (W, 1, 2, 3, L).`
+        text: `${verb} (${r.duty_date}), but the request text did not contain a standard duty code (W, 1, 2, 3).`
       });
     }
   }
@@ -1450,7 +1450,7 @@ export function Requests({
       )}
       {members ? (
         <p className="text-sm text-slate-600">
-          Next-month unreleased duty requests (W, 1, 2, 3, L) are automatically entered into the Rota Schedule (table
+          Next-month unreleased duty requests (W, 1, 2, 3) are automatically entered into the Rota Schedule (table
           grid) without requiring admin approval. Duty Exchange / Shift Swap requests require admin approval below.
         </p>
       ) : (
