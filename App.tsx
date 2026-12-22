@@ -43,7 +43,9 @@ import {
   findStaffMemberForRequest,
   parseRequestedDutyShift,
   type ApprovedDutyRequestInput,
-  type ApprovedDutyApplyResult
+  type ApprovedDutyApplyResult,
+  type ApprovedDutySwapInput,
+  type ApprovedDutySwapApplyResult
 } from './components/CloudControls';
 import { logout, requireDb, run } from './lib/cloudClient';
 import {
@@ -56,6 +58,16 @@ import {
   INITIAL_ANNUAL_LEAVE_PLAN_2027,
   getAnnualLeaveRosterKey
 } from './lib/initialAnnualLeavePlan';
+import {
+  DUTY_SWAP_INBOX_KEY,
+  buildSharedSwapInboxItems,
+  isDutySwapRequestText,
+  isSwapResponseRow,
+  parseDutySwapRequest,
+  resolvePeerStatusForSwap,
+  toShiftTypeOrNone,
+  type RawDutyRequestRow
+} from './lib/dutySwapUtils';
 
 const INITIAL_CONFIG: RosterConfig = {
   year: 2025,
@@ -885,9 +897,81 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
     };
   };
 
+  // Apply an Admin-approved Duty Exchange / Shift Swap (accepted by both parties) onto the Rota Schedule grid
+  const handleApplyApprovedDutySwap = (req: ApprovedDutySwapInput): ApprovedDutySwapApplyResult => {
+    const parsed = parseDutySwapRequest(req.requestText, req.dutyDate);
+    if (!parsed || !parsed.targetStaffName) {
+      return { applied: false, reason: 'invalid_swap' };
+    }
+    const date1 = parsed.myDate || req.dutyDate;
+    const date2 = parsed.targetDate || date1;
+    const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date1);
+    if (!dateMatch) {
+      return { applied: false, reason: 'invalid_swap' };
+    }
+    const year = Number(dateMatch[1]);
+    const monthIdx = Number(dateMatch[2]) - 1;
+    const monthName = MONTHS[monthIdx];
+    const monthKey = `${dateMatch[1]}-${dateMatch[2]}`;
+
+    const party1 = findStaffMemberForRequest(staff, req.ownerName, req.ownerEmail);
+    const party2 = findStaffMemberForRequest(staff, parsed.targetStaffName);
+    if (!party1 || !party2 || party1.id === party2.id) {
+      return { applied: false, reason: 'staff_not_found', year, monthName, monthKey };
+    }
+
+    const findShift = (staffId: string, d: string): ShiftType =>
+      assignments.find(a => a.staffId === staffId && a.date === d)?.shift ?? ShiftType.None;
+
+    const p1Date1Shift =
+      findShift(party1.id, date1) !== ShiftType.None
+        ? findShift(party1.id, date1)
+        : toShiftTypeOrNone(parsed.myShift);
+    const p2Date2Shift =
+      findShift(party2.id, date2) !== ShiftType.None
+        ? findShift(party2.id, date2)
+        : toShiftTypeOrNone(parsed.targetShift);
+
+    const updates: Assignment[] = [];
+    if (date1 === date2) {
+      updates.push(
+        { staffId: party1.id, date: date1, shift: p2Date2Shift, wardId: ward.id },
+        { staffId: party2.id, date: date1, shift: p1Date1Shift, wardId: ward.id }
+      );
+    } else {
+      const p1Date2Shift = findShift(party1.id, date2);
+      const p2Date1Shift = findShift(party2.id, date1);
+      updates.push(
+        { staffId: party1.id, date: date1, shift: p2Date1Shift !== ShiftType.None ? p2Date1Shift : ShiftType.Off, wardId: ward.id },
+        { staffId: party2.id, date: date1, shift: p1Date1Shift, wardId: ward.id },
+        { staffId: party1.id, date: date2, shift: p2Date2Shift, wardId: ward.id },
+        { staffId: party2.id, date: date2, shift: p1Date2Shift !== ShiftType.None ? p1Date2Shift : ShiftType.Off, wardId: ward.id }
+      );
+    }
+
+    updateAssignmentsBatch(updates, true);
+    setTimeout(() => {
+      void flushDraftSaveRef.current?.();
+    }, 150);
+
+    return {
+      applied: true,
+      party1Name: party1.name,
+      party2Name: party2.name,
+      date1,
+      date2,
+      year,
+      monthName,
+      monthKey,
+      isReleasedMonth: Boolean(publishedMonths[monthKey])
+    };
+  };
+
   // Automatically enter next-month unreleased staff duty requests directly into the Rota Schedule grid (no admin approval needed)
+  // and keep the shared Duty Exchange / Shift Swap inbox synced for 2-party acceptance
   const autoSyncRequestsInFlightRef = useRef(false);
   const autoAppliedReqIdsRef = useRef<Set<string>>(new Set());
+  const lastSyncedSwapInboxJsonRef = useRef<string>('');
   const latestStaffRef = useRef(staff);
   const latestUsersRef = useRef(users);
   const latestWardIdRef = useRef(ward.id);
@@ -905,24 +989,27 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
       autoSyncRequestsInFlightRef.current = true;
       try {
         const client = requireDb();
-        const [pendingReqs, memberRows, rosterRows] = await Promise.all([
+        const [allReqsRaw, memberRows, rosterRows] = await Promise.all([
           run(
             client
               .from('w208_requests')
               .select('id,owner,duty_date,request,status,created_at')
-              .eq('status', 'Pending')
-              .order('created_at', { ascending: true })
+              .order('created_at', { ascending: false })
           ),
           run(client.from('w208_members').select('id,name')),
           run(client.from('w208_rosters').select('month,rows'))
         ]);
-        if (!active || !Array.isArray(pendingReqs) || pendingReqs.length === 0) return;
+        if (!active) return;
 
+        const allReqs: RawDutyRequestRow[] = Array.isArray(allReqsRaw) ? allReqsRaw : [];
         const publishedSet = new Set<string>();
+        let existingSwapInboxRows: unknown[] = [];
         if (Array.isArray(rosterRows)) {
           for (const r of rosterRows) {
             if (typeof r?.month === 'string' && /^\d{4}-\d{2}$/.test(r.month) && Array.isArray(r.rows) && r.rows.length > 0) {
               publishedSet.add(r.month);
+            } else if (r?.month === DUTY_SWAP_INBOX_KEY && Array.isArray(r.rows)) {
+              existingSwapInboxRows = r.rows;
             }
           }
         }
@@ -939,8 +1026,11 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
         const batchUpdates: Assignment[] = [];
         const appliedRequestIds: string[] = [];
 
-        for (const req of pendingReqs) {
+        // Chronological order so newer request for same date wins
+        const pendingChronological = [...allReqs].filter(r => r.status === 'Pending').reverse();
+        for (const req of pendingChronological) {
           if (!req?.id || autoAppliedReqIdsRef.current.has(req.id)) continue;
+          if (isSwapResponseRow(req.request) || isDutySwapRequestText(req.request)) continue;
           const dateStr = typeof req.duty_date === 'string' ? req.duty_date.trim() : '';
           if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) continue;
           const monthKey = dateStr.slice(0, 7);
@@ -971,31 +1061,72 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
           autoAppliedReqIdsRef.current.add(req.id);
         }
 
-        if (!active || batchUpdates.length === 0) return;
+        if (active && batchUpdates.length > 0) {
+          // Enter all next-month unreleased duty requests directly into the Rota Schedule grid
+          setAssignments(prev => {
+            const map = new Map<string, Assignment>();
+            for (const a of prev) {
+              map.set(`${a.staffId}|${a.date}`, a);
+            }
+            for (const u of batchUpdates) {
+              map.set(`${u.staffId}|${u.date}`, u);
+            }
+            return Array.from(map.values());
+          });
 
-        // Enter all next-month unreleased duty requests directly into the Rota Schedule grid
-        setAssignments(prev => {
-          const map = new Map<string, Assignment>();
-          for (const a of prev) {
-            map.set(`${a.staffId}|${a.date}`, a);
+          if (isCurrentUserAdmin && appliedRequestIds.length > 0) {
+            await client
+              .from('w208_requests')
+              .update({ status: 'Approved' })
+              .in('id', appliedRequestIds)
+              .eq('status', 'Pending');
           }
-          for (const u of batchUpdates) {
-            map.set(`${u.staffId}|${u.date}`, u);
-          }
-          return Array.from(map.values());
-        });
 
-        if (isCurrentUserAdmin && appliedRequestIds.length > 0) {
-          await client
-            .from('w208_requests')
-            .update({ status: 'Approved' })
-            .in('id', appliedRequestIds)
-            .eq('status', 'Pending');
+          setTimeout(() => {
+            void flushDraftSaveRef.current?.();
+          }, 180);
         }
 
-        setTimeout(() => {
-          void flushDraftSaveRef.current?.();
-        }, 180);
+        // Auto-decline any Pending Duty Exchange / Shift Swap that the 2nd party declined
+        if (active && isCurrentUserAdmin && allReqs.length > 0) {
+          const declinedSwapIds = new Set<string>();
+          for (const req of allReqs) {
+            if (req.status !== 'Pending' || !isDutySwapRequestText(req.request)) continue;
+            const resolved = resolvePeerStatusForSwap(req, allReqs, memberNameById, undefined, latestStaffRef.current);
+            if (resolved.peerStatus === 'declined') {
+              declinedSwapIds.add(req.id);
+              resolved.responseRowIds.forEach(rid => declinedSwapIds.add(rid));
+            }
+          }
+          if (declinedSwapIds.size > 0) {
+            await client
+              .from('w208_requests')
+              .update({ status: 'Declined' })
+              .in('id', Array.from(declinedSwapIds))
+              .eq('status', 'Pending');
+            for (const req of allReqs) {
+              if (declinedSwapIds.has(req.id)) req.status = 'Declined';
+            }
+          }
+        }
+
+        // Publish shared Duty Exchange / Shift Swap inbox snapshot so 2nd-party staff can accept/decline
+        if (active && isCurrentUserAdmin) {
+          const inboxItems = buildSharedSwapInboxItems(allReqs, memberNameById, undefined, latestStaffRef.current);
+          const nextJson = JSON.stringify(inboxItems);
+          const existingJson = JSON.stringify(existingSwapInboxRows);
+          if (nextJson !== lastSyncedSwapInboxJsonRef.current && nextJson !== existingJson) {
+            await client
+              .from('w208_rosters')
+              .upsert(
+                { month: DUTY_SWAP_INBOX_KEY, rows: inboxItems, published_at: new Date().toISOString() },
+                { onConflict: 'month' }
+              );
+            lastSyncedSwapInboxJsonRef.current = nextJson;
+          } else {
+            lastSyncedSwapInboxJsonRef.current = nextJson;
+          }
+        }
       } catch {
         // Ignore non-fatal cloud sync errors when offline/unconfigured
       } finally {
@@ -1490,6 +1621,7 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
             assignments={assignments}
             publishedMonths={publishedMonths}
             onApplyApprovedRequest={handleApplyApprovedDutyRequest}
+            onApplyApprovedSwap={handleApplyApprovedDutySwap}
             onNavigateToMonth={handleNavigateToRotaMonth}
           />
         );

@@ -30,6 +30,19 @@ import { Password } from './CloudControls';
 import { AnnualLeavePlanView } from './AnnualLeavePlanView';
 import { isAnnualLeaveRosterKey } from '../lib/initialAnnualLeavePlan';
 import { requireDb, run, logout } from '../lib/cloudClient';
+import {
+  DUTY_SWAP_INBOX_KEY,
+  LOCAL_PENDING_SWAPS_KEY,
+  formatSwapResponseText,
+  isDutySwapRequestText,
+  isSwapResponseRow,
+  namesMatch,
+  parseDutySwapRequest,
+  parseSwapResponseMarker,
+  sanitizeUserSwapNote,
+  type SharedSwapInboxItem,
+  type PeerSwapStatus
+} from '../lib/dutySwapUtils';
 
 export interface StaffAccountMember {
   id: string;
@@ -224,6 +237,9 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
   const [rosters, setRosters] = useState<PublishedRoster[]>([]);
   const [releasedAnnualLeavePlan, setReleasedAnnualLeavePlan] = useState<AnnualLeavePlanData | null>(null);
   const [requests, setRequests] = useState<DutyRequestRecord[]>([]);
+  const [sharedSwaps, setSharedSwaps] = useState<SharedSwapInboxItem[]>([]);
+  const [respondingSwapId, setRespondingSwapId] = useState<string | null>(null);
+  const [incomingSwapFeedback, setIncomingSwapFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -282,9 +298,10 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
     setLoading(true);
     try {
       const client = requireDb();
-      const [rosterList, requestList] = await Promise.all([
+      const [rosterList, requestList, sessionResult] = await Promise.all([
         run(client.from('w208_rosters').select('*').order('month', { ascending: false })),
-        run(client.from('w208_requests').select('*').order('created_at', { ascending: false }))
+        run(client.from('w208_requests').select('*').order('created_at', { ascending: false })),
+        client.auth.getSession()
       ]);
       const allRows = Array.isArray(rosterList) ? rosterList : [];
       const normalizedRosters: PublishedRoster[] = allRows.filter(
@@ -302,9 +319,65 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
           .map((r: any) => r.rows[0] as AnnualLeavePlanData)
           .find((p: AnnualLeavePlanData) => Boolean(p && p.isApproved && p.isReleased && Array.isArray(p.entries))) || null;
 
+      // Load Duty Exchange / Shift Swap inbox (prefers Vercel /api/duty-swaps, falls back to Supabase DUTY_SWAP_INBOX)
+      const swapInboxRow = allRows.find(
+        (r: any) => r?.month === DUTY_SWAP_INBOX_KEY && Array.isArray(r?.rows)
+      );
+      let loadedSwaps: SharedSwapInboxItem[] = Array.isArray(swapInboxRow?.rows)
+        ? (swapInboxRow.rows as SharedSwapInboxItem[])
+        : [];
+
+      const accessToken = sessionResult?.data?.session?.access_token;
+      if (accessToken) {
+        try {
+          const resp = await fetch('/api/duty-swaps', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: 'Bearer ' + accessToken
+            },
+            body: JSON.stringify({ action: 'list' })
+          });
+          if (resp.ok && resp.headers.get('content-type')?.includes('application/json')) {
+            const payload = await resp.json();
+            if (Array.isArray(payload?.swaps)) {
+              loadedSwaps = payload.swaps as SharedSwapInboxItem[];
+            }
+          }
+        } catch {
+          // Pure SPA preview without Vercel /api — fallback already populated from w208_rosters
+        }
+      }
+
+      // Merge any recently submitted same-browser swap records that haven't been mirrored yet
+      try {
+        const rawLocal = localStorage.getItem(LOCAL_PENDING_SWAPS_KEY);
+        if (rawLocal) {
+          const parsedLocal = JSON.parse(rawLocal);
+          if (Array.isArray(parsedLocal)) {
+            const knownIds = new Set(loadedSwaps.map(s => s.id));
+            const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+            const remainingLocal: SharedSwapInboxItem[] = [];
+            for (const item of parsedLocal as SharedSwapInboxItem[]) {
+              if (!item?.id || knownIds.has(item.id)) continue;
+              const createdMs = item.createdAt ? Date.parse(item.createdAt) : Date.now();
+              if (Number.isFinite(createdMs) && createdMs < weekAgo) continue;
+              remainingLocal.push(item);
+              loadedSwaps = [item, ...loadedSwaps];
+            }
+            if (remainingLocal.length !== parsedLocal.length) {
+              localStorage.setItem(LOCAL_PENDING_SWAPS_KEY, JSON.stringify(remainingLocal));
+            }
+          }
+        }
+      } catch {
+        // Ignore storage read errors
+      }
+
       setRosters(normalizedRosters);
       setReleasedAnnualLeavePlan(latestPlan);
       setRequests(Array.isArray(requestList) ? requestList : []);
+      setSharedSwaps(loadedSwaps);
     } catch (e: any) {
       setError(e?.message || 'Unable to load published duty rota.');
     } finally {
@@ -731,12 +804,144 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
     [swapDateSelections, requestTargetPrefix]
   );
 
+  // Track any swap responses this staff member already submitted so UI updates immediately
+  const myLocalSwapResponses = useMemo(() => {
+    const map = new Map<string, PeerSwapStatus>();
+    const chronological = [...requests].reverse();
+    for (const r of chronological) {
+      const marker = parseSwapResponseMarker(r.request);
+      if (marker) {
+        map.set(marker.swapId, marker.action === 'accept' ? 'accepted' : 'declined');
+      }
+    }
+    return map;
+  }, [requests]);
+
+  const sharedSwapById = useMemo(() => {
+    const map = new Map<string, SharedSwapInboxItem>();
+    for (const s of sharedSwaps) {
+      if (s?.id) map.set(s.id, s);
+    }
+    return map;
+  }, [sharedSwaps]);
+
+  // Incoming Duty Exchange / Shift Swap requests where this staff member is the 2nd party
+  const incomingSwapRequests = useMemo(() => {
+    return sharedSwaps
+      .filter(
+        s =>
+          s.ownerId !== account.id &&
+          (namesMatch(s.targetStaffName, staffProfile.name) || namesMatch(s.targetStaffName, account.name))
+      )
+      .map(s => {
+        const localDecision = myLocalSwapResponses.get(s.id);
+        return localDecision && s.peerStatus === 'pending'
+          ? { ...s, peerStatus: localDecision }
+          : s;
+      });
+  }, [sharedSwaps, account.id, account.name, staffProfile.name, myLocalSwapResponses]);
+
+  const pendingIncomingSwaps = useMemo(
+    () => incomingSwapRequests.filter(s => s.adminStatus === 'Pending' && s.peerStatus === 'pending'),
+    [incomingSwapRequests]
+  );
+
+  // Filter out internal [SWAP_ACCEPT/DECLINE] response rows from the staff member's own request list
+  const visibleMyRequests = useMemo(
+    () => requests.filter(r => !isSwapResponseRow(r.request)),
+    [requests]
+  );
+
   const submittedRequestsForTargetMonthCount = useMemo(
-    () => requests.filter(r => r.duty_date?.startsWith(requestTargetPrefix)).length,
-    [requests, requestTargetPrefix]
+    () => visibleMyRequests.filter(r => r.duty_date?.startsWith(requestTargetPrefix)).length,
+    [visibleMyRequests, requestTargetPrefix]
   );
 
   const activeSelectedDateCount = isPopupCalendarMode ? selectedNextMonthEntries.length : selectedSwapEntries.length;
+
+  const handleRespondIncomingSwap = async (swap: SharedSwapInboxItem, decision: 'accept' | 'decline') => {
+    setIncomingSwapFeedback(null);
+    setRespondingSwapId(swap.id);
+    try {
+      const client = requireDb();
+      const { data: sessionData } = await client.auth.getSession();
+      const accessToken = sessionData?.session?.access_token;
+
+      let handledViaApi = false;
+      if (accessToken) {
+        try {
+          const resp = await fetch('/api/duty-swaps', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: 'Bearer ' + accessToken
+            },
+            body: JSON.stringify({ action: 'respond', swapId: swap.id, decision })
+          });
+          if (resp.headers.get('content-type')?.includes('application/json')) {
+            const data = await resp.json();
+            if (!resp.ok) {
+              throw new Error(data?.error || 'Unable to record your swap response.');
+            }
+            handledViaApi = true;
+          }
+        } catch (apiErr: any) {
+          // Only rethrow if the API returned a real application error; ignore network/404 when running pure SPA preview
+          if (apiErr?.message && !/failed to fetch|networkerror/i.test(apiErr.message)) {
+            throw apiErr;
+          }
+        }
+      }
+
+      if (!handledViaApi) {
+        // Direct Supabase RLS-safe fallback: record Party 2's verified decision row in w208_requests
+        await run(
+          client.from('w208_requests').insert({
+            duty_date: swap.dutyDate,
+            request: formatSwapResponseText(decision, swap)
+          })
+        );
+        try {
+          const rawLocal = localStorage.getItem(LOCAL_PENDING_SWAPS_KEY);
+          if (rawLocal) {
+            const parsedLocal = JSON.parse(rawLocal);
+            if (Array.isArray(parsedLocal)) {
+              const updatedLocal = parsedLocal.map((item: SharedSwapInboxItem) =>
+                item.id === swap.id
+                  ? {
+                      ...item,
+                      peerStatus: decision === 'accept' ? 'accepted' : 'declined',
+                      peerRespondedBy: staffProfile.name || account.name,
+                      peerRespondedAt: new Date().toISOString(),
+                      adminStatus: decision === 'decline' ? 'Declined' : item.adminStatus
+                    }
+                  : item
+              );
+              localStorage.setItem(LOCAL_PENDING_SWAPS_KEY, JSON.stringify(updatedLocal));
+            }
+          }
+        } catch {
+          // Ignore storage update errors
+        }
+      }
+
+      setIncomingSwapFeedback({
+        type: 'success',
+        text:
+          decision === 'accept'
+            ? `You accepted the Duty Exchange / Shift Swap with ${swap.ownerName}. Both parties have now agreed — sent to Admin for final approval.`
+            : `You declined the Duty Exchange / Shift Swap request from ${swap.ownerName}.`
+      });
+      await loadData();
+    } catch (err: any) {
+      setIncomingSwapFeedback({
+        type: 'error',
+        text: err?.message || 'Unable to submit your response. Please try again.'
+      });
+    } finally {
+      setRespondingSwapId(null);
+    }
+  };
 
   const handleSelectDutyCode = (dateStr: string, code: DutyRequestCode) => {
     setNextMonthDateCodes(prev => ({ ...prev, [dateStr]: code }));
@@ -858,6 +1063,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
     setSubmittingRequest(true);
     try {
       const client = requireDb();
+      const safeNote = sanitizeUserSwapNote(cleanNote);
       const payload = selectedSwapEntries.map(([duty_date, sel]) => {
         const myShiftPart = sel.myShift ? ` (Shift: ${sel.myShift})` : '';
         const targetShiftPart = sel.targetShift ? ` (Shift: ${sel.targetShift})` : '';
@@ -869,10 +1075,49 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
             : `Duty Exchange / Shift Swap — With: ${sel.targetStaffName} | My Date: ${duty_date}${myShiftPart} ⇄ Swap Date: ${sel.targetDate}${targetShiftPart}`;
         return {
           duty_date,
-          request: (cleanNote ? `${baseText} — ${cleanNote}` : baseText).slice(0, 400)
+          request: (safeNote ? `${baseText} — ${safeNote}` : baseText).slice(0, 400)
         };
       });
-      await run(client.from('w208_requests').insert(payload));
+      const insertedRows = await run(
+        client
+          .from('w208_requests')
+          .insert(payload)
+          .select('id,owner,duty_date,request,status,created_at')
+      );
+
+      // Cache newly inserted swap rows locally as a same-browser preview bridge until Admin syncs DUTY_SWAP_INBOX
+      if (Array.isArray(insertedRows) && insertedRows.length > 0) {
+        try {
+          const existingRaw = localStorage.getItem(LOCAL_PENDING_SWAPS_KEY);
+          const existingLocal: SharedSwapInboxItem[] = existingRaw ? JSON.parse(existingRaw) : [];
+          const newLocalItems: SharedSwapInboxItem[] = insertedRows
+            .map((row: any) => {
+              const parsed = parseDutySwapRequest(row.request, row.duty_date);
+              if (!parsed?.targetStaffName) return null;
+              return {
+                id: row.id,
+                ownerId: row.owner || account.id,
+                ownerName: staffProfile.name || account.name,
+                dutyDate: parsed.myDate || row.duty_date,
+                targetStaffName: parsed.targetStaffName,
+                targetDate: parsed.targetDate || row.duty_date,
+                myShift: parsed.myShift,
+                targetShift: parsed.targetShift,
+                note: parsed.note,
+                requestText: row.request,
+                peerStatus: 'pending' as PeerSwapStatus,
+                adminStatus: row.status || 'Pending',
+                createdAt: row.created_at || new Date().toISOString()
+              };
+            })
+            .filter(Boolean) as SharedSwapInboxItem[];
+          const merged = [...newLocalItems, ...(Array.isArray(existingLocal) ? existingLocal : [])].slice(0, 50);
+          localStorage.setItem(LOCAL_PENDING_SWAPS_KEY, JSON.stringify(merged));
+        } catch {
+          // Ignore storage errors
+        }
+      }
+
       setSwapDateSelections(prev => {
         const next = { ...prev };
         for (const [duty_date] of selectedSwapEntries) delete next[duty_date];
@@ -881,7 +1126,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
       setRequestNote('');
       setRequestFeedback({
         type: 'success',
-        text: `Submitted ${payload.length} Duty Exchange / Shift Swap request${payload.length > 1 ? 's' : ''} for ${requestTargetPeriod.month} ${requestTargetPeriod.year} to the Ward Supervisor for review.`
+        text: `Submitted ${payload.length} Duty Exchange / Shift Swap request${payload.length > 1 ? 's' : ''} for ${requestTargetPeriod.month} ${requestTargetPeriod.year}. Waiting for the 2nd party to accept — once both parties accept, it will go to Admin for final approval.`
       });
       await loadData();
     } catch (err: any) {
@@ -1416,8 +1661,45 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
           >
             <Send size={15} />
             Request Shift / Leave
+            {pendingIncomingSwaps.length > 0 && (
+              <span
+                className={`px-1.5 py-0.5 rounded-full text-[10px] font-black leading-none ${
+                  activeSubTab === 'requests' ? 'bg-amber-400 text-slate-950' : 'bg-rose-600 text-white'
+                }`}
+                title={`${pendingIncomingSwaps.length} incoming Duty Exchange / Shift Swap request(s) awaiting your acceptance`}
+              >
+                {pendingIncomingSwaps.length}
+              </span>
+            )}
           </button>
         </nav>
+
+        {/* Incoming Duty Exchange / Shift Swap Alert Banner when viewing other tabs */}
+        {pendingIncomingSwaps.length > 0 && activeSubTab !== 'requests' && (
+          <div className="bg-indigo-50 border border-indigo-200 p-4 rounded-3xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-indigo-950 no-print">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 bg-indigo-600 text-white rounded-2xl shrink-0">
+                <ArrowLeftRight size={17} />
+              </div>
+              <div>
+                <h3 className="text-sm font-black text-indigo-950">
+                  {pendingIncomingSwaps.length} Incoming Duty Exchange / Shift Swap Request
+                  {pendingIncomingSwaps.length > 1 ? 's' : ''} Awaiting Your Acceptance
+                </h3>
+                <p className="text-xs text-indigo-800/90 mt-0.5">
+                  Both parties must accept a Duty Exchange / Shift Swap before the Admin can approve it.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('requests')}
+              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black uppercase tracking-wider shrink-0 transition cursor-pointer"
+            >
+              Review &amp; Accept Swap
+            </button>
+          </div>
+        )}
 
         {/* SUB-TAB 1: MY DUTY CARD */}
         {activeSubTab === 'card' && (
@@ -1954,6 +2236,145 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
         {/* SUB-TAB 3: REQUEST SHIFT / LEAVE (Wired to real Supabase w208_requests) */}
         {activeSubTab === 'requests' && (
           <div className="space-y-6 max-w-4xl mx-auto">
+            {/* Incoming Duty Exchange / Shift Swap Requests for 2nd Party Acceptance */}
+            {incomingSwapRequests.length > 0 && (
+              <div className="bg-white p-6 rounded-3xl border-2 border-indigo-200 shadow-sm space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                  <div className="flex items-start gap-3">
+                    <div className="p-2.5 bg-indigo-600 text-white rounded-2xl shrink-0">
+                      <ArrowLeftRight size={18} />
+                    </div>
+                    <div>
+                      <h3 className="text-base font-black text-slate-900">
+                        Incoming Duty Exchange / Shift Swap Requests
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        A colleague has requested to exchange shifts with you. Accept or decline below — once both parties accept, the request goes to Admin for final approval.
+                      </p>
+                    </div>
+                  </div>
+                  {pendingIncomingSwaps.length > 0 && (
+                    <span className="px-3 py-1 bg-amber-100 text-amber-900 border border-amber-300 rounded-xl text-xs font-black uppercase">
+                      {pendingIncomingSwaps.length} Action Required
+                    </span>
+                  )}
+                </div>
+
+                {incomingSwapFeedback && (
+                  <div
+                    role={incomingSwapFeedback.type === 'error' ? 'alert' : 'status'}
+                    className={`p-3.5 rounded-2xl text-xs font-bold flex items-center gap-2 border ${
+                      incomingSwapFeedback.type === 'success'
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                        : 'bg-rose-50 border-rose-200 text-rose-700'
+                    }`}
+                  >
+                    {incomingSwapFeedback.type === 'success' ? (
+                      <CheckCircle2 size={16} className="text-emerald-600 shrink-0" />
+                    ) : (
+                      <AlertCircle size={16} className="text-rose-600 shrink-0" />
+                    )}
+                    <span>{incomingSwapFeedback.text}</span>
+                  </div>
+                )}
+
+                <div className="space-y-3">
+                  {incomingSwapRequests.map(swap => {
+                    const isPendingMyAction = swap.adminStatus === 'Pending' && swap.peerStatus === 'pending';
+                    const isBusy = respondingSwapId === swap.id;
+                    return (
+                      <div
+                        key={swap.id}
+                        className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+                          isPendingMyAction
+                            ? 'bg-indigo-50/50 border-indigo-200'
+                            : 'bg-slate-50/70 border-slate-200'
+                        }`}
+                      >
+                        <div className="space-y-1.5 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-black text-slate-900">
+                              From: {swap.ownerName}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 text-[11px] font-bold text-indigo-800 font-mono">
+                              {swap.dutyDate}
+                              {swap.myShift ? ` (${swap.myShift})` : ''} ⇄ {swap.targetDate}
+                              {swap.targetShift ? ` (${swap.targetShift})` : ''}
+                            </span>
+                          </div>
+                          {swap.note && (
+                            <p className="text-xs text-slate-600 font-medium break-words">
+                              Note: {swap.note}
+                            </p>
+                          )}
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                            <span className="px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold">
+                              1st Party ({swap.ownerName}): Accepted
+                            </span>
+                            {swap.peerStatus === 'accepted' ? (
+                              <span className="px-2 py-0.5 rounded-md bg-emerald-100 border border-emerald-300 text-emerald-900 font-bold">
+                                2nd Party (You): Accepted
+                              </span>
+                            ) : swap.peerStatus === 'declined' ? (
+                              <span className="px-2 py-0.5 rounded-md bg-rose-50 border border-rose-200 text-rose-800 font-bold">
+                                2nd Party (You): Declined
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded-md bg-amber-100 border border-amber-300 text-amber-900 font-bold">
+                                2nd Party (You): Pending Acceptance
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          {isPendingMyAction ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleRespondIncomingSwap(swap, 'accept')}
+                                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-black uppercase tracking-wider transition flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <CheckCircle2 size={14} />
+                                {isBusy ? 'Saving…' : 'Accept Swap'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleRespondIncomingSwap(swap, 'decline')}
+                                className="px-3.5 py-2 bg-white hover:bg-rose-50 disabled:opacity-50 text-rose-700 border border-rose-200 rounded-xl text-xs font-black uppercase tracking-wider transition cursor-pointer"
+                              >
+                                Decline
+                              </button>
+                            </>
+                          ) : (
+                            <span
+                              className={`px-3 py-1 rounded-full text-[10px] font-black uppercase border ${
+                                swap.adminStatus === 'Approved'
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                  : swap.adminStatus === 'Declined' || swap.peerStatus === 'declined'
+                                  ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                  : 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                              }`}
+                            >
+                              {swap.adminStatus === 'Approved'
+                                ? 'Approved by Admin'
+                                : swap.peerStatus === 'declined'
+                                ? 'Declined by You'
+                                : swap.adminStatus === 'Declined'
+                                ? 'Declined by Admin'
+                                : 'Both Accepted · Awaiting Admin'}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {/* Request Mode Switcher */}
             <div className="flex flex-col sm:flex-row items-center justify-between gap-4 bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
               <div className="flex items-center gap-2">
@@ -2040,7 +2461,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                       ? `Click any date in ${requestTargetPeriod.month} ${requestTargetPeriod.year} (next unreleased month) to choose a duty code (W, 1, 2, 3, Clear). Requests are entered automatically into the Rota Grid (no admin approval needed).`
                       : `Only Duty Exchange / Shift Swap requests are allowed for ${requestTargetPeriod.month} ${requestTargetPeriod.year} (${
                           isNextReleasedMode ? 'released next month' : 'current ongoing month'
-                        }). Click a date to select a staff member and exchange date.`}
+                        }). Click a date to select a colleague and exchange date — both parties must accept before Admin approves.`}
                   </p>
                   {isPopupCalendarMode && nextUnreleasedKey !== nextKey && (
                     <p className="text-[11px] font-bold text-amber-700 mt-1">
@@ -2144,7 +2565,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                         const draftCode = isPopupCalendarMode ? nextMonthDateCodes[dateStr] : undefined;
                         const draftMeta = draftCode ? DUTY_CODE_POPUP_MAP[draftCode] : null;
                         const swapSelection = !isPopupCalendarMode ? swapDateSelections[dateStr] : undefined;
-                        const existingRequest = requests.find(r => r.duty_date === dateStr);
+                        const existingRequest = visibleMyRequests.find(r => r.duty_date === dateStr);
                         const existingCode = existingRequest ? extractDutyCodeFromRequest(existingRequest.request) : null;
                         const existingMeta = existingCode ? DUTY_CODE_POPUP_MAP[existingCode] : null;
                         const assignedShiftCode = !isPopupCalendarMode ? requestTargetStaffDays[dayKey] || '' : '';
@@ -2481,17 +2902,17 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                 <div>
                   <h4 className="text-sm font-black text-slate-800">My Submitted Duty Requests</h4>
                   <p className="text-xs text-slate-500">
-                    Next-month unreleased duty codes (W, 1, 2, 3) enter the Rota Grid automatically; Duty Exchange / Shift Swap requests require supervisor approval.
+                    Next-month unreleased duty codes (W, 1, 2, 3) enter the Rota Grid automatically; Duty Exchange / Shift Swap requests require 2nd-party acceptance first, then Admin approval.
                   </p>
                 </div>
                 <span className="px-3 py-1 bg-indigo-50 text-indigo-700 border border-indigo-100 rounded-xl text-xs font-black tabular-nums">
-                  {requests.length} Request{requests.length === 1 ? '' : 's'}
+                  {visibleMyRequests.length} Request{visibleMyRequests.length === 1 ? '' : 's'}
                 </span>
               </div>
 
-              {requests.length === 0 ? (
+              {visibleMyRequests.length === 0 ? (
                 <div className="p-8 text-center text-slate-400 text-xs bg-slate-50 rounded-2xl border border-dashed border-slate-200">
-                  No shift or leave requests submitted yet. Select dates above to send a request.
+                  No shift or swap requests submitted yet. Select dates above to send a request.
                 </div>
               ) : (
                 <div className="overflow-x-auto border border-slate-200 rounded-2xl">
@@ -2504,16 +2925,45 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {requests.map(req => {
+                      {visibleMyRequests.map(req => {
                         const reqMonthKey = typeof req.duty_date === 'string' ? req.duty_date.slice(0, 7) : '';
+                        const isSwap = isDutySwapRequestText(req.request);
+                        const swapMeta = isSwap ? sharedSwapById.get(req.id) : undefined;
                         const isAutoEnteredNextMonth = Boolean(
-                          req.status !== 'Declined' &&
+                          !isSwap &&
+                            req.status !== 'Declined' &&
                             reqMonthKey &&
                             reqMonthKey > currKey &&
                             !rostersByMonth[reqMonthKey] &&
                             extractDutyCodeFromRequest(req.request)
                         );
-                        const displayStatus = isAutoEnteredNextMonth ? 'Auto-Entered' : req.status;
+                        let displayStatus = isAutoEnteredNextMonth ? 'Auto-Entered' : req.status;
+                        let badgeStyle =
+                          isAutoEnteredNextMonth || req.status === 'Approved'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : req.status === 'Declined'
+                            ? 'bg-rose-50 text-rose-700 border-rose-200'
+                            : 'bg-amber-50 text-amber-800 border-amber-200';
+
+                        if (isSwap) {
+                          if (req.status === 'Approved') {
+                            displayStatus = 'Approved by Admin';
+                            badgeStyle = 'bg-emerald-50 text-emerald-700 border-emerald-200';
+                          } else if (swapMeta?.peerStatus === 'declined') {
+                            displayStatus = 'Declined by 2nd Party';
+                            badgeStyle = 'bg-rose-50 text-rose-700 border-rose-200';
+                          } else if (req.status === 'Declined') {
+                            displayStatus = 'Declined by Admin';
+                            badgeStyle = 'bg-rose-50 text-rose-700 border-rose-200';
+                          } else if (swapMeta?.peerStatus === 'accepted') {
+                            displayStatus = 'Both Accepted · Awaiting Admin';
+                            badgeStyle = 'bg-indigo-50 text-indigo-800 border-indigo-200';
+                          } else {
+                            displayStatus = 'Waiting for 2nd Party';
+                            badgeStyle = 'bg-amber-50 text-amber-800 border-amber-200';
+                          }
+                        }
+
                         return (
                           <tr key={req.id} className="hover:bg-slate-50">
                             <td className="py-3 px-4 font-bold text-slate-800 font-mono whitespace-nowrap">
@@ -2522,13 +2972,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                             <td className="py-3 px-4 text-slate-700 font-medium break-words">{req.request}</td>
                             <td className="py-3 px-4 text-right whitespace-nowrap">
                               <span
-                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black uppercase border ${
-                                  isAutoEnteredNextMonth || req.status === 'Approved'
-                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                    : req.status === 'Declined'
-                                    ? 'bg-rose-50 text-rose-700 border-rose-200'
-                                    : 'bg-amber-50 text-amber-800 border-amber-200'
-                                }`}
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black uppercase border ${badgeStyle}`}
                               >
                                 {displayStatus}
                               </span>

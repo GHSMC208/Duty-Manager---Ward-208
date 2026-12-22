@@ -2,6 +2,15 @@ import React, { useState, useEffect } from 'react';
 import { MONTHS } from '../constants';
 import { ShiftType, type StaffMember, type Assignment, type RosterConfig, type AnnualLeavePlanData } from '../types';
 import { requireDb, run, logout, PASSWORD_RESET_REDIRECT_URL } from '../lib/cloudClient';
+import {
+  DUTY_SWAP_INBOX_KEY,
+  buildSharedSwapInboxItems,
+  isDutySwapRequestText,
+  isSwapResponseRow,
+  parseDutySwapRequest,
+  resolvePeerStatusForSwap,
+  type RawDutyRequestRow
+} from '../lib/dutySwapUtils';
 
 export interface ApprovedDutyRequestInput {
   ownerId?: string;
@@ -21,6 +30,27 @@ export interface ApprovedDutyApplyResult {
   year?: number;
   monthName?: string;
   monthKey?: string;
+}
+
+export interface ApprovedDutySwapInput {
+  ownerId?: string;
+  ownerName?: string;
+  ownerEmail?: string;
+  dutyDate: string;
+  requestText: string;
+}
+
+export interface ApprovedDutySwapApplyResult {
+  applied: boolean;
+  reason?: 'invalid_swap' | 'staff_not_found';
+  party1Name?: string;
+  party2Name?: string;
+  date1?: string;
+  date2?: string;
+  year?: number;
+  monthName?: string;
+  monthKey?: string;
+  isReleasedMonth?: boolean;
 }
 
 const normalizeStaffMatchName = (value?: string) =>
@@ -738,6 +768,7 @@ export function Access({
   assignments = [],
   publishedMonths = {},
   onApplyApprovedRequest,
+  onApplyApprovedSwap,
   onNavigateToMonth
 }: {
   account: any;
@@ -745,6 +776,7 @@ export function Access({
   assignments?: Assignment[];
   publishedMonths?: Record<string, string>;
   onApplyApprovedRequest?: (req: ApprovedDutyRequestInput) => ApprovedDutyApplyResult;
+  onApplyApprovedSwap?: (req: ApprovedDutySwapInput) => ApprovedDutySwapApplyResult;
   onNavigateToMonth?: (year: number, monthName: string) => void;
 }) {
   const [members, list] = useState<any[]>([]);
@@ -1254,6 +1286,7 @@ export function Access({
         assignments={assignments}
         publishedMonths={publishedMonths}
         onApplyApprovedRequest={onApplyApprovedRequest}
+        onApplyApprovedSwap={onApplyApprovedSwap}
         onNavigateToMonth={onNavigateToMonth}
       />
     </div>
@@ -1267,6 +1300,7 @@ export function Requests({
   assignments = [],
   publishedMonths = {},
   onApplyApprovedRequest,
+  onApplyApprovedSwap,
   onNavigateToMonth
 }: {
   members?: any[];
@@ -1275,6 +1309,7 @@ export function Requests({
   assignments?: Assignment[];
   publishedMonths?: Record<string, string>;
   onApplyApprovedRequest?: (req: ApprovedDutyRequestInput) => ApprovedDutyApplyResult;
+  onApplyApprovedSwap?: (req: ApprovedDutySwapInput) => ApprovedDutySwapApplyResult;
   onNavigateToMonth?: (year: number, monthName: string) => void;
 }) {
   const [items, set] = useState<any[]>([]);
@@ -1290,16 +1325,43 @@ export function Requests({
   const now = new Date();
   const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 
+  const memberNameById = React.useMemo(() => {
+    const map = new Map<string, string>();
+    if (Array.isArray(members)) {
+      for (const m of members) {
+        if (m?.id && m?.name) map.set(m.id, m.name);
+      }
+    }
+    return map;
+  }, [members]);
+
+  async function publishSwapInboxSnapshot(allRows: RawDutyRequestRow[]) {
+    if (!members) return;
+    try {
+      const client = requireDb();
+      const inboxItems = buildSharedSwapInboxItems(allRows, memberNameById, memberEmails, staff);
+      await client
+        .from('w208_rosters')
+        .upsert(
+          { month: DUTY_SWAP_INBOX_KEY, rows: inboxItems, published_at: new Date().toISOString() },
+          { onConflict: 'month' }
+        );
+    } catch {
+      // Non-fatal mirror sync
+    }
+  }
+
   async function load() {
     const client = requireDb();
     const list = await run(client.from('w208_requests').select('*').order('created_at', { ascending: false }));
-    const rows = Array.isArray(list) ? list : [];
+    let rows: RawDutyRequestRow[] = Array.isArray(list) ? list : [];
 
     // Automatically enter pending next-month unreleased duty code requests into the Rota Grid (no admin approval needed)
     if (members && onApplyApprovedRequest && rows.length > 0) {
       const pendingAutoReqs = [...rows]
         .filter(r => {
           if (r.status !== 'Pending') return false;
+          if (isSwapResponseRow(r.request) || isDutySwapRequestText(r.request)) return false;
           const mKey = typeof r.duty_date === 'string' ? r.duty_date.slice(0, 7) : '';
           if (!mKey || mKey <= currentMonthKey || publishedMonths[mKey]) return false;
           return Boolean(parseRequestedDutyShift(r.request));
@@ -1328,13 +1390,35 @@ export function Requests({
           .update({ status: 'Approved' })
           .in('id', appliedIds)
           .eq('status', 'Pending');
+      }
+
+      // Auto-decline swaps that were declined by the 2nd party
+      const peerDeclinedIds: string[] = [];
+      for (const r of rows) {
+        if (r.status !== 'Pending' || !isDutySwapRequestText(r.request)) continue;
+        const resolved = resolvePeerStatusForSwap(r, rows, memberNameById, memberEmails, staff);
+        if (resolved.peerStatus === 'declined') {
+          peerDeclinedIds.push(r.id, ...resolved.responseRowIds);
+        }
+      }
+      if (peerDeclinedIds.length > 0) {
+        await client
+          .from('w208_requests')
+          .update({ status: 'Declined' })
+          .in('id', Array.from(new Set(peerDeclinedIds)))
+          .eq('status', 'Pending');
+      }
+
+      if (appliedIds.length > 0 || peerDeclinedIds.length > 0) {
         const refreshed = await run(client.from('w208_requests').select('*').order('created_at', { ascending: false }));
-        set(Array.isArray(refreshed) ? refreshed : rows);
-        return;
+        rows = Array.isArray(refreshed) ? refreshed : rows;
       }
     }
 
     set(rows);
+    if (members) {
+      void publishSwapInboxSnapshot(rows);
+    }
   }
 
   useEffect(() => {
@@ -1394,21 +1478,77 @@ export function Requests({
     }
   }
 
-  async function decide(r: any, nextStatus: string) {
+  async function decide(r: RawDutyRequestRow, nextStatus: string) {
     setStatus('');
     setApplyNotice(null);
+
+    const isSwap = isDutySwapRequestText(r.request);
+    const swapPeer = isSwap
+      ? resolvePeerStatusForSwap(r, items, memberNameById, memberEmails, staff)
+      : null;
+
+    if (isSwap && nextStatus === 'Approved' && swapPeer?.peerStatus !== 'accepted') {
+      setStatus('Both parties must accept this Duty Exchange / Shift Swap before Admin approval.');
+      return;
+    }
+
     setBusyId(r.id);
     try {
       const client = requireDb();
       await run(client.from('w208_requests').update({ status: nextStatus }).eq('id', r.id).select().single());
+
+      // Also finalize any paired 2nd-party response rows so they don't stay Pending
+      if (swapPeer && swapPeer.responseRowIds.length > 0) {
+        await client
+          .from('w208_requests')
+          .update({ status: nextStatus })
+          .in('id', swapPeer.responseRowIds)
+          .eq('status', 'Pending');
+      }
+
       if (nextStatus === 'Approved') {
-        applyRequestToRota(r, 'Approved');
+        if (isSwap && onApplyApprovedSwap) {
+          const member = members?.find(m => m.id === r.owner);
+          const ownerEmail = memberEmails[r.owner] || member?.email || '';
+          const swapRes = onApplyApprovedSwap({
+            ownerId: r.owner,
+            ownerName: member?.name,
+            ownerEmail,
+            dutyDate: r.duty_date,
+            requestText: r.request
+          });
+          if (swapRes.applied) {
+            const datesLabel =
+              swapRes.date2 && swapRes.date2 !== swapRes.date1
+                ? `${swapRes.date1} ⇄ ${swapRes.date2}`
+                : swapRes.date1;
+            setApplyNotice({
+              tone: 'success',
+              text: `Approved & swapped on Rota Grid (${swapRes.party1Name} ⇄ ${swapRes.party2Name} · ${datesLabel}).${
+                swapRes.isReleasedMonth
+                  ? ` Re-publish ${swapRes.monthName} ${swapRes.year} to push the updated swap to staff cards.`
+                  : ''
+              }`,
+              year: swapRes.year,
+              monthName: swapRes.monthName
+            });
+          } else {
+            setApplyNotice({
+              tone: 'warning',
+              text: `Duty Exchange / Shift Swap approved (${r.duty_date}). Update the Rota Grid manually if staff names differ from Staff Directory.`
+            });
+          }
+        } else if (!isSwap) {
+          applyRequestToRota(r, 'Approved');
+        }
       }
       await load();
     } finally {
       setBusyId(null);
     }
   }
+
+  const visibleItems = items.filter(r => !isSwapResponseRow(r.request));
 
   return (
     <section className={card}>
@@ -1451,7 +1591,8 @@ export function Requests({
       {members ? (
         <p className="text-sm text-slate-600">
           Next-month unreleased duty requests (W, 1, 2, 3) are automatically entered into the Rota Schedule (table
-          grid) without requiring admin approval. Duty Exchange / Shift Swap requests require admin approval below.
+          grid) without requiring admin approval. Duty Exchange / Shift Swap requests must be accepted by{' '}
+          <strong>both parties</strong> first before Admin can approve them.
         </p>
       ) : (
         <form
@@ -1471,27 +1612,34 @@ export function Requests({
           </button>
         </form>
       )}
-      {!items.length && <p className="text-sm text-slate-500">No requests to display.</p>}
-      {items.map(r => {
+      {!visibleItems.length && <p className="text-sm text-slate-500">No requests to display.</p>}
+      {visibleItems.map(r => {
         const member = members?.find(m => m.id === r.owner);
         const ownerEmail = memberEmails[r.owner] || member?.email || '';
         const monthKey = typeof r.duty_date === 'string' ? r.duty_date.slice(0, 7) : '';
         const isNextUnreleased = Boolean(monthKey && monthKey > currentMonthKey && !publishedMonths[monthKey]);
-        const parsedShift = parseRequestedDutyShift(r.request);
+        const isSwap = isDutySwapRequestText(r.request);
+        const parsedSwap = isSwap ? parseDutySwapRequest(r.request, r.duty_date) : null;
+        const swapPeer = isSwap
+          ? resolvePeerStatusForSwap(r, items, memberNameById, memberEmails, staff)
+          : null;
+        const parsedShift = isSwap ? null : parseRequestedDutyShift(r.request);
         const matchedStaff = members ? findStaffMemberForRequest(staff, member?.name, ownerEmail) : null;
         const existingGridAssignment =
           matchedStaff && r.duty_date
             ? assignments.find(a => a.staffId === matchedStaff.id && a.date === r.duty_date && a.shift !== ShiftType.None)
             : null;
-        const isAutoUnreleasedDutyRequest = Boolean(isNextUnreleased && parsedShift);
+        const isAutoUnreleasedDutyRequest = Boolean(!isSwap && isNextUnreleased && parsedShift);
         const isSyncedInGrid = Boolean(
-          (r.status === 'Approved' || isAutoUnreleasedDutyRequest) &&
+          !isSwap &&
+            (r.status === 'Approved' || isAutoUnreleasedDutyRequest) &&
             existingGridAssignment &&
             (!parsedShift || existingGridAssignment.shift === parsedShift.shift)
         );
         const canManualSync = Boolean(
           members &&
             onApplyApprovedRequest &&
+            !isSwap &&
             (r.status === 'Approved' || isAutoUnreleasedDutyRequest) &&
             isNextUnreleased &&
             matchedStaff &&
@@ -1499,50 +1647,108 @@ export function Requests({
             !isSyncedInGrid
         );
         const needsAdminDecision = Boolean(members && r.status === 'Pending' && !isAutoUnreleasedDutyRequest);
+        const canAdminApproveSwap = !isSwap || swapPeer?.peerStatus === 'accepted';
+        const peerColleagueLabel = parsedSwap?.targetStaffName || '2nd Party';
 
         return (
-          <div className="border-t pt-2 flex flex-wrap items-center gap-3 text-sm" key={r.id}>
-            <strong>
-              {member?.name} {r.duty_date}
-            </strong>
-            <span className="flex-1 break-all">{r.request}</span>
-            <span
-              className={`font-semibold ${
-                r.status === 'Approved' || (isAutoUnreleasedDutyRequest && r.status !== 'Declined')
-                  ? 'text-emerald-700'
-                  : r.status === 'Declined'
-                  ? 'text-rose-700'
-                  : 'text-amber-700'
-              }`}
-            >
-              {isAutoUnreleasedDutyRequest && r.status !== 'Declined' ? 'Auto-Entered' : r.status}
-            </span>
-            {isSyncedInGrid && (
-              <span className="rounded-md bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-xs font-bold text-emerald-800">
-                In Rota Grid
-              </span>
-            )}
-            {canManualSync && (
-              <button
-                type="button"
-                className={minor}
-                onClick={() => applyRequestToRota(r, 'Synced')}
+          <div className="border-t pt-3 flex flex-wrap items-center gap-3 text-sm" key={r.id}>
+            <div className="flex-1 min-w-[260px] space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <strong>
+                  {member?.name} · {r.duty_date}
+                </strong>
+                {isSwap && (
+                  <span className="rounded-md bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[11px] font-bold text-indigo-800">
+                    Duty Exchange / Shift Swap
+                  </span>
+                )}
+              </div>
+              <div className="text-slate-700 break-words">{r.request}</div>
+              {isSwap && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-xs">
+                  <span className="rounded-md bg-emerald-50 border border-emerald-200 px-2 py-0.5 font-semibold text-emerald-800">
+                    1st Party ({member?.name || 'Requestor'}): Accepted
+                  </span>
+                  {swapPeer?.peerStatus === 'accepted' ? (
+                    <span className="rounded-md bg-emerald-100 border border-emerald-300 px-2 py-0.5 font-bold text-emerald-900">
+                      2nd Party ({swapPeer.respondedBy || peerColleagueLabel}): Accepted — Ready for Admin Approval
+                    </span>
+                  ) : swapPeer?.peerStatus === 'declined' ? (
+                    <span className="rounded-md bg-rose-50 border border-rose-200 px-2 py-0.5 font-bold text-rose-800">
+                      2nd Party ({swapPeer.respondedBy || peerColleagueLabel}): Declined
+                    </span>
+                  ) : (
+                    <span className="rounded-md bg-amber-50 border border-amber-200 px-2 py-0.5 font-bold text-amber-900">
+                      Awaiting 2nd Party Acceptance ({peerColleagueLabel})
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`font-semibold ${
+                  r.status === 'Approved' || (isAutoUnreleasedDutyRequest && r.status !== 'Declined')
+                    ? 'text-emerald-700'
+                    : r.status === 'Declined' || swapPeer?.peerStatus === 'declined'
+                    ? 'text-rose-700'
+                    : isSwap && swapPeer?.peerStatus === 'accepted'
+                    ? 'text-indigo-700'
+                    : 'text-amber-700'
+                }`}
               >
-                Add to Rota Grid
-              </button>
-            )}
-            {needsAdminDecision &&
-              ['Approved', 'Declined'].map(s => (
+                {isAutoUnreleasedDutyRequest && r.status !== 'Declined'
+                  ? 'Auto-Entered'
+                  : isSwap && r.status === 'Pending'
+                  ? swapPeer?.peerStatus === 'accepted'
+                    ? 'Both Accepted · Pending Admin'
+                    : swapPeer?.peerStatus === 'declined'
+                    ? 'Declined by 2nd Party'
+                    : 'Waiting for 2nd Party'
+                  : r.status}
+              </span>
+
+              {isSyncedInGrid && (
+                <span className="rounded-md bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-xs font-bold text-emerald-800">
+                  In Rota Grid
+                </span>
+              )}
+              {canManualSync && (
                 <button
                   type="button"
-                  disabled={busyId === r.id}
-                  className={s === 'Approved' ? button : minor}
-                  key={s}
-                  onClick={() => decide(r, s).catch((err: any) => setStatus(err?.message || 'Update failed.'))}
+                  className={minor}
+                  onClick={() => applyRequestToRota(r, 'Synced')}
                 >
-                  {busyId === r.id ? 'Saving…' : s === 'Approved' ? 'Approve' : 'Decline'}
+                  Add to Rota Grid
                 </button>
-              ))}
+              )}
+              {needsAdminDecision && (
+                <>
+                  <button
+                    type="button"
+                    disabled={busyId === r.id || !canAdminApproveSwap}
+                    title={
+                      !canAdminApproveSwap
+                        ? `Waiting for ${peerColleagueLabel} to accept before Admin can approve`
+                        : 'Approve request'
+                    }
+                    className={button}
+                    onClick={() => decide(r, 'Approved').catch((err: any) => setStatus(err?.message || 'Update failed.'))}
+                  >
+                    {busyId === r.id ? 'Saving…' : 'Approve'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId === r.id}
+                    className={minor}
+                    onClick={() => decide(r, 'Declined').catch((err: any) => setStatus(err?.message || 'Update failed.'))}
+                  >
+                    {busyId === r.id ? 'Saving…' : 'Decline'}
+                  </button>
+                </>
+              )}
+            </div>
           </div>
         );
       })}

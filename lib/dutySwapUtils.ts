@@ -1,0 +1,278 @@
+import { ShiftType, type StaffMember } from '../types';
+
+export const DUTY_SWAP_INBOX_KEY = 'DUTY_SWAP_INBOX';
+export const LOCAL_PENDING_SWAPS_KEY = 'w208_pending_swaps_local_v1';
+
+export type PeerSwapStatus = 'pending' | 'accepted' | 'declined';
+
+export interface ParsedDutySwap {
+  targetStaffName: string;
+  myDate: string;
+  targetDate: string;
+  myShift?: string;
+  targetShift?: string;
+  note?: string;
+}
+
+export interface SharedSwapInboxItem {
+  id: string;
+  ownerId: string;
+  ownerName: string;
+  dutyDate: string;
+  targetStaffName: string;
+  targetDate: string;
+  myShift?: string;
+  targetShift?: string;
+  note?: string;
+  requestText: string;
+  peerStatus: PeerSwapStatus;
+  peerRespondedBy?: string;
+  peerRespondedAt?: string;
+  adminStatus: 'Pending' | 'Approved' | 'Declined' | string;
+  createdAt?: string;
+}
+
+export interface RawDutyRequestRow {
+  id: string;
+  owner: string;
+  duty_date: string;
+  request: string;
+  status: string;
+  created_at?: string;
+}
+
+const SWAP_RESPONSE_RE = /^\[SWAP_(ACCEPT|DECLINE):([0-9a-f-]{8,64})\]/i;
+
+export function parseSwapResponseMarker(
+  text?: string
+): { action: 'accept' | 'decline'; swapId: string } | null {
+  const m = SWAP_RESPONSE_RE.exec((text || '').trim());
+  if (!m) return null;
+  return {
+    action: m[1].toLowerCase() === 'accept' ? 'accept' : 'decline',
+    swapId: m[2]
+  };
+}
+
+export function isSwapResponseRow(text?: string): boolean {
+  return parseSwapResponseMarker(text) !== null;
+}
+
+export function isDutySwapRequestText(text?: string): boolean {
+  const s = (text || '').trim();
+  if (!s || isSwapResponseRow(s)) return false;
+  return /duty\s+exchange|shift\s+swap/i.test(s);
+}
+
+export function sanitizeUserSwapNote(note?: string): string {
+  return (note || '')
+    .replace(/\[(?:SWAP_(?:ACCEPT|DECLINE)|Peer)[^\]]*\]/gi, '')
+    .trim();
+}
+
+export function formatSwapResponseText(
+  action: 'accept' | 'decline',
+  swap: { id: string; ownerName?: string; dutyDate: string; targetDate?: string }
+): string {
+  const tag = action === 'accept' ? 'SWAP_ACCEPT' : 'SWAP_DECLINE';
+  const verb = action === 'accept' ? 'Accepted' : 'Declined';
+  const dates =
+    swap.targetDate && swap.targetDate !== swap.dutyDate
+      ? `${swap.dutyDate} ⇄ ${swap.targetDate}`
+      : swap.dutyDate;
+  const withPart = swap.ownerName ? ` with ${swap.ownerName}` : '';
+  return `[${tag}:${swap.id}] ${verb} Duty Exchange / Shift Swap${withPart} (${dates})`.slice(0, 400);
+}
+
+export function normalizeSwapName(name?: string): string {
+  return (name || '')
+    .replace(/^\((?:HA|MSA|WS|NS|HN|CP)\)\s*/i, '')
+    .replace(/^(?:HA|MSA)\s+/i, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+export function namesMatch(a?: string, b?: string): boolean {
+  const na = normalizeSwapName(a);
+  const nb = normalizeSwapName(b);
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  if (na.length >= 4 && nb.length >= 4 && (na.includes(nb) || nb.includes(na))) {
+    return true;
+  }
+  const ta = na.split(' ').filter(t => t.length >= 2);
+  const tb = nb.split(' ').filter(t => t.length >= 2);
+  if (ta.length >= 2 && tb.length >= 2) {
+    const setA = new Set(ta);
+    const setB = new Set(tb);
+    if (ta.every(tok => setB.has(tok)) || tb.every(tok => setA.has(tok))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function parseDutySwapRequest(text?: string, fallbackDate = ''): ParsedDutySwap | null {
+  const raw = (text || '').trim();
+  if (!isDutySwapRequestText(raw)) return null;
+
+  // Format 1 (Cross-date):
+  // Duty Exchange / Shift Swap — With: <Name> | My Date: YYYY-MM-DD (Shift: X) ⇄ Swap Date: YYYY-MM-DD (Shift: Y) — <note>
+  const crossRe =
+    /With:\s*([^|—\n]+?)\s*\|\s*My Date:\s*(\d{4}-\d{2}-\d{2})(?:\s*\(Shift:\s*([^)]+)\))?\s*⇄\s*Swap Date:\s*(\d{4}-\d{2}-\d{2})(?:\s*\(Shift:\s*([^)]+)\))?(?:\s*[—–-]\s*(.+))?$/i;
+  const crossMatch = crossRe.exec(raw);
+  if (crossMatch) {
+    return {
+      targetStaffName: crossMatch[1].trim(),
+      myDate: crossMatch[2].trim(),
+      myShift: crossMatch[3]?.trim() || undefined,
+      targetDate: crossMatch[4].trim(),
+      targetShift: crossMatch[5]?.trim() || undefined,
+      note: crossMatch[6]?.trim() || undefined
+    };
+  }
+
+  // Format 2 (Same-date):
+  // Duty Exchange / Shift Swap — With: <Name> on YYYY-MM-DD (Shift: X) ⇄ Colleague (Shift: Y) — <note>
+  const sameRe =
+    /With:\s*(.+?)\s+on\s+(\d{4}-\d{2}-\d{2})(?:\s*\(Shift:\s*([^)]+)\))?(?:\s*⇄\s*Colleague\s*\(Shift:\s*([^)]+)\))?(?:\s*[—–-]\s*(.+))?$/i;
+  const sameMatch = sameRe.exec(raw);
+  if (sameMatch) {
+    return {
+      targetStaffName: sameMatch[1].trim(),
+      myDate: sameMatch[2].trim(),
+      targetDate: sameMatch[2].trim(),
+      myShift: sameMatch[3]?.trim() || undefined,
+      targetShift: sameMatch[4]?.trim() || undefined,
+      note: sameMatch[5]?.trim() || undefined
+    };
+  }
+
+  // Loose fallback if request text starts with "Duty Exchange / Shift Swap" with a "With: <Name>" fragment
+  const looseWith = /With:\s*([^|—–\n]+)/i.exec(raw);
+  return {
+    targetStaffName: looseWith ? looseWith[1].trim() : '',
+    myDate: fallbackDate,
+    targetDate: fallbackDate,
+    note: raw
+  };
+}
+
+export function resolvePeerStatusForSwap(
+  swapRow: RawDutyRequestRow,
+  allRows: RawDutyRequestRow[],
+  memberNameById: Map<string, string>,
+  memberEmailById?: Record<string, string>,
+  staffList?: StaffMember[]
+): {
+  peerStatus: PeerSwapStatus;
+  responseRowIds: string[];
+  respondedBy?: string;
+  respondedAt?: string;
+} {
+  const parsed = parseDutySwapRequest(swapRow.request, swapRow.duty_date);
+  const targetStaffName = parsed?.targetStaffName || '';
+
+  // Find target staff email if available so email-matched accounts still validate even if display names differ
+  let targetStaffEmail = '';
+  if (targetStaffName && Array.isArray(staffList)) {
+    const matchedStaff = staffList.find(s => namesMatch(s.name, targetStaffName));
+    targetStaffEmail = (matchedStaff?.email || '').trim().toLowerCase();
+  }
+
+  const matchingResponses: Array<{
+    row: RawDutyRequestRow;
+    action: 'accept' | 'decline';
+    responderName: string;
+  }> = [];
+
+  for (const row of allRows) {
+    if (!row?.id || row.id === swapRow.id) continue;
+    const marker = parseSwapResponseMarker(row.request);
+    if (!marker || marker.swapId !== swapRow.id) continue;
+    // Party 1 can never act as Party 2 on their own swap request
+    if (row.owner && swapRow.owner && row.owner === swapRow.owner) continue;
+
+    const responderName = memberNameById.get(row.owner) || '';
+    const responderEmail = (memberEmailById?.[row.owner] || '').trim().toLowerCase();
+
+    // Verify responder is Party 2 whenever we have a target colleague name
+    if (targetStaffName) {
+      const nameMatches = responderName ? namesMatch(responderName, targetStaffName) : false;
+      const emailMatches = Boolean(targetStaffEmail && responderEmail && responderEmail === targetStaffEmail);
+      if (!nameMatches && !emailMatches) continue;
+    }
+
+    matchingResponses.push({
+      row,
+      action: marker.action,
+      responderName: responderName || targetStaffName || 'Colleague'
+    });
+  }
+
+  if (matchingResponses.length === 0) {
+    return { peerStatus: 'pending', responseRowIds: [] };
+  }
+
+  // Sort chronologically so the latest valid response from Party 2 wins
+  matchingResponses.sort((a, b) =>
+    String(a.row.created_at || '').localeCompare(String(b.row.created_at || ''))
+  );
+  const latest = matchingResponses[matchingResponses.length - 1];
+  return {
+    peerStatus: latest.action === 'accept' ? 'accepted' : 'declined',
+    responseRowIds: matchingResponses.map(m => m.row.id),
+    respondedBy: latest.responderName,
+    respondedAt: latest.row.created_at
+  };
+}
+
+export function buildSharedSwapInboxItems(
+  allRows: RawDutyRequestRow[],
+  memberNameById: Map<string, string>,
+  memberEmailById?: Record<string, string>,
+  staffList?: StaffMember[]
+): SharedSwapInboxItem[] {
+  const cutoffMs = Date.now() - 60 * 24 * 60 * 60 * 1000;
+  const items: SharedSwapInboxItem[] = [];
+
+  for (const row of allRows) {
+    if (!row?.id || !isDutySwapRequestText(row.request)) continue;
+    const createdMs = row.created_at ? Date.parse(row.created_at) : Date.now();
+    // Always include Pending swaps; include recently decided swaps (last 60 days) for status visibility
+    if (row.status !== 'Pending' && Number.isFinite(createdMs) && createdMs < cutoffMs) continue;
+
+    const parsed = parseDutySwapRequest(row.request, row.duty_date);
+    if (!parsed || !parsed.targetStaffName) continue;
+
+    const resolved = resolvePeerStatusForSwap(row, allRows, memberNameById, memberEmailById, staffList);
+    items.push({
+      id: row.id,
+      ownerId: row.owner,
+      ownerName: memberNameById.get(row.owner) || 'Staff Member',
+      dutyDate: parsed.myDate || row.duty_date,
+      targetStaffName: parsed.targetStaffName,
+      targetDate: parsed.targetDate || row.duty_date,
+      myShift: parsed.myShift,
+      targetShift: parsed.targetShift,
+      note: parsed.note,
+      requestText: row.request,
+      peerStatus: resolved.peerStatus,
+      peerRespondedBy: resolved.respondedBy,
+      peerRespondedAt: resolved.respondedAt,
+      adminStatus: row.status,
+      createdAt: row.created_at
+    });
+  }
+
+  items.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+  return items;
+}
+
+export function toShiftTypeOrNone(code?: string): ShiftType {
+  const clean = (code || '').trim();
+  if (!clean) return ShiftType.None;
+  const values = Object.values(ShiftType) as string[];
+  return values.includes(clean) ? (clean as ShiftType) : ShiftType.None;
+}
