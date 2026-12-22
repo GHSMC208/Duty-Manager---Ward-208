@@ -1,6 +1,14 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { ArrowRightLeft, Check, CheckCircle2, RefreshCw, Search, X } from 'lucide-react';
 import { MONTHS } from '../constants';
-import { ShiftType, type StaffMember, type Assignment, type RosterConfig, type AnnualLeavePlanData } from '../types';
+import {
+  ShiftType,
+  type StaffMember,
+  type Assignment,
+  type RosterConfig,
+  type AnnualLeavePlanData,
+  type ThemeType
+} from '../types';
 import { requireDb, run, logout, PASSWORD_RESET_REDIRECT_URL } from '../lib/cloudClient';
 import {
   DUTY_SWAP_INBOX_KEY,
@@ -11,6 +19,39 @@ import {
   resolvePeerStatusForSwap,
   type RawDutyRequestRow
 } from '../lib/dutySwapUtils';
+
+function formatFriendlyRequestDate(dateStr?: string): string {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr || '';
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric'
+  });
+}
+
+function formatConciseDutyLabel(shift: ShiftType, rawText: string): string {
+  switch (shift) {
+    case ShiftType.RequestedOff:
+      return 'Off (W)';
+    case ShiftType.RequestedMorning:
+      return 'Morning (1)';
+    case ShiftType.RequestedEvening:
+      return 'Evening (2)';
+    case ShiftType.RequestedNight:
+      return 'Night (3)';
+    case ShiftType.Leave:
+      return 'Leave (L)';
+    case ShiftType.CompensationLeave:
+      return 'Comp Leave (P)';
+    case ShiftType.PublicHoliday:
+      return 'Public Holiday (H)';
+    case ShiftType.OtherLeave:
+      return 'Other Leave (O)';
+    default:
+      return rawText;
+  }
+}
 
 export interface ApprovedDutyRequestInput {
   ownerId?: string;
@@ -767,6 +808,7 @@ export function Access({
   staff = [],
   assignments = [],
   publishedMonths = {},
+  theme = 'Professional',
   onApplyApprovedRequest,
   onApplyApprovedSwap,
   onNavigateToMonth
@@ -775,6 +817,7 @@ export function Access({
   staff?: StaffMember[];
   assignments?: Assignment[];
   publishedMonths?: Record<string, string>;
+  theme?: ThemeType;
   onApplyApprovedRequest?: (req: ApprovedDutyRequestInput) => ApprovedDutyApplyResult;
   onApplyApprovedSwap?: (req: ApprovedDutySwapInput) => ApprovedDutySwapApplyResult;
   onNavigateToMonth?: (year: number, monthName: string) => void;
@@ -1285,6 +1328,7 @@ export function Access({
         staff={staff}
         assignments={assignments}
         publishedMonths={publishedMonths}
+        theme={theme}
         onApplyApprovedRequest={onApplyApprovedRequest}
         onApplyApprovedSwap={onApplyApprovedSwap}
         onNavigateToMonth={onNavigateToMonth}
@@ -1299,6 +1343,7 @@ export function Requests({
   staff = [],
   assignments = [],
   publishedMonths = {},
+  theme = 'Professional',
   onApplyApprovedRequest,
   onApplyApprovedSwap,
   onNavigateToMonth
@@ -1308,13 +1353,17 @@ export function Requests({
   staff?: StaffMember[];
   assignments?: Assignment[];
   publishedMonths?: Record<string, string>;
+  theme?: ThemeType;
   onApplyApprovedRequest?: (req: ApprovedDutyRequestInput) => ApprovedDutyApplyResult;
   onApplyApprovedSwap?: (req: ApprovedDutySwapInput) => ApprovedDutySwapApplyResult;
   onNavigateToMonth?: (year: number, monthName: string) => void;
 }) {
-  const [items, set] = useState<any[]>([]);
+  const [items, set] = useState<RawDutyRequestRow[]>([]);
+  const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [filterTab, setFilterTab] = useState<'all' | 'needs_action' | 'swaps' | 'duties'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [applyNotice, setApplyNotice] = useState<{
     tone: 'success' | 'warning';
     text: string;
@@ -1325,7 +1374,7 @@ export function Requests({
   const now = new Date();
   const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 
-  const memberNameById = React.useMemo(() => {
+  const memberNameById = useMemo(() => {
     const map = new Map<string, string>();
     if (Array.isArray(members)) {
       for (const m of members) {
@@ -1352,72 +1401,77 @@ export function Requests({
   }
 
   async function load() {
-    const client = requireDb();
-    const list = await run(client.from('w208_requests').select('*').order('created_at', { ascending: false }));
-    let rows: RawDutyRequestRow[] = Array.isArray(list) ? list : [];
+    setLoading(true);
+    try {
+      const client = requireDb();
+      const list = await run(client.from('w208_requests').select('*').order('created_at', { ascending: false }));
+      let rows: RawDutyRequestRow[] = Array.isArray(list) ? list : [];
 
-    // Automatically enter pending next-month unreleased duty code requests into the Rota Grid (no admin approval needed)
-    if (members && onApplyApprovedRequest && rows.length > 0) {
-      const pendingAutoReqs = [...rows]
-        .filter(r => {
-          if (r.status !== 'Pending') return false;
-          if (isSwapResponseRow(r.request) || isDutySwapRequestText(r.request)) return false;
-          const mKey = typeof r.duty_date === 'string' ? r.duty_date.slice(0, 7) : '';
-          if (!mKey || mKey <= currentMonthKey || publishedMonths[mKey]) return false;
-          return Boolean(parseRequestedDutyShift(r.request));
-        })
-        .reverse(); // chronological order so newest request for same date wins
+      // Automatically enter pending next-month unreleased duty code requests into the Rota Grid (no admin approval needed)
+      if (members && onApplyApprovedRequest && rows.length > 0) {
+        const pendingAutoReqs = [...rows]
+          .filter(r => {
+            if (r.status !== 'Pending') return false;
+            if (isSwapResponseRow(r.request) || isDutySwapRequestText(r.request)) return false;
+            const mKey = typeof r.duty_date === 'string' ? r.duty_date.slice(0, 7) : '';
+            if (!mKey || mKey <= currentMonthKey || publishedMonths[mKey]) return false;
+            return Boolean(parseRequestedDutyShift(r.request));
+          })
+          .reverse();
 
-      const appliedIds: string[] = [];
-      for (const r of pendingAutoReqs) {
-        const member = members.find(m => m.id === r.owner);
-        const ownerEmail = memberEmails[r.owner] || member?.email || '';
-        const res = onApplyApprovedRequest({
-          ownerId: r.owner,
-          ownerName: member?.name,
-          ownerEmail,
-          dutyDate: r.duty_date,
-          requestText: r.request
-        });
-        if (res.applied) {
-          appliedIds.push(r.id);
+        const appliedIds: string[] = [];
+        for (const r of pendingAutoReqs) {
+          const member = members.find(m => m.id === r.owner);
+          const ownerEmail = memberEmails[r.owner] || member?.email || '';
+          const res = onApplyApprovedRequest({
+            ownerId: r.owner,
+            ownerName: member?.name,
+            ownerEmail,
+            dutyDate: r.duty_date,
+            requestText: r.request
+          });
+          if (res.applied) {
+            appliedIds.push(r.id);
+          }
+        }
+
+        if (appliedIds.length > 0) {
+          await client
+            .from('w208_requests')
+            .update({ status: 'Approved' })
+            .in('id', appliedIds)
+            .eq('status', 'Pending');
+        }
+
+        // Auto-decline swaps that were declined by the 2nd party
+        const peerDeclinedIds: string[] = [];
+        for (const r of rows) {
+          if (r.status !== 'Pending' || !isDutySwapRequestText(r.request)) continue;
+          const resolved = resolvePeerStatusForSwap(r, rows, memberNameById, memberEmails, staff);
+          if (resolved.peerStatus === 'declined') {
+            peerDeclinedIds.push(r.id, ...resolved.responseRowIds);
+          }
+        }
+        if (peerDeclinedIds.length > 0) {
+          await client
+            .from('w208_requests')
+            .update({ status: 'Declined' })
+            .in('id', Array.from(new Set(peerDeclinedIds)))
+            .eq('status', 'Pending');
+        }
+
+        if (appliedIds.length > 0 || peerDeclinedIds.length > 0) {
+          const refreshed = await run(client.from('w208_requests').select('*').order('created_at', { ascending: false }));
+          rows = Array.isArray(refreshed) ? refreshed : rows;
         }
       }
 
-      if (appliedIds.length > 0) {
-        await client
-          .from('w208_requests')
-          .update({ status: 'Approved' })
-          .in('id', appliedIds)
-          .eq('status', 'Pending');
+      set(rows);
+      if (members) {
+        void publishSwapInboxSnapshot(rows);
       }
-
-      // Auto-decline swaps that were declined by the 2nd party
-      const peerDeclinedIds: string[] = [];
-      for (const r of rows) {
-        if (r.status !== 'Pending' || !isDutySwapRequestText(r.request)) continue;
-        const resolved = resolvePeerStatusForSwap(r, rows, memberNameById, memberEmails, staff);
-        if (resolved.peerStatus === 'declined') {
-          peerDeclinedIds.push(r.id, ...resolved.responseRowIds);
-        }
-      }
-      if (peerDeclinedIds.length > 0) {
-        await client
-          .from('w208_requests')
-          .update({ status: 'Declined' })
-          .in('id', Array.from(new Set(peerDeclinedIds)))
-          .eq('status', 'Pending');
-      }
-
-      if (appliedIds.length > 0 || peerDeclinedIds.length > 0) {
-        const refreshed = await run(client.from('w208_requests').select('*').order('created_at', { ascending: false }));
-        rows = Array.isArray(refreshed) ? refreshed : rows;
-      }
-    }
-
-    set(rows);
-    if (members) {
-      void publishSwapInboxSnapshot(rows);
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -1436,7 +1490,7 @@ export function Requests({
     await load();
   }
 
-  function applyRequestToRota(r: any, verb: string) {
+  function applyRequestToRota(r: RawDutyRequestRow, verb: string) {
     if (!onApplyApprovedRequest) return;
     const member = members?.find(m => m.id === r.owner);
     const ownerEmail = memberEmails[r.owner] || member?.email || '';
@@ -1451,29 +1505,29 @@ export function Requests({
     if (res.applied) {
       setApplyNotice({
         tone: 'success',
-        text: `${verb} & added to Rota Schedule (${res.monthName} ${res.year}): ${res.staffName} · ${r.duty_date} → ${res.displayCode}`,
+        text: `${verb}: ${res.staffName} · ${formatFriendlyRequestDate(r.duty_date)} → ${res.displayCode}`,
         year: res.year,
         monthName: res.monthName
       });
     } else if (res.reason === 'already_released') {
       setApplyNotice({
         tone: 'warning',
-        text: `${verb} (${r.duty_date}). ${res.monthName} ${res.year} is already released, so its table grid was not overwritten automatically.`
+        text: `${res.monthName} ${res.year} is already released, so its rota grid was not overwritten.`
       });
     } else if (res.reason === 'not_future_month') {
       setApplyNotice({
         tone: 'warning',
-        text: `${verb} (${r.duty_date}). Auto-fill applies to next unreleased months only; edit the current month grid manually if needed.`
+        text: `Auto-sync applies to next unreleased months only; edit the current month grid directly.`
       });
     } else if (res.reason === 'staff_not_found') {
       setApplyNotice({
         tone: 'warning',
-        text: `${verb} (${r.duty_date}), but no matching staff row was found in Staff Directory for "${member?.name || 'this user'}".`
+        text: `No matching staff entry found in Staff Directory for "${member?.name || 'this user'}".`
       });
     } else if (res.reason === 'shift_unrecognized') {
       setApplyNotice({
         tone: 'warning',
-        text: `${verb} (${r.duty_date}), but the request text did not contain a standard duty code (W, 1, 2, 3).`
+        text: `Request did not include a recognized duty code (W, 1, 2, 3).`
       });
     }
   }
@@ -1488,7 +1542,7 @@ export function Requests({
       : null;
 
     if (isSwap && nextStatus === 'Approved' && swapPeer?.peerStatus !== 'accepted') {
-      setStatus('Both parties must accept this Duty Exchange / Shift Swap before Admin approval.');
+      setStatus('Both colleagues must accept this shift swap before Admin approval.');
       return;
     }
 
@@ -1497,7 +1551,6 @@ export function Requests({
       const client = requireDb();
       await run(client.from('w208_requests').update({ status: nextStatus }).eq('id', r.id).select().single());
 
-      // Also finalize any paired 2nd-party response rows so they don't stay Pending
       if (swapPeer && swapPeer.responseRowIds.length > 0) {
         await client
           .from('w208_requests')
@@ -1520,13 +1573,13 @@ export function Requests({
           if (swapRes.applied) {
             const datesLabel =
               swapRes.date2 && swapRes.date2 !== swapRes.date1
-                ? `${swapRes.date1} ⇄ ${swapRes.date2}`
-                : swapRes.date1;
+                ? `${formatFriendlyRequestDate(swapRes.date1)} ⇄ ${formatFriendlyRequestDate(swapRes.date2)}`
+                : formatFriendlyRequestDate(swapRes.date1);
             setApplyNotice({
               tone: 'success',
-              text: `Approved & swapped on Rota Grid (${swapRes.party1Name} ⇄ ${swapRes.party2Name} · ${datesLabel}).${
+              text: `Approved & swapped on Rota Grid: ${swapRes.party1Name} ⇄ ${swapRes.party2Name} (${datesLabel}).${
                 swapRes.isReleasedMonth
-                  ? ` Re-publish ${swapRes.monthName} ${swapRes.year} to push the updated swap to staff cards.`
+                  ? ` Re-publish ${swapRes.monthName} ${swapRes.year} to update staff cards.`
                   : ''
               }`,
               year: swapRes.year,
@@ -1535,7 +1588,7 @@ export function Requests({
           } else {
             setApplyNotice({
               tone: 'warning',
-              text: `Duty Exchange / Shift Swap approved (${r.duty_date}). Update the Rota Grid manually if staff names differ from Staff Directory.`
+              text: `Shift swap approved (${formatFriendlyRequestDate(r.duty_date)}). Update the Rota Grid manually if staff names differ.`
             });
           }
         } else if (!isSwap) {
@@ -1548,73 +1601,13 @@ export function Requests({
     }
   }
 
-  const visibleItems = items.filter(r => !isSwapResponseRow(r.request));
-
-  return (
-    <section className={card}>
-      <div className="flex justify-between items-center">
-        <h2 className="font-bold text-xl">Duty requests</h2>
-        <button
-          type="button"
-          className={minor}
-          onClick={() => load().catch((e: any) => setStatus(e?.message || 'Refresh failed.'))}
-        >
-          Refresh
-        </button>
-      </div>
-      {status && (
-        <p role="alert" className="text-red-700 text-sm">
-          {status}
-        </p>
-      )}
-      {applyNotice && (
-        <div
-          role="status"
-          className={`rounded-xl border px-3.5 py-2.5 text-sm flex flex-wrap items-center justify-between gap-2 ${
-            applyNotice.tone === 'success'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-              : 'bg-amber-50 border-amber-200 text-amber-900'
-          }`}
-        >
-          <span className="font-semibold">{applyNotice.text}</span>
-          {applyNotice.tone === 'success' && applyNotice.year && applyNotice.monthName && onNavigateToMonth && (
-            <button
-              type="button"
-              className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-800 cursor-pointer"
-              onClick={() => onNavigateToMonth(applyNotice.year!, applyNotice.monthName!)}
-            >
-              Open {applyNotice.monthName} {applyNotice.year} Rota Grid
-            </button>
-          )}
-        </div>
-      )}
-      {members ? (
-        <p className="text-sm text-slate-600">
-          Next-month unreleased duty requests (W, 1, 2, 3) are automatically entered into the Rota Schedule (table
-          grid) without requiring admin approval. Duty Exchange / Shift Swap requests must be accepted by{' '}
-          <strong>both parties</strong> first before Admin can approve them.
-        </p>
-      ) : (
-        <form
-          className="flex flex-wrap gap-2"
-          onSubmit={e => submit(e).catch((err: any) => setStatus(err?.message || 'Submission failed.'))}
-        >
-          <input name="duty_date" className={field} type="date" required />
-          <input
-            name="request"
-            className={field + ' flex-1'}
-            required
-            maxLength={400}
-            placeholder="Requested shift or swap · no patient details"
-          />
-          <button type="submit" className={button}>
-            Submit request
-          </button>
-        </form>
-      )}
-      {!visibleItems.length && <p className="text-sm text-slate-500">No requests to display.</p>}
-      {visibleItems.map(r => {
+  // Enrich and prioritize visible requests
+  const enrichedRows = useMemo(() => {
+    return items
+      .filter(r => !isSwapResponseRow(r.request))
+      .map(r => {
         const member = members?.find(m => m.id === r.owner);
+        const ownerName = member?.name || 'Staff Member';
         const ownerEmail = memberEmails[r.owner] || member?.email || '';
         const monthKey = typeof r.duty_date === 'string' ? r.duty_date.slice(0, 7) : '';
         const isNextUnreleased = Boolean(monthKey && monthKey > currentMonthKey && !publishedMonths[monthKey]);
@@ -1648,110 +1641,544 @@ export function Requests({
         );
         const needsAdminDecision = Boolean(members && r.status === 'Pending' && !isAutoUnreleasedDutyRequest);
         const canAdminApproveSwap = !isSwap || swapPeer?.peerStatus === 'accepted';
-        const peerColleagueLabel = parsedSwap?.targetStaffName || '2nd Party';
+        const peerColleagueLabel = parsedSwap?.targetStaffName || 'Colleague';
 
-        return (
-          <div className="border-t pt-3 flex flex-wrap items-center gap-3 text-sm" key={r.id}>
-            <div className="flex-1 min-w-[260px] space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <strong>
-                  {member?.name} · {r.duty_date}
-                </strong>
-                {isSwap && (
-                  <span className="rounded-md bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[11px] font-bold text-indigo-800">
-                    Duty Exchange / Shift Swap
-                  </span>
-                )}
-              </div>
-              <div className="text-slate-700 break-words">{r.request}</div>
-              {isSwap && (
-                <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-xs">
-                  <span className="rounded-md bg-emerald-50 border border-emerald-200 px-2 py-0.5 font-semibold text-emerald-800">
-                    1st Party ({member?.name || 'Requestor'}): Accepted
-                  </span>
-                  {swapPeer?.peerStatus === 'accepted' ? (
-                    <span className="rounded-md bg-emerald-100 border border-emerald-300 px-2 py-0.5 font-bold text-emerald-900">
-                      2nd Party ({swapPeer.respondedBy || peerColleagueLabel}): Accepted — Ready for Admin Approval
-                    </span>
-                  ) : swapPeer?.peerStatus === 'declined' ? (
-                    <span className="rounded-md bg-rose-50 border border-rose-200 px-2 py-0.5 font-bold text-rose-800">
-                      2nd Party ({swapPeer.respondedBy || peerColleagueLabel}): Declined
-                    </span>
-                  ) : (
-                    <span className="rounded-md bg-amber-50 border border-amber-200 px-2 py-0.5 font-bold text-amber-900">
-                      Awaiting 2nd Party Acceptance ({peerColleagueLabel})
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
+        // Sort priority: 0 = Ready to Approve swap, 1 = Pending swap awaiting peer / other pending, 2 = Decided swaps, 3 = Next-month duties
+        const priority =
+          needsAdminDecision && isSwap && canAdminApproveSwap
+            ? 0
+            : needsAdminDecision
+            ? 1
+            : isSwap
+            ? 2
+            : 3;
 
-            <div className="flex flex-wrap items-center gap-2">
-              <span
-                className={`font-semibold ${
-                  r.status === 'Approved' || (isAutoUnreleasedDutyRequest && r.status !== 'Declined')
-                    ? 'text-emerald-700'
-                    : r.status === 'Declined' || swapPeer?.peerStatus === 'declined'
-                    ? 'text-rose-700'
-                    : isSwap && swapPeer?.peerStatus === 'accepted'
-                    ? 'text-indigo-700'
-                    : 'text-amber-700'
+        return {
+          r,
+          ownerName,
+          ownerEmail,
+          isSwap,
+          parsedSwap,
+          swapPeer,
+          parsedShift,
+          isAutoUnreleasedDutyRequest,
+          isSyncedInGrid,
+          canManualSync,
+          needsAdminDecision,
+          canAdminApproveSwap,
+          peerColleagueLabel,
+          priority
+        };
+      })
+      .sort((a, b) => {
+        if (a.priority !== b.priority) return a.priority - b.priority;
+        return String(b.r.created_at || b.r.duty_date || '').localeCompare(String(a.r.created_at || a.r.duty_date || ''));
+      });
+  }, [items, members, memberEmails, currentMonthKey, publishedMonths, memberNameById, staff, assignments, onApplyApprovedRequest]);
+
+  const counts = useMemo(() => {
+    let needsAction = 0;
+    let readyToApprove = 0;
+    let swaps = 0;
+    let duties = 0;
+    let unsyncedDuties = 0;
+    for (const row of enrichedRows) {
+      if (row.needsAdminDecision) {
+        needsAction++;
+        if (row.canAdminApproveSwap) readyToApprove++;
+      }
+      if (row.isSwap) swaps++;
+      else duties++;
+      if (row.canManualSync) unsyncedDuties++;
+    }
+    return {
+      all: enrichedRows.length,
+      needsAction,
+      readyToApprove,
+      swaps,
+      duties,
+      unsyncedDuties
+    };
+  }, [enrichedRows]);
+
+  const filteredRows = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return enrichedRows.filter(row => {
+      if (filterTab === 'needs_action' && !row.needsAdminDecision) return false;
+      if (filterTab === 'swaps' && !row.isSwap) return false;
+      if (filterTab === 'duties' && row.isSwap) return false;
+      if (q) {
+        const hay = `${row.ownerName} ${row.peerColleagueLabel} ${row.r.duty_date} ${row.r.request}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [enrichedRows, filterTab, searchQuery]);
+
+  function handleSyncAllToGrid() {
+    if (!onApplyApprovedRequest) return;
+    const targets = enrichedRows.filter(row => row.canManualSync);
+    if (targets.length === 0) return;
+    let syncedCount = 0;
+    let lastYear: number | undefined;
+    let lastMonthName: string | undefined;
+    for (const row of targets) {
+      const res = onApplyApprovedRequest({
+        ownerId: row.r.owner,
+        ownerName: row.ownerName,
+        ownerEmail: row.ownerEmail,
+        dutyDate: row.r.duty_date,
+        requestText: row.r.request
+      });
+      if (res.applied) {
+        syncedCount++;
+        lastYear = res.year;
+        lastMonthName = res.monthName;
+      }
+    }
+    if (syncedCount > 0) {
+      setApplyNotice({
+        tone: 'success',
+        text: `Synced ${syncedCount} next-month duty request${syncedCount === 1 ? '' : 's'} into the Rota Schedule grid.`,
+        year: lastYear,
+        monthName: lastMonthName
+      });
+    }
+  }
+
+  // Theme tokens matching App.tsx
+  const isNight = theme === 'Night';
+  const surfaceClass = isNight
+    ? 'bg-[#18202c] border-slate-700/80 text-slate-100'
+    : theme === 'Day'
+    ? 'bg-[#fffefb] border-stone-200/90 text-stone-900'
+    : theme === 'Colorful'
+    ? 'bg-white border-emerald-200/80 text-slate-900'
+    : theme === 'Attractive'
+    ? 'bg-white border-indigo-200/70 text-slate-900'
+    : 'bg-white border-slate-200/90 text-slate-900';
+
+  const dividerClass = isNight
+    ? 'border-slate-700/70'
+    : theme === 'Day'
+    ? 'border-stone-200/80'
+    : 'border-slate-200/80';
+
+  const headingText = isNight
+    ? 'text-slate-100'
+    : theme === 'Day'
+    ? 'text-stone-900'
+    : 'text-slate-900';
+
+  const mutedText = isNight
+    ? 'text-slate-400'
+    : theme === 'Day'
+    ? 'text-stone-500'
+    : 'text-slate-500';
+
+  const primaryActionBtn = isNight
+    ? 'bg-sky-600 hover:bg-sky-500 text-white disabled:opacity-40'
+    : theme === 'Colorful'
+    ? 'bg-emerald-700 hover:bg-emerald-800 text-white disabled:opacity-40'
+    : theme === 'Attractive'
+    ? 'bg-indigo-700 hover:bg-indigo-800 text-white disabled:opacity-40'
+    : theme === 'Day'
+    ? 'bg-stone-800 hover:bg-stone-900 text-stone-50 disabled:opacity-40'
+    : 'bg-slate-800 hover:bg-slate-900 text-white disabled:opacity-40';
+
+  const secondaryActionBtn = isNight
+    ? 'border-slate-700 bg-slate-800/80 hover:bg-slate-800 text-slate-200 disabled:opacity-40'
+    : theme === 'Day'
+    ? 'border-stone-200 bg-white hover:bg-stone-50 text-stone-700 disabled:opacity-40'
+    : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700 disabled:opacity-40';
+
+  const segmentWrap = isNight
+    ? 'bg-slate-900/70 border-slate-700/80'
+    : theme === 'Day'
+    ? 'bg-stone-100/90 border-stone-200/80'
+    : 'bg-slate-100/90 border-slate-200/80';
+
+  const segmentActive = isNight
+    ? 'bg-[#253348] text-sky-100 shadow-2xs'
+    : 'bg-white text-slate-900 shadow-2xs';
+
+  const segmentInactive = isNight
+    ? 'text-slate-400 hover:text-slate-200'
+    : 'text-slate-600 hover:text-slate-900';
+
+  const inputClass = isNight
+    ? 'bg-slate-900/70 border-slate-700 text-slate-100 placeholder:text-slate-500 focus:border-sky-500'
+    : 'bg-slate-50 border-slate-200 text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-slate-400';
+
+  const rowHover = isNight
+    ? 'hover:bg-slate-800/40'
+    : theme === 'Day'
+    ? 'hover:bg-stone-50/70'
+    : 'hover:bg-slate-50/70';
+
+  return (
+    <section id="duty-requests-section" className={`rounded-2xl border p-5 sm:p-6 space-y-5 transition-colors ${surfaceClass}`}>
+      {/* Header Row */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <h2 className={`text-lg font-bold tracking-tight ${headingText}`}>Duty Requests &amp; Swap Approvals</h2>
+          {members && (
+            <p className={`text-xs ${mutedText}`}>
+              Shift swaps unlock for approval after both colleagues accept · Next-month duty codes (W, 1, 2, 3) sync to the rota grid automatically
+            </p>
+          )}
+        </div>
+
+        <button
+          type="button"
+          disabled={loading}
+          className={`px-3.5 py-2 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${secondaryActionBtn}`}
+          onClick={() => load().catch((e: any) => setStatus(e?.message || 'Refresh failed.'))}
+        >
+          <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+          {loading ? 'Refreshing…' : 'Refresh'}
+        </button>
+      </div>
+
+      {/* Feedback Alerts */}
+      {status && (
+        <p role="alert" className={`text-xs font-semibold ${isNight ? 'text-rose-300' : 'text-rose-700'}`}>
+          {status}
+        </p>
+      )}
+
+      {applyNotice && (
+        <div
+          role="status"
+          className={`rounded-xl border px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-3 ${
+            applyNotice.tone === 'success'
+              ? isNight
+                ? 'bg-emerald-950/40 border-emerald-800/60 text-emerald-200'
+                : 'bg-emerald-50/80 border-emerald-200 text-emerald-900'
+              : isNight
+              ? 'bg-amber-950/40 border-amber-800/60 text-amber-200'
+              : 'bg-amber-50/80 border-amber-200 text-amber-900'
+          }`}
+        >
+          <span className="font-medium flex items-center gap-2">
+            <CheckCircle2 size={15} className="shrink-0" />
+            {applyNotice.text}
+          </span>
+          {applyNotice.tone === 'success' && applyNotice.year && applyNotice.monthName && onNavigateToMonth && (
+            <button
+              type="button"
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${primaryActionBtn}`}
+              onClick={() => onNavigateToMonth(applyNotice.year!, applyNotice.monthName!)}
+            >
+              Open {applyNotice.monthName} {applyNotice.year} Grid
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Staff Direct Submit Form (non-admin fallback view) */}
+      {!members && (
+        <form
+          className="flex flex-wrap gap-2"
+          onSubmit={e => submit(e).catch((err: any) => setStatus(err?.message || 'Submission failed.'))}
+        >
+          <input name="duty_date" className={`rounded-lg border px-3 py-2 text-xs outline-none ${inputClass}`} type="date" required />
+          <input
+            name="request"
+            className={`rounded-lg border px-3 py-2 text-xs outline-none flex-1 min-w-[200px] ${inputClass}`}
+            required
+            maxLength={400}
+            placeholder="Requested shift or swap · no patient details"
+          />
+          <button type="submit" className={`px-4 py-2 rounded-lg text-xs font-semibold cursor-pointer ${primaryActionBtn}`}>
+            Submit Request
+          </button>
+        </form>
+      )}
+
+      {/* Filter Bar + Search + Bulk Sync */}
+      {members && enrichedRows.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className={`inline-flex flex-wrap items-center gap-1 p-1 rounded-xl border ${segmentWrap}`}>
+            {(
+              [
+                { id: 'all', label: `All (${counts.all})` },
+                { id: 'needs_action', label: `Needs Action (${counts.needsAction})` },
+                { id: 'swaps', label: `Shift Swaps (${counts.swaps})` },
+                { id: 'duties', label: `Next Month Duties (${counts.duties})` }
+              ] as const
+            ).map(tab => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setFilterTab(tab.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap tabular-nums cursor-pointer ${
+                  filterTab === tab.id ? segmentActive : segmentInactive
                 }`}
               >
-                {isAutoUnreleasedDutyRequest && r.status !== 'Declined'
-                  ? 'Auto-Entered'
-                  : isSwap && r.status === 'Pending'
-                  ? swapPeer?.peerStatus === 'accepted'
-                    ? 'Both Accepted · Pending Admin'
-                    : swapPeer?.peerStatus === 'declined'
-                    ? 'Declined by 2nd Party'
-                    : 'Waiting for 2nd Party'
-                  : r.status}
-              </span>
+                {tab.label}
+              </button>
+            ))}
+          </div>
 
-              {isSyncedInGrid && (
-                <span className="rounded-md bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-xs font-bold text-emerald-800">
-                  In Rota Grid
-                </span>
-              )}
-              {canManualSync && (
-                <button
-                  type="button"
-                  className={minor}
-                  onClick={() => applyRequestToRota(r, 'Synced')}
-                >
-                  Add to Rota Grid
-                </button>
-              )}
-              {needsAdminDecision && (
-                <>
-                  <button
-                    type="button"
-                    disabled={busyId === r.id || !canAdminApproveSwap}
-                    title={
-                      !canAdminApproveSwap
-                        ? `Waiting for ${peerColleagueLabel} to accept before Admin can approve`
-                        : 'Approve request'
-                    }
-                    className={button}
-                    onClick={() => decide(r, 'Approved').catch((err: any) => setStatus(err?.message || 'Update failed.'))}
-                  >
-                    {busyId === r.id ? 'Saving…' : 'Approve'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busyId === r.id}
-                    className={minor}
-                    onClick={() => decide(r, 'Declined').catch((err: any) => setStatus(err?.message || 'Update failed.'))}
-                  >
-                    {busyId === r.id ? 'Saving…' : 'Decline'}
-                  </button>
-                </>
-              )}
+          <div className="flex flex-wrap items-center gap-2">
+            {counts.unsyncedDuties > 0 && (
+              <button
+                type="button"
+                onClick={handleSyncAllToGrid}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${primaryActionBtn}`}
+              >
+                Sync All to Grid ({counts.unsyncedDuties})
+              </button>
+            )}
+            <div className="relative">
+              <Search size={13} className={`absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none ${mutedText}`} />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+                placeholder="Search staff or date…"
+                className={`pl-8 pr-3 py-1.5 rounded-lg border text-xs outline-none w-48 sm:w-56 ${inputClass}`}
+              />
             </div>
           </div>
-        );
-      })}
+        </div>
+      )}
+
+      {/* Empty State */}
+      {filteredRows.length === 0 ? (
+        <div className={`py-8 text-center border-t ${dividerClass}`}>
+          <p className={`text-sm font-medium ${headingText}`}>
+            {enrichedRows.length === 0
+              ? 'No duty requests yet'
+              : filterTab === 'needs_action'
+              ? 'No requests need your approval right now'
+              : 'No matching requests found'}
+          </p>
+          <p className={`text-xs mt-1 ${mutedText}`}>
+            {enrichedRows.length === 0
+              ? 'Shift swaps and next-month staff duty preferences will appear here.'
+              : 'Try switching filters or clearing the search box.'}
+          </p>
+        </div>
+      ) : (
+        /* Clean Hairline-Divided Request List */
+        <div className={`divide-y border-t ${dividerClass}`}>
+          {filteredRows.map(row => {
+            const {
+              r,
+              ownerName,
+              isSwap,
+              parsedSwap,
+              swapPeer,
+              parsedShift,
+              isAutoUnreleasedDutyRequest,
+              isSyncedInGrid,
+              canManualSync,
+              needsAdminDecision,
+              canAdminApproveSwap,
+              peerColleagueLabel
+            } = row;
+
+            const isBusy = busyId === r.id;
+
+            // Render Shift Swap row with clean, scannable two-party status
+            if (isSwap) {
+              const swapDateLabel =
+                parsedSwap?.targetDate && parsedSwap.targetDate !== parsedSwap.myDate
+                  ? `${formatFriendlyRequestDate(parsedSwap.myDate)} ⇄ ${formatFriendlyRequestDate(parsedSwap.targetDate)}`
+                  : formatFriendlyRequestDate(parsedSwap?.myDate || r.duty_date);
+
+              const shiftDetail =
+                parsedSwap?.myShift || parsedSwap?.targetShift
+                  ? `Shift ${parsedSwap.myShift || '—'} ⇄ ${parsedSwap.targetShift || '—'}`
+                  : 'Shift swap';
+
+              const isApproved = r.status === 'Approved';
+              const isDeclined = r.status === 'Declined' || swapPeer?.peerStatus === 'declined';
+
+              return (
+                <div
+                  key={r.id}
+                  className={`py-3.5 px-2 -mx-2 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${rowHover}`}
+                >
+                  <div className="space-y-1 min-w-0 flex-1">
+                    <div className={`text-sm font-semibold flex flex-wrap items-center gap-1.5 ${headingText}`}>
+                      <span>{ownerName}</span>
+                      <ArrowRightLeft size={13} className={mutedText} />
+                      <span>{peerColleagueLabel}</span>
+                      <span aria-hidden="true" className={mutedText}>·</span>
+                      <span className="font-mono text-xs tabular-nums">{swapDateLabel}</span>
+                    </div>
+
+                    <div className={`text-xs flex flex-wrap items-center gap-1.5 ${mutedText}`}>
+                      <span>{shiftDetail}</span>
+                      {parsedSwap?.note && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="truncate max-w-md">{parsedSwap.note}</span>
+                        </>
+                      )}
+                    </div>
+
+                    {/* Friendly step status only while Pending (never stale "Awaiting" on already approved swaps!) */}
+                    {r.status === 'Pending' && (
+                      <div className="text-xs font-medium">
+                        {swapPeer?.peerStatus === 'accepted' ? (
+                          <span className={isNight ? 'text-emerald-300' : 'text-emerald-700'}>
+                            Both colleagues accepted ({ownerName} &amp; {swapPeer.respondedBy || peerColleagueLabel}) · Ready for your approval
+                          </span>
+                        ) : swapPeer?.peerStatus === 'declined' ? (
+                          <span className={isNight ? 'text-rose-300' : 'text-rose-700'}>
+                            Declined by {swapPeer.respondedBy || peerColleagueLabel}
+                          </span>
+                        ) : (
+                          <span className={isNight ? 'text-amber-300' : 'text-amber-700'}>
+                            1. {ownerName} requested · 2. Waiting for {peerColleagueLabel} to accept · 3. Admin approval locked
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Right Status / Action Zone */}
+                  <div className="flex items-center gap-2 shrink-0">
+                    {needsAdminDecision ? (
+                      <>
+                        <button
+                          type="button"
+                          disabled={isBusy || !canAdminApproveSwap}
+                          title={
+                            !canAdminApproveSwap
+                              ? `Waiting for ${peerColleagueLabel} to accept before Admin can approve`
+                              : 'Approve shift swap and update rota grid'
+                          }
+                          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${primaryActionBtn}`}
+                          onClick={() => decide(r, 'Approved').catch((err: any) => setStatus(err?.message || 'Update failed.'))}
+                        >
+                          <Check size={13} />
+                          {isBusy ? 'Saving…' : canAdminApproveSwap ? 'Approve' : 'Awaiting Peer'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          className={`px-3 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer ${secondaryActionBtn}`}
+                          onClick={() => decide(r, 'Declined').catch((err: any) => setStatus(err?.message || 'Update failed.'))}
+                        >
+                          <X size={13} />
+                          Decline
+                        </button>
+                      </>
+                    ) : (
+                      <span
+                        className={`text-xs font-semibold whitespace-nowrap ${
+                          isApproved
+                            ? isNight
+                              ? 'text-emerald-300'
+                              : 'text-emerald-700'
+                            : isDeclined
+                            ? isNight
+                              ? 'text-rose-300'
+                              : 'text-rose-700'
+                            : mutedText
+                        }`}
+                      >
+                        {isApproved
+                          ? 'Approved'
+                          : swapPeer?.peerStatus === 'declined'
+                          ? 'Declined by colleague'
+                          : r.status}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+            }
+
+            // Render Next-Month Duty Request row (compact, scannable, zero clutter)
+            const conciseDuty = parsedShift ? formatConciseDutyLabel(parsedShift.shift, r.request) : r.request;
+            const notePart = r.request.includes(' — ') ? r.request.split(' — ').slice(1).join(' — ').trim() : '';
+
+            return (
+              <div
+                key={r.id}
+                className={`py-2.5 px-2 -mx-2 rounded-xl flex flex-wrap items-center justify-between gap-3 transition-colors ${rowHover}`}
+              >
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0 flex-1 text-sm">
+                  <span className={`font-semibold ${headingText}`}>{ownerName}</span>
+                  <span aria-hidden="true" className={mutedText}>·</span>
+                  <span className={`font-mono text-xs tabular-nums ${mutedText}`}>
+                    {formatFriendlyRequestDate(r.duty_date)}
+                  </span>
+                  <span aria-hidden="true" className={mutedText}>·</span>
+                  <span className={`text-xs font-medium ${headingText}`}>{conciseDuty}</span>
+                  {notePart && (
+                    <>
+                      <span aria-hidden="true" className={mutedText}>·</span>
+                      <span className={`text-xs truncate max-w-xs ${mutedText}`}>{notePart}</span>
+                    </>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <span
+                    className={`text-xs font-semibold whitespace-nowrap ${
+                      isSyncedInGrid || r.status === 'Approved' || (isAutoUnreleasedDutyRequest && r.status !== 'Declined')
+                        ? isNight
+                          ? 'text-emerald-300'
+                          : 'text-emerald-700'
+                        : r.status === 'Declined'
+                        ? isNight
+                          ? 'text-rose-300'
+                          : 'text-rose-700'
+                        : isNight
+                        ? 'text-amber-300'
+                        : 'text-amber-700'
+                    }`}
+                  >
+                    {isSyncedInGrid
+                      ? 'In Rota Grid'
+                      : isAutoUnreleasedDutyRequest && r.status !== 'Declined'
+                      ? 'Auto-Entered'
+                      : r.status}
+                  </span>
+
+                  {canManualSync && (
+                    <button
+                      type="button"
+                      className={`px-2.5 py-1 rounded-lg border text-xs font-semibold whitespace-nowrap cursor-pointer ${secondaryActionBtn}`}
+                      onClick={() => applyRequestToRota(r, 'Synced')}
+                    >
+                      Sync
+                    </button>
+                  )}
+
+                  {needsAdminDecision && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        className={`px-3 py-1 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer ${primaryActionBtn}`}
+                        onClick={() => decide(r, 'Approved').catch((err: any) => setStatus(err?.message || 'Update failed.'))}
+                      >
+                        {isBusy ? 'Saving…' : 'Approve'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        className={`px-2.5 py-1 rounded-lg border text-xs font-semibold whitespace-nowrap cursor-pointer ${secondaryActionBtn}`}
+                        onClick={() => decide(r, 'Declined').catch((err: any) => setStatus(err?.message || 'Update failed.'))}
+                      >
+                        Decline
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </section>
   );
 }

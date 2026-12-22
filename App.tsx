@@ -66,7 +66,8 @@ import {
   parseDutySwapRequest,
   resolvePeerStatusForSwap,
   toShiftTypeOrNone,
-  type RawDutyRequestRow
+  type RawDutyRequestRow,
+  type SharedSwapInboxItem
 } from './lib/dutySwapUtils';
 
 const INITIAL_CONFIG: RosterConfig = {
@@ -150,6 +151,7 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
   // Duty Exchange & Notification State
   const [exchangeRequests, setExchangeRequests] = useState<DutyExchangeRequest[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [cloudSwapInbox, setCloudSwapInbox] = useState<SharedSwapInboxItem[]>([]);
   const [publishedMonths, setPublishedMonths] = useState<Record<string, string>>({});
   const [annualLeavePlan, setAnnualLeavePlan] = useState<AnnualLeavePlanData>(
     () => initial?.data?.annualLeavePlan ?? INITIAL_ANNUAL_LEAVE_PLAN_2027
@@ -1111,20 +1113,23 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
         }
 
         // Publish shared Duty Exchange / Shift Swap inbox snapshot so 2nd-party staff can accept/decline
-        if (active && isCurrentUserAdmin) {
+        if (active) {
           const inboxItems = buildSharedSwapInboxItems(allReqs, memberNameById, undefined, latestStaffRef.current);
-          const nextJson = JSON.stringify(inboxItems);
-          const existingJson = JSON.stringify(existingSwapInboxRows);
-          if (nextJson !== lastSyncedSwapInboxJsonRef.current && nextJson !== existingJson) {
-            await client
-              .from('w208_rosters')
-              .upsert(
-                { month: DUTY_SWAP_INBOX_KEY, rows: inboxItems, published_at: new Date().toISOString() },
-                { onConflict: 'month' }
-              );
-            lastSyncedSwapInboxJsonRef.current = nextJson;
-          } else {
-            lastSyncedSwapInboxJsonRef.current = nextJson;
+          setCloudSwapInbox(inboxItems);
+          if (isCurrentUserAdmin) {
+            const nextJson = JSON.stringify(inboxItems);
+            const existingJson = JSON.stringify(existingSwapInboxRows);
+            if (nextJson !== lastSyncedSwapInboxJsonRef.current && nextJson !== existingJson) {
+              await client
+                .from('w208_rosters')
+                .upsert(
+                  { month: DUTY_SWAP_INBOX_KEY, rows: inboxItems, published_at: new Date().toISOString() },
+                  { onConflict: 'month' }
+                );
+              lastSyncedSwapInboxJsonRef.current = nextJson;
+            } else {
+              lastSyncedSwapInboxJsonRef.current = nextJson;
+            }
           }
         }
       } catch {
@@ -1620,6 +1625,7 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
             staff={staff}
             assignments={assignments}
             publishedMonths={publishedMonths}
+            theme={theme}
             onApplyApprovedRequest={handleApplyApprovedDutyRequest}
             onApplyApprovedSwap={handleApplyApprovedDutySwap}
             onNavigateToMonth={handleNavigateToRotaMonth}
@@ -1983,10 +1989,22 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
           currentWard={ward}
           exchangeRequests={exchangeRequests}
           notifications={notifications}
+          cloudSwapInbox={cloudSwapInbox}
+          theme={theme}
           onPeerRespond={handlePeerRespondExchange}
           onWsRespond={handleWsRespondExchange}
           onMarkNotificationRead={handleMarkNotificationRead}
           onClearNotifications={handleClearNotifications}
+          onOpenApprovals={
+            isCurrentUserAdmin
+              ? () => {
+                  setActiveTab('Users');
+                  setTimeout(() => {
+                    document.getElementById('duty-requests-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }, 80);
+                }
+              : undefined
+          }
         />
       </div>
 

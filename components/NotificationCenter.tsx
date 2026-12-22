@@ -1,24 +1,22 @@
-import React, { useState } from 'react';
-import { DutyExchangeRequest, AppNotification, UserAccount, StaffMember, WardInfo, WardTransferRequest } from '../types';
-import { 
-  Mail, 
-  Send, 
-  CheckCircle2, 
-  XCircle, 
-  Clock, 
-  ShieldCheck, 
-  HeartHandshake, 
-  Bell, 
-  Sparkles, 
-  UserCheck,
+import React, { useState, useMemo } from 'react';
+import {
+  DutyExchangeRequest,
+  AppNotification,
+  UserAccount,
+  StaffMember,
+  WardInfo,
+  WardTransferRequest,
+  ThemeType
+} from '../types';
+import type { SharedSwapInboxItem } from '../lib/dutySwapUtils';
+import {
+  Bell,
   ChevronDown,
   ChevronUp,
-  Inbox,
   Check,
   X,
-  AlertCircle,
   ArrowRightLeft,
-  Building2
+  CheckCircle2
 } from 'lucide-react';
 
 interface NotificationCenterProps {
@@ -28,34 +26,46 @@ interface NotificationCenterProps {
   exchangeRequests: DutyExchangeRequest[];
   wardTransferRequests?: WardTransferRequest[];
   notifications: AppNotification[];
+  cloudSwapInbox?: SharedSwapInboxItem[];
+  theme?: ThemeType;
   onPeerRespond: (requestId: string, accept: boolean, note?: string) => void;
   onWsRespond: (requestId: string, approve: boolean, note?: string) => void;
   onTargetWsRespondTransfer?: (requestId: string, accept: boolean, note?: string) => void;
   onAdminRespondTransfer?: (requestId: string, approve: boolean, note?: string) => void;
   onMarkNotificationRead: (notificationId: string) => void;
   onClearNotifications: () => void;
+  onOpenApprovals?: () => void;
+}
+
+function formatFriendlyDate(dateStr?: string): string {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr || '';
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  return dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function cleanNotificationText(text: string): string {
+  return (text || '').replace(/[\u{1F300}-\u{1FAFF}\u2600-\u27BF]/gu, '').replace(/\s+/g, ' ').trim();
 }
 
 export const NotificationCenter: React.FC<NotificationCenterProps> = ({
   currentUser,
   currentStaff,
-  currentWard,
   exchangeRequests,
-  wardTransferRequests = [],
   notifications,
+  cloudSwapInbox = [],
+  theme = 'Professional',
   onPeerRespond,
   onWsRespond,
-  onTargetWsRespondTransfer,
-  onAdminRespondTransfer,
   onMarkNotificationRead,
-  onClearNotifications
+  onClearNotifications,
+  onOpenApprovals
 }) => {
-  const [activeTab, setActiveTab] = useState<'pending_action' | 'email_inbox' | 'all_requests'>('pending_action');
+  const [activeTab, setActiveTab] = useState<'pending_action' | 'activity' | 'history'>('pending_action');
   const [responseNotes, setResponseNotes] = useState<Record<string, string>>({});
   const [isOpen, setIsOpen] = useState<boolean>(false);
 
-  // Filter notifications for current logged in user (by email or staff ID or WS role)
-  const userEmail = (currentUser.email || (currentStaff?.email) || '').toLowerCase().trim();
+  const userEmail = (currentUser.email || currentStaff?.email || '').toLowerCase().trim();
   const userStaffId = currentStaff?.id || currentUser.staffMemberId || '';
   const isHeadNurse =
     currentUser.role === 'head_nurse' ||
@@ -69,422 +79,545 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
   const isAuthorizedApprover =
     !isHeadNurse && !!(currentStaff?.isAuthorizedDutyApprover || currentUser.isAuthorizedDutyApprover);
 
-  const myNotifications = notifications.filter(n => {
-    if (n.recipientEmail && n.recipientEmail.toLowerCase().trim() === userEmail) return true;
-    if (userStaffId && n.recipientStaffId === userStaffId) return true;
-    if ((isWardApprover || isHeadNurse) && (n.recipientRole === 'ward_supervisor' || n.type === 'exchange_ws_request')) return true;
-    if (isAuthorizedApprover && n.type === 'exchange_ws_request') return true;
-    return false;
-  });
+  const myNotifications = useMemo(
+    () =>
+      notifications.filter(n => {
+        if (n.recipientEmail && n.recipientEmail.toLowerCase().trim() === userEmail) return true;
+        if (userStaffId && n.recipientStaffId === userStaffId) return true;
+        if ((isWardApprover || isHeadNurse) && (n.recipientRole === 'ward_supervisor' || n.type === 'exchange_ws_request')) {
+          return true;
+        }
+        if (isAuthorizedApprover && n.type === 'exchange_ws_request') return true;
+        return false;
+      }),
+    [notifications, userEmail, userStaffId, isWardApprover, isHeadNurse, isAuthorizedApprover]
+  );
 
   const unreadCount = myNotifications.filter(n => !n.isRead).length;
 
-  // Filter pending peer requests where I am the target staff member B
-  const pendingPeerRequestsForMe = exchangeRequests.filter(req => {
-    if (req.status !== 'pending_peer') return false;
-    if (userStaffId && req.targetStaffId === userStaffId) return true;
-    if (userEmail && req.targetStaffEmail.toLowerCase().trim() === userEmail) return true;
-    return false;
-  });
+  const pendingPeerRequestsForMe = useMemo(
+    () =>
+      exchangeRequests.filter(req => {
+        if (req.status !== 'pending_peer') return false;
+        if (userStaffId && req.targetStaffId === userStaffId) return true;
+        if (userEmail && req.targetStaffEmail.toLowerCase().trim() === userEmail) return true;
+        return false;
+      }),
+    [exchangeRequests, userStaffId, userEmail]
+  );
 
-  // Filter pending Nurse Supervisor / Authorized Staff requests for this ward (Head Nurse is view-only)
-  const pendingWsRequestsForMe = exchangeRequests.filter(req => {
-    if (req.status !== 'pending_ws') return false;
-    if (isWardApprover || isAuthorizedApprover) return true;
-    return false;
-  });
+  const pendingWsRequestsForMe = useMemo(
+    () =>
+      exchangeRequests.filter(req => {
+        if (req.status !== 'pending_ws') return false;
+        return isWardApprover || isAuthorizedApprover;
+      }),
+    [exchangeRequests, isWardApprover, isAuthorizedApprover]
+  );
 
-  const totalPendingActions = pendingPeerRequestsForMe.length + pendingWsRequestsForMe.length;
+  // Live cloud Duty Exchange / Shift Swap status for Admin / Supervisor
+  const pendingCloudSwapsReady = useMemo(
+    () =>
+      isWardApprover
+        ? cloudSwapInbox.filter(s => s.adminStatus === 'Pending' && s.peerStatus === 'accepted')
+        : [],
+    [cloudSwapInbox, isWardApprover]
+  );
+
+  const pendingCloudSwapsAwaitingPeer = useMemo(
+    () =>
+      isWardApprover
+        ? cloudSwapInbox.filter(s => s.adminStatus === 'Pending' && s.peerStatus === 'pending')
+        : [],
+    [cloudSwapInbox, isWardApprover]
+  );
+
+  const totalActionableCount =
+    pendingPeerRequestsForMe.length + pendingWsRequestsForMe.length + pendingCloudSwapsReady.length;
+
+  const totalPendingSwaps =
+    totalActionableCount + pendingCloudSwapsAwaitingPeer.length;
 
   const handleNoteChange = (reqId: string, val: string) => {
     setResponseNotes(prev => ({ ...prev, [reqId]: val }));
   };
 
-  return (
-    <div className="bg-white rounded-3xl border border-indigo-100 shadow-xl overflow-hidden mb-8 transition-all no-print">
-      {/* Top Banner Header */}
-      <div 
-        onClick={() => setIsOpen(!isOpen)}
-        className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 cursor-pointer select-none"
-      >
-        <div className="flex items-center gap-3">
-          <div className="relative">
-            <div className="p-3 bg-indigo-600/80 text-white rounded-2xl shadow-md border border-indigo-400/30">
-              <Inbox size={22} />
-            </div>
-            {totalPendingActions > 0 && (
-              <span className="absolute -top-1.5 -right-1.5 px-2 py-0.5 bg-amber-500 text-slate-950 text-[11px] font-black rounded-full border-2 border-slate-900 animate-bounce">
-                {totalPendingActions}
-              </span>
-            )}
-          </div>
+  // Theme tokens matching App.tsx across all 5 themes
+  const isNight = theme === 'Night';
+  const surfaceClass = isNight
+    ? 'bg-[#18202c] border-slate-700/80 text-slate-100'
+    : theme === 'Day'
+    ? 'bg-[#fffefb] border-stone-200/90 text-stone-900'
+    : theme === 'Colorful'
+    ? 'bg-white border-emerald-200/80 text-slate-900'
+    : theme === 'Attractive'
+    ? 'bg-white border-indigo-200/70 text-slate-900'
+    : 'bg-white border-slate-200/90 text-slate-900';
 
-          <div>
-            <div className="flex items-center gap-2">
-              <h3 className="text-base font-black text-white tracking-tight">
-                Application & Email Notification Center
-              </h3>
-              {unreadCount > 0 && (
-                <span className="px-2 py-0.5 bg-rose-500/80 text-white text-[10px] font-black uppercase rounded-full">
-                  {unreadCount} New Email(s)
+  const subtleDivider = isNight
+    ? 'border-slate-700/70'
+    : theme === 'Day'
+    ? 'border-stone-200/80'
+    : 'border-slate-200/80';
+
+  const mutedText = isNight
+    ? 'text-slate-400'
+    : theme === 'Day'
+    ? 'text-stone-500'
+    : 'text-slate-500';
+
+  const headingText = isNight
+    ? 'text-slate-100'
+    : theme === 'Day'
+    ? 'text-stone-900'
+    : 'text-slate-900';
+
+  const iconSurface = isNight
+    ? 'bg-slate-800 text-sky-300'
+    : theme === 'Colorful'
+    ? 'bg-emerald-50 text-emerald-700'
+    : theme === 'Attractive'
+    ? 'bg-indigo-50 text-indigo-700'
+    : theme === 'Day'
+    ? 'bg-stone-100 text-stone-700'
+    : 'bg-slate-100 text-slate-700';
+
+  const primaryBtn = isNight
+    ? 'bg-sky-600 hover:bg-sky-500 text-white'
+    : theme === 'Colorful'
+    ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
+    : theme === 'Attractive'
+    ? 'bg-indigo-700 hover:bg-indigo-800 text-white'
+    : theme === 'Day'
+    ? 'bg-stone-800 hover:bg-stone-900 text-stone-50'
+    : 'bg-slate-800 hover:bg-slate-900 text-white';
+
+  const secondaryBtn = isNight
+    ? 'border-slate-700 bg-slate-800/80 hover:bg-slate-800 text-slate-200'
+    : theme === 'Day'
+    ? 'border-stone-200 bg-white hover:bg-stone-50 text-stone-700'
+    : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700';
+
+  const segmentWrap = isNight
+    ? 'bg-slate-900/70 border-slate-700/80'
+    : theme === 'Day'
+    ? 'bg-stone-100/90 border-stone-200/80'
+    : 'bg-slate-100/90 border-slate-200/80';
+
+  const segmentActive = isNight
+    ? 'bg-[#253348] text-sky-100 shadow-2xs'
+    : 'bg-white text-slate-900 shadow-2xs';
+
+  const segmentInactive = isNight
+    ? 'text-slate-400 hover:text-slate-200'
+    : 'text-slate-600 hover:text-slate-900';
+
+  const inputClass = isNight
+    ? 'bg-slate-900/70 border-slate-700 text-slate-100 placeholder:text-slate-500 focus:border-sky-500'
+    : 'bg-slate-50 border-slate-200 text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-slate-400';
+
+  // Build concise, scannable summary parts (zero pill clutter)
+  const summaryParts: string[] = [];
+  if (totalActionableCount > 0) {
+    summaryParts.push(`${totalActionableCount} ready for approval`);
+  }
+  if (pendingCloudSwapsAwaitingPeer.length > 0) {
+    summaryParts.push(`${pendingCloudSwapsAwaitingPeer.length} awaiting colleague`);
+  }
+  if (unreadCount > 0) {
+    summaryParts.push(`${unreadCount} unread`);
+  }
+
+  return (
+    <section
+      aria-label="Notifications"
+      className={`w-full xl:w-5/6 mx-auto mb-5 rounded-2xl border transition-colors duration-200 no-print ${surfaceClass}`}
+    >
+      {/* Compact Single-Row Bar */}
+      <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={() => setIsOpen(prev => !prev)}
+          className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 rounded-xl"
+          aria-expanded={isOpen}
+        >
+          <span className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${iconSurface}`}>
+            <Bell size={16} />
+          </span>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={`text-sm font-semibold ${headingText}`}>Notifications</span>
+              <span aria-hidden="true" className={mutedText}>·</span>
+              {summaryParts.length > 0 ? (
+                <span
+                  className={`text-xs font-semibold tabular-nums ${
+                    totalActionableCount > 0
+                      ? isNight
+                        ? 'text-amber-300'
+                        : 'text-amber-700'
+                      : mutedText
+                  }`}
+                >
+                  {summaryParts.join(' · ')}
                 </span>
+              ) : (
+                <span className={`text-xs ${mutedText}`}>All caught up</span>
               )}
             </div>
-            <p className="text-xs text-slate-300 font-medium">
-              Real-time duty exchange requests, peer approvals, WS review & email dispatches
-            </p>
           </div>
-        </div>
+        </button>
 
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1.5 bg-indigo-900/60 px-3 py-1.5 rounded-xl border border-indigo-700/50 text-xs font-bold text-indigo-200">
-            <Mail size={14} className="text-amber-400" />
-            <span>Simulated Mail Server: Active</span>
-          </div>
-
-          <button className="text-slate-300 hover:text-white transition p-1">
-            {isOpen ? <ChevronUp size={20} /> : <ChevronDown size={20} />}
+        <div className="flex items-center gap-2 shrink-0">
+          {isWardApprover && (pendingCloudSwapsReady.length > 0 || pendingCloudSwapsAwaitingPeer.length > 0) && onOpenApprovals && (
+            <button
+              type="button"
+              onClick={onOpenApprovals}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${primaryBtn}`}
+            >
+              Review Swaps ({pendingCloudSwapsReady.length + pendingCloudSwapsAwaitingPeer.length})
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setIsOpen(prev => !prev)}
+            className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${secondaryBtn}`}
+            aria-expanded={isOpen}
+          >
+            <span>{isOpen ? 'Hide' : 'Details'}</span>
+            {isOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
           </button>
         </div>
       </div>
 
+      {/* Expanded Concise Panel */}
       {isOpen && (
-        <div className="p-6 space-y-6">
-          {/* Sub Navigation Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
-            <div className="flex gap-2">
+        <div className={`border-t px-4 py-4 space-y-4 ${subtleDivider}`}>
+          {/* Segmented Filter Controls */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className={`inline-flex items-center gap-1 p-1 rounded-xl border ${segmentWrap}`}>
               <button
+                type="button"
                 onClick={() => setActiveTab('pending_action')}
-                className={`px-4 py-2 rounded-2xl text-xs font-black uppercase transition-all flex items-center gap-2 ${
-                  activeTab === 'pending_action'
-                    ? 'bg-indigo-600 text-white shadow-md'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer tabular-nums ${
+                  activeTab === 'pending_action' ? segmentActive : segmentInactive
                 }`}
               >
-                <HeartHandshake size={16} />
-                Pending My Review ({totalPendingActions})
+                Needs Action ({totalPendingSwaps})
               </button>
-
               <button
-                onClick={() => setActiveTab('email_inbox')}
-                className={`px-4 py-2 rounded-2xl text-xs font-black uppercase transition-all flex items-center gap-2 ${
-                  activeTab === 'email_inbox'
-                    ? 'bg-indigo-600 text-white shadow-md'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                type="button"
+                onClick={() => setActiveTab('activity')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer tabular-nums ${
+                  activeTab === 'activity' ? segmentActive : segmentInactive
                 }`}
               >
-                <Mail size={16} />
-                Email Inbox ({myNotifications.length})
+                Updates ({myNotifications.length})
               </button>
-
               <button
-                onClick={() => setActiveTab('all_requests')}
-                className={`px-4 py-2 rounded-2xl text-xs font-black uppercase transition-all flex items-center gap-2 ${
-                  activeTab === 'all_requests'
-                    ? 'bg-indigo-600 text-white shadow-md'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                type="button"
+                onClick={() => setActiveTab('history')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer tabular-nums ${
+                  activeTab === 'history' ? segmentActive : segmentInactive
                 }`}
               >
-                <Clock size={16} />
-                All Duty Exchange Records ({exchangeRequests.length})
+                Swap Log ({exchangeRequests.length + cloudSwapInbox.length})
               </button>
             </div>
 
-            {myNotifications.length > 0 && activeTab === 'email_inbox' && (
+            {activeTab === 'activity' && myNotifications.length > 0 && (
               <button
+                type="button"
                 onClick={onClearNotifications}
-                className="text-[11px] font-bold text-slate-400 hover:text-slate-600 transition uppercase"
+                className={`text-xs font-semibold hover:underline cursor-pointer ${mutedText}`}
               >
-                Clear Email Log
+                Clear updates
               </button>
             )}
           </div>
 
-          {/* TAB 1: PENDING MY REVIEW */}
+          {/* TAB 1: NEEDS ACTION */}
           {activeTab === 'pending_action' && (
-            <div className="space-y-6">
-              {totalPendingActions === 0 ? (
-                <div className="p-8 text-center text-slate-400 text-xs bg-slate-50 rounded-2xl border border-dashed border-slate-200 space-y-1">
-                  <CheckCircle2 size={28} className="mx-auto text-emerald-500 mb-2" />
-                  <div className="font-bold text-slate-700">No pending exchange requests requiring your approval right now.</div>
-                  <p className="text-slate-400">When colleagues send you a duty swap or the WS needs to review an application, it will appear here.</p>
+            <div className={`divide-y ${subtleDivider}`}>
+              {totalPendingSwaps === 0 ? (
+                <div className="py-6 text-center space-y-1">
+                  <CheckCircle2 size={20} className="mx-auto text-emerald-600" />
+                  <p className={`text-sm font-medium ${headingText}`}>Nothing needs your approval right now</p>
+                  <p className={`text-xs ${mutedText}`}>
+                    Shift swaps accepted by both colleagues will appear here for quick review.
+                  </p>
                 </div>
               ) : (
                 <>
-                  {/* Section A: Pending Peer Acceptance (Staff B) */}
-                  {pendingPeerRequestsForMe.length > 0 && (
-                    <div className="space-y-4">
-                      <div className="flex items-center gap-2 text-xs font-black text-amber-800 uppercase tracking-wider bg-amber-50 p-3 rounded-2xl border border-amber-200">
-                        <UserCheck size={18} className="text-amber-600" />
-                        <span>1. Incoming Peer Duty Exchange Requests (Awaiting Your Acceptance)</span>
+                  {/* Cloud Swap Approvals Ready for Admin */}
+                  {pendingCloudSwapsReady.map(swap => (
+                    <div key={swap.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
+                      <div className="space-y-0.5 min-w-0">
+                        <div className={`text-sm font-semibold flex flex-wrap items-center gap-1.5 ${headingText}`}>
+                          <span>{swap.ownerName}</span>
+                          <ArrowRightLeft size={13} className={mutedText} />
+                          <span>{swap.targetStaffName}</span>
+                          <span aria-hidden="true" className={mutedText}>·</span>
+                          <span className="font-mono text-xs tabular-nums">
+                            {formatFriendlyDate(swap.dutyDate)}
+                            {swap.targetDate && swap.targetDate !== swap.dutyDate
+                              ? ` / ${formatFriendlyDate(swap.targetDate)}`
+                              : ''}
+                          </span>
+                        </div>
+                        <div className={`text-xs ${isNight ? 'text-emerald-300' : 'text-emerald-700'} font-medium`}>
+                          Both colleagues accepted · Ready for Admin approval
+                          {swap.myShift || swap.targetShift
+                            ? ` · Shift ${swap.myShift || '—'} ⇄ ${swap.targetShift || '—'}`
+                            : ''}
+                        </div>
                       </div>
+                      {onOpenApprovals && (
+                        <button
+                          type="button"
+                          onClick={onOpenApprovals}
+                          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${primaryBtn}`}
+                        >
+                          Approve in Duty Requests
+                        </button>
+                      )}
+                    </div>
+                  ))}
 
-                      <div className="grid grid-cols-1 gap-4">
-                        {pendingPeerRequestsForMe.map(req => (
-                          <div key={req.id} className="p-5 bg-amber-50/40 border border-amber-200/80 rounded-3xl space-y-4 shadow-sm hover:shadow-md transition">
-                            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 border-b border-amber-200/60 pb-3">
-                              <div className="flex items-center gap-2">
-                                <span className="px-2.5 py-1 bg-amber-600 text-white text-[10px] font-black uppercase rounded-lg">
-                                  Action Required
-                                </span>
-                                <span className="font-extrabold text-xs text-slate-900">
-                                  Request from: {req.requestorStaffName} ({req.requestorStaffEmail})
-                                </span>
-                              </div>
-                              <span className="text-[10px] font-mono text-slate-400">{req.createdAt}</span>
-                            </div>
+                  {/* Cloud Swaps Still Awaiting 2nd Party */}
+                  {pendingCloudSwapsAwaitingPeer.map(swap => (
+                    <div key={swap.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
+                      <div className="space-y-0.5 min-w-0">
+                        <div className={`text-sm font-semibold flex flex-wrap items-center gap-1.5 ${headingText}`}>
+                          <span>{swap.ownerName}</span>
+                          <ArrowRightLeft size={13} className={mutedText} />
+                          <span>{swap.targetStaffName}</span>
+                          <span aria-hidden="true" className={mutedText}>·</span>
+                          <span className="font-mono text-xs tabular-nums">{formatFriendlyDate(swap.dutyDate)}</span>
+                        </div>
+                        <div className={`text-xs ${isNight ? 'text-amber-300' : 'text-amber-700'} font-medium`}>
+                          Waiting for {swap.targetStaffName} to accept before Admin approval
+                        </div>
+                      </div>
+                      {onOpenApprovals && (
+                        <button
+                          type="button"
+                          onClick={onOpenApprovals}
+                          className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${secondaryBtn}`}
+                        >
+                          View
+                        </button>
+                      )}
+                    </div>
+                  ))}
 
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-                              <div className="p-3 bg-white rounded-2xl border border-amber-200/80 space-y-1">
-                                <span className="text-[10px] font-black uppercase text-amber-700 block">Duty Exchange Details</span>
-                                <div className="font-bold text-slate-800">Date: {req.requestorDate}</div>
-                                <div className="text-slate-600">Requestor Shift: <strong className="text-amber-800 font-mono">[{req.requestorShift}]</strong></div>
-                                <div className="text-slate-600">Exchange Type: <strong className="text-indigo-700">{req.type === 'swap' ? '2-Way Shift Swap' : '1-Way Duty Coverage'}</strong></div>
-                              </div>
-
-                              <div className="p-3 bg-white rounded-2xl border border-amber-200/80 space-y-1">
-                                <span className="text-[10px] font-black uppercase text-amber-700 block">Request Notes & Reason</span>
-                                <div className="text-slate-700 italic">"{req.reason || 'No specific note provided.'}"</div>
-                              </div>
-                            </div>
-
-                            {/* Response Note & Action Buttons */}
-                            <div className="space-y-3 pt-2">
-                              <input
-                                type="text"
-                                placeholder="Optional response note to colleague (e.g., Happy to cover!)..."
-                                value={responseNotes[req.id] || ''}
-                                onChange={(e) => handleNoteChange(req.id, e.target.value)}
-                                className="w-full p-3 bg-white border border-amber-200 rounded-2xl text-xs font-medium text-slate-800 outline-none focus:ring-2 focus:ring-amber-500"
-                              />
-
-                              <div className="flex gap-3">
-                                <button
-                                  onClick={() => onPeerRespond(req.id, true, responseNotes[req.id])}
-                                  className="flex-1 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl font-black text-xs uppercase tracking-wider transition shadow-md flex items-center justify-center gap-2"
-                                >
-                                  <Check size={16} />
-                                  Accept Request & Send to WS
-                                </button>
-
-                                <button
-                                  onClick={() => onPeerRespond(req.id, false, responseNotes[req.id])}
-                                  className="flex-1 py-3 bg-rose-600 hover:bg-rose-700 text-white rounded-2xl font-black text-xs uppercase tracking-wider transition shadow-md flex items-center justify-center gap-2"
-                                >
-                                  <X size={16} />
-                                  Refuse Request
-                                </button>
-                              </div>
-                            </div>
-                          </div>
-                        ))}
+                  {/* Local Peer Requests Awaiting My Acceptance */}
+                  {pendingPeerRequestsForMe.map(req => (
+                    <div key={req.id} className="py-3.5 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className={`text-sm font-semibold ${headingText}`}>
+                          {req.requestorStaffName} requested a shift swap ·{' '}
+                          <span className="font-mono text-xs tabular-nums">
+                            {formatFriendlyDate(req.requestorDate)} ({req.requestorShift})
+                          </span>
+                        </div>
+                        <span className={`text-xs tabular-nums ${mutedText}`}>{req.createdAt}</span>
+                      </div>
+                      {req.reason && <p className={`text-xs ${mutedText}`}>Note: {req.reason}</p>}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          placeholder="Optional note…"
+                          value={responseNotes[req.id] || ''}
+                          onChange={e => handleNoteChange(req.id, e.target.value)}
+                          className={`flex-1 min-w-[180px] px-3 py-1.5 rounded-lg border text-xs outline-none ${inputClass}`}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => onPeerRespond(req.id, true, responseNotes[req.id])}
+                          className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                        >
+                          <Check size={14} /> Accept
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onPeerRespond(req.id, false, responseNotes[req.id])}
+                          className={`px-3 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer ${secondaryBtn}`}
+                        >
+                          <X size={14} /> Decline
+                        </button>
                       </div>
                     </div>
-                  )}
+                  ))}
 
-                  {/* Section B: Pending HN / Authorised Review */}
-                  {pendingWsRequestsForMe.length > 0 && (
-                    <div className="space-y-4">
-                      <div className="flex items-center gap-2 text-xs font-black text-indigo-900 uppercase tracking-wider bg-indigo-50 p-3 rounded-2xl border border-indigo-200">
-                        <ShieldCheck size={18} className="text-indigo-600" />
-                        <span>2. {currentUser.role === 'ward_supervisor' ? 'Head Nurse (HN)' : 'Authorised Duty'} Approval Center (Peer Agreed • Final Review Required)</span>
+                  {/* Local WS Requests Ready for Final Approval */}
+                  {pendingWsRequestsForMe.map(req => (
+                    <div key={req.id} className="py-3.5 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className={`text-sm font-semibold ${headingText}`}>
+                          {req.requestorStaffName} ⇄ {req.targetStaffName} ·{' '}
+                          <span className="font-mono text-xs tabular-nums">
+                            {formatFriendlyDate(req.requestorDate)} ({req.requestorShift})
+                          </span>
+                        </div>
+                        <span className={`text-xs font-medium ${isNight ? 'text-emerald-300' : 'text-emerald-700'}`}>
+                          Both colleagues accepted
+                        </span>
                       </div>
-
-                      <div className="grid grid-cols-1 gap-4">
-                        {pendingWsRequestsForMe.map(req => (
-                          <div key={req.id} className="p-5 bg-indigo-50/40 border border-indigo-200/80 rounded-3xl space-y-4 shadow-sm hover:shadow-md transition">
-                            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 border-b border-indigo-200/60 pb-3">
-                              <div className="flex items-center gap-2">
-                                <span className="px-2.5 py-1 bg-indigo-600 text-white text-[10px] font-black uppercase rounded-lg flex items-center gap-1">
-                                  <ShieldCheck size={12} /> {currentUser.role === 'ward_supervisor' ? 'Head Nurse Decision Required' : 'Authorised Staff Approval Required'}
-                                </span>
-                                <span className="font-extrabold text-xs text-slate-900">
-                                  {req.requestorStaffName} ↔ {req.targetStaffName}
-                                </span>
-                              </div>
-                              <span className="text-[10px] font-mono text-slate-400">{req.createdAt}</span>
-                            </div>
-
-                            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-                              <div className="p-3 bg-white rounded-2xl border border-indigo-200 space-y-1">
-                                <span className="text-[10px] font-black uppercase text-indigo-600 block">Requestor (Staff A)</span>
-                                <div className="font-bold text-slate-800">{req.requestorStaffName}</div>
-                                <div className="text-[11px] text-slate-500 font-mono">{req.requestorStaffEmail}</div>
-                                <div className="text-xs text-indigo-900 font-bold mt-1">Shift: [{req.requestorShift}] on {req.requestorDate}</div>
-                              </div>
-
-                              <div className="p-3 bg-white rounded-2xl border border-indigo-200 space-y-1">
-                                <span className="text-[10px] font-black uppercase text-indigo-600 block">Target Peer (Staff B)</span>
-                                <div className="font-bold text-slate-800">{req.targetStaffName}</div>
-                                <div className="text-[11px] text-slate-500 font-mono">{req.targetStaffEmail}</div>
-                                <div className="text-xs text-emerald-700 font-bold mt-1">Status: Agreed & Peer Accepted!</div>
-                              </div>
-
-                              <div className="p-3 bg-emerald-50 rounded-2xl border border-emerald-200 space-y-1">
-                                <span className="text-[10px] font-black uppercase text-emerald-700 block">AI Rule & Safety Check</span>
-                                <div className="text-[11px] text-emerald-900 font-semibold flex items-center gap-1">
-                                  <CheckCircle2 size={12} className="text-emerald-600 shrink-0" />
-                                  <span>Shift Swap Complies with Ward Rules (Rest & Hours Limits Safe)</span>
-                                </div>
-                              </div>
-                            </div>
-
-                            {/* Response Note & Action Buttons */}
-                            <div className="space-y-3 pt-2">
-                              <input
-                                type="text"
-                                placeholder="Optional Head Nurse decision note (e.g., Approved by Head Nurse)..."
-                                value={responseNotes[req.id] || ''}
-                                onChange={(e) => handleNoteChange(req.id, e.target.value)}
-                                className="w-full p-3 bg-white border border-indigo-200 rounded-2xl text-xs font-medium text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500"
-                              />
-
-                              <div className="flex gap-3">
-                                <button
-                                  onClick={() => onWsRespond(req.id, true, responseNotes[req.id])}
-                                  className="flex-1 py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl font-black text-xs uppercase tracking-wider transition shadow-md flex items-center justify-center gap-2"
-                                >
-                                  <ShieldCheck size={16} />
-                                  Approve & Automatically Update Duty Rota
-                                </button>
-
-                                <button
-                                  onClick={() => onWsRespond(req.id, false, responseNotes[req.id])}
-                                  className="flex-1 py-3 bg-rose-600 hover:bg-rose-700 text-white rounded-2xl font-black text-xs uppercase tracking-wider transition shadow-md flex items-center justify-center gap-2"
-                                >
-                                  <X size={16} />
-                                  Refuse Request
-                                </button>
-                              </div>
-                            </div>
-                          </div>
-                        ))}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          placeholder="Optional decision note…"
+                          value={responseNotes[req.id] || ''}
+                          onChange={e => handleNoteChange(req.id, e.target.value)}
+                          className={`flex-1 min-w-[180px] px-3 py-1.5 rounded-lg border text-xs outline-none ${inputClass}`}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => onWsRespond(req.id, true, responseNotes[req.id])}
+                          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer ${primaryBtn}`}
+                        >
+                          <Check size={14} /> Approve
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onWsRespond(req.id, false, responseNotes[req.id])}
+                          className={`px-3 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer ${secondaryBtn}`}
+                        >
+                          <X size={14} /> Decline
+                        </button>
                       </div>
                     </div>
-                  )}
-
+                  ))}
                 </>
               )}
             </div>
           )}
 
-          {/* TAB 2: EMAIL INBOX SIMULATION */}
-          {activeTab === 'email_inbox' && (
-            <div className="space-y-4">
-              <div className="p-4 bg-slate-900 text-white rounded-2xl border border-slate-800 space-y-1">
-                <div className="flex items-center gap-2 text-xs font-black uppercase text-amber-400">
-                  <Mail size={16} />
-                  Simulated Hospital Email Inbox ({userEmail || 'All System Emails'})
-                </div>
-                <p className="text-xs text-slate-300">
-                  Real-time email dispatch notifications automatically sent when exchange applications are created, peer-reviewed, or WS approved.
-                </p>
-              </div>
-
+          {/* TAB 2: UPDATES */}
+          {activeTab === 'activity' && (
+            <div className={`divide-y max-h-72 overflow-y-auto ${subtleDivider}`}>
               {myNotifications.length === 0 ? (
-                <div className="p-8 text-center text-slate-400 text-xs bg-slate-50 rounded-2xl border border-dashed border-slate-200">
-                  No email notifications in inbox yet.
-                </div>
+                <p className={`py-6 text-center text-xs ${mutedText}`}>No recent updates.</p>
               ) : (
-                <div className="space-y-3 max-h-96 overflow-y-auto pr-1">
-                  {myNotifications.map(notif => (
-                    <div 
-                      key={notif.id}
-                      onClick={() => onMarkNotificationRead(notif.id)}
-                      className={`p-4 rounded-2xl border transition-all cursor-pointer ${
-                        notif.isRead 
-                          ? 'bg-slate-50 border-slate-200 opacity-80' 
-                          : 'bg-indigo-50/70 border-indigo-200 shadow-sm'
-                      }`}
-                    >
-                      <div className="flex justify-between items-start gap-2 mb-1">
-                        <div className="flex items-center gap-2">
-                          <Mail size={14} className={notif.isRead ? 'text-slate-400' : 'text-indigo-600'} />
-                          <span className="font-extrabold text-xs text-slate-900">{notif.title}</span>
-                          {!notif.isRead && (
-                            <span className="px-1.5 py-0.5 bg-indigo-600 text-white rounded text-[9px] font-black uppercase">
-                              New
-                            </span>
-                          )}
-                        </div>
-                        <span className="text-[10px] font-mono text-slate-400">{notif.createdAt}</span>
+                myNotifications.map(notif => (
+                  <button
+                    key={notif.id}
+                    type="button"
+                    onClick={() => onMarkNotificationRead(notif.id)}
+                    className="w-full py-3 text-left flex flex-wrap items-start justify-between gap-2 cursor-pointer"
+                  >
+                    <div className="space-y-0.5 min-w-0 flex-1">
+                      <div className={`text-xs font-semibold ${notif.isRead ? mutedText : headingText}`}>
+                        {cleanNotificationText(notif.title)}
+                        {!notif.isRead && (
+                          <span className={`ml-2 font-semibold ${isNight ? 'text-sky-300' : 'text-indigo-600'}`}>
+                            · New
+                          </span>
+                        )}
                       </div>
-
-                      <div className="text-[11px] font-mono text-indigo-900/70 mb-1">
-                        To: {notif.recipientEmail}
-                      </div>
-
-                      <p className="text-xs text-slate-700 leading-relaxed font-medium">
-                        {notif.message}
-                      </p>
+                      <p className={`text-xs ${mutedText}`}>{cleanNotificationText(notif.message)}</p>
                     </div>
-                  ))}
-                </div>
+                    <span className={`text-[11px] font-mono tabular-nums shrink-0 ${mutedText}`}>
+                      {notif.createdAt}
+                    </span>
+                  </button>
+                ))
               )}
             </div>
           )}
 
-          {/* TAB 3: ALL DUTY EXCHANGE RECORDS */}
-          {activeTab === 'all_requests' && (
-            <div className="space-y-4">
-              <div className="overflow-x-auto border border-slate-200 rounded-2xl">
+          {/* TAB 3: SWAP LOG */}
+          {activeTab === 'history' && (
+            <div className="overflow-x-auto">
+              {exchangeRequests.length === 0 && cloudSwapInbox.length === 0 ? (
+                <p className={`py-6 text-center text-xs ${mutedText}`}>No shift swaps recorded yet.</p>
+              ) : (
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 text-slate-500 font-black uppercase text-[10px] border-b border-slate-200">
-                    <tr>
-                      <th className="py-3 px-4">Request ID</th>
-                      <th className="py-3 px-4">Requestor (A)</th>
-                      <th className="py-3 px-4">Target Peer (B)</th>
-                      <th className="py-3 px-4">Date & Shift</th>
-                      <th className="py-3 px-4">Workflow Status</th>
-                      <th className="py-3 px-4">Timestamps & Notes</th>
+                  <thead>
+                    <tr className={`border-b ${subtleDivider} ${mutedText}`}>
+                      <th className="py-2 pr-4 font-semibold">Colleagues</th>
+                      <th className="py-2 pr-4 font-semibold">Date &amp; Shift</th>
+                      <th className="py-2 text-right font-semibold">Status</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {exchangeRequests.length === 0 ? (
-                      <tr>
-                        <td colSpan={6} className="py-8 text-center text-slate-400 text-xs">
-                          No exchange requests recorded yet.
-                        </td>
-                      </tr>
-                    ) : (
-                      exchangeRequests.map(req => (
-                        <tr key={req.id} className="hover:bg-slate-50">
-                          <td className="py-3 px-4 font-mono font-bold text-slate-800">{req.id}</td>
-                          <td className="py-3 px-4 font-bold text-slate-800">{req.requestorStaffName}</td>
-                          <td className="py-3 px-4 font-bold text-slate-800">{req.targetStaffName}</td>
-                          <td className="py-3 px-4 font-mono">
-                            <div>{req.requestorDate}</div>
-                            <div className="text-[10px] text-indigo-600">Shift: [{req.requestorShift}]</div>
+                  <tbody className={`divide-y ${subtleDivider}`}>
+                    {cloudSwapInbox.map(swap => {
+                      const statusLabel =
+                        swap.adminStatus === 'Approved'
+                          ? 'Approved'
+                          : swap.peerStatus === 'declined'
+                          ? 'Declined by colleague'
+                          : swap.adminStatus === 'Declined'
+                          ? 'Declined by admin'
+                          : swap.peerStatus === 'accepted'
+                          ? 'Ready for admin'
+                          : 'Awaiting colleague';
+                      const statusTone =
+                        swap.adminStatus === 'Approved'
+                          ? isNight
+                            ? 'text-emerald-300'
+                            : 'text-emerald-700'
+                          : swap.adminStatus === 'Declined' || swap.peerStatus === 'declined'
+                          ? isNight
+                            ? 'text-rose-300'
+                            : 'text-rose-700'
+                          : swap.peerStatus === 'accepted'
+                          ? isNight
+                            ? 'text-sky-300'
+                            : 'text-indigo-700'
+                          : isNight
+                          ? 'text-amber-300'
+                          : 'text-amber-700';
+
+                      return (
+                        <tr key={swap.id}>
+                          <td className={`py-2.5 pr-4 font-medium ${headingText}`}>
+                            {swap.ownerName} ⇄ {swap.targetStaffName}
                           </td>
-                          <td className="py-3 px-4">
-                            <span className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase inline-block ${
-                              req.status === 'approved' ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' :
-                              req.status === 'pending_peer' ? 'bg-amber-100 text-amber-900 border border-amber-300' :
-                              req.status === 'pending_ws' ? 'bg-indigo-100 text-indigo-900 border border-indigo-300' :
-                              'bg-rose-100 text-rose-800 border border-rose-300'
-                            }`}>
-                              {req.status === 'approved' ? ' Approved & Updated' :
-                               req.status === 'pending_peer' ? '⏳ Pending Peer Review' :
-                               req.status === 'pending_ws' ? '🛡️ Pending WS Review' :
-                               req.status === 'refused_by_peer' ? '❌ Refused by Peer' :
-                               '❌ Refused by WS'}
-                            </span>
+                          <td className={`py-2.5 pr-4 font-mono tabular-nums ${mutedText}`}>
+                            {formatFriendlyDate(swap.dutyDate)}
+                            {swap.myShift || swap.targetShift
+                              ? ` · ${swap.myShift || '—'} ⇄ ${swap.targetShift || '—'}`
+                              : ''}
                           </td>
-                          <td className="py-3 px-4 text-[10px] text-slate-500 space-y-0.5">
-                            <div>Created: {req.createdAt}</div>
-                            {req.peerActionAt && <div>Peer Note: {req.peerNote || 'Agreed'}</div>}
-                            {req.wsActionAt && <div>WS Note: {req.wsNote || 'Reviewed'}</div>}
+                          <td className={`py-2.5 text-right font-semibold whitespace-nowrap ${statusTone}`}>
+                            {statusLabel}
                           </td>
                         </tr>
-                      ))
-                    )}
+                      );
+                    })}
+                    {exchangeRequests.map(req => {
+                      const statusLabel =
+                        req.status === 'approved'
+                          ? 'Approved'
+                          : req.status === 'pending_peer'
+                          ? 'Awaiting colleague'
+                          : req.status === 'pending_ws'
+                          ? 'Ready for admin'
+                          : req.status === 'refused_by_peer'
+                          ? 'Declined by colleague'
+                          : 'Declined by admin';
+                      return (
+                        <tr key={req.id}>
+                          <td className={`py-2.5 pr-4 font-medium ${headingText}`}>
+                            {req.requestorStaffName} ⇄ {req.targetStaffName}
+                          </td>
+                          <td className={`py-2.5 pr-4 font-mono tabular-nums ${mutedText}`}>
+                            {formatFriendlyDate(req.requestorDate)} · {req.requestorShift}
+                          </td>
+                          <td className={`py-2.5 text-right font-semibold whitespace-nowrap ${mutedText}`}>
+                            {statusLabel}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
-              </div>
+              )}
             </div>
           )}
         </div>
       )}
-    </div>
+    </section>
   );
 };
