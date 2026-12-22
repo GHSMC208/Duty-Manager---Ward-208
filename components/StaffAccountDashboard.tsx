@@ -223,6 +223,7 @@ const SHORT_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 function extractDutyCodeFromRequest(reqText: string): DutyRequestCode | null {
   const s = (reqText || '').trim();
   if (!s) return null;
+  if (/duty\s+exchange|shift\s+swap|\bswap\b/i.test(s)) return null;
   if (/\((R?W)\)|\bOff\b/i.test(s) || /^R?W$/i.test(s)) return 'W';
   if (/\((R?1)\)|\bMorning\b/i.test(s) || /^R?1$/i.test(s)) return '1';
   if (/\((R?2)\)|\bEvening\b/i.test(s) || /^R?2$/i.test(s)) return '2';
@@ -843,7 +844,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
         setRequestNote('');
         setRequestFeedback({
           type: 'success',
-          text: `Submitted ${payload.length} duty request${payload.length > 1 ? 's' : ''} for ${requestTargetPeriod.month} ${requestTargetPeriod.year} to the Ward Supervisor for review.`
+          text: `Entered ${payload.length} duty request${payload.length > 1 ? 's' : ''} for ${requestTargetPeriod.month} ${requestTargetPeriod.year} — automatically entered into the next month Rota Grid (no admin approval needed).`
         });
         await loadData();
       } catch (err: any) {
@@ -2048,10 +2049,10 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
                     {isPopupCalendarMode
-                      ? `Click any date in ${requestTargetPeriod.month} ${requestTargetPeriod.year} (next unreleased month) to choose a duty code (W, 1, 2, 3, L, Clear).`
+                      ? `Click any date in ${requestTargetPeriod.month} ${requestTargetPeriod.year} (next unreleased month) to choose a duty code (W, 1, 2, 3, L, Clear). Requests are entered automatically into the Rota Grid (no admin approval needed).`
                       : `Only Duty Exchange / Shift Swap requests are allowed for ${requestTargetPeriod.month} ${requestTargetPeriod.year} (${
                           isNextReleasedMode ? 'released next month' : 'current ongoing month'
-                        }). Select the date(s) to swap and add colleague details below.`}
+                        }). Click a date to select a staff member and exchange date.`}
                   </p>
                   {isPopupCalendarMode && nextUnreleasedKey !== nextKey && (
                     <p className="text-[11px] font-bold text-amber-700 mt-1">
@@ -2247,14 +2248,17 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                                     className={`text-[8px] font-black uppercase px-1.5 py-0.5 rounded truncate ${
                                       !isPopupCalendarMode && isSelected
                                         ? 'bg-indigo-800 text-amber-200'
-                                        : existingRequest.status === 'Approved'
+                                        : (isPopupCalendarMode && existingCode && existingRequest.status !== 'Declined') ||
+                                          existingRequest.status === 'Approved'
                                         ? 'bg-emerald-100 text-emerald-800'
                                         : existingRequest.status === 'Declined'
                                         ? 'bg-rose-100 text-rose-700'
                                         : 'bg-amber-100 text-amber-800'
                                     }`}
                                   >
-                                    {existingRequest.status}
+                                    {isPopupCalendarMode && existingCode && existingRequest.status !== 'Declined'
+                                      ? 'In Rota'
+                                      : existingRequest.status}
                                   </span>
                                 ) : null}
                               </div>
@@ -2489,7 +2493,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                 <div>
                   <h4 className="text-sm font-black text-slate-800">My Submitted Duty Requests</h4>
                   <p className="text-xs text-slate-500">
-                    Tracked directly with your Ward Supervisor (Pending, Approved, or Declined)
+                    Next-month unreleased duty codes (W, 1, 2, 3, L) enter the Rota Grid automatically; Duty Exchange / Shift Swap requests require supervisor approval.
                   </p>
                 </div>
                 <span className="px-3 py-1 bg-indigo-50 text-indigo-700 border border-indigo-100 rounded-xl text-xs font-black tabular-nums">
@@ -2512,27 +2516,38 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {requests.map(req => (
-                        <tr key={req.id} className="hover:bg-slate-50">
-                          <td className="py-3 px-4 font-bold text-slate-800 font-mono whitespace-nowrap">
-                            {req.duty_date}
-                          </td>
-                          <td className="py-3 px-4 text-slate-700 font-medium break-words">{req.request}</td>
-                          <td className="py-3 px-4 text-right whitespace-nowrap">
-                            <span
-                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black uppercase border ${
-                                req.status === 'Approved'
-                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                  : req.status === 'Declined'
-                                  ? 'bg-rose-50 text-rose-700 border-rose-200'
-                                  : 'bg-amber-50 text-amber-800 border-amber-200'
-                              }`}
-                            >
-                              {req.status}
-                            </span>
-                          </td>
-                        </tr>
-                      ))}
+                      {requests.map(req => {
+                        const reqMonthKey = typeof req.duty_date === 'string' ? req.duty_date.slice(0, 7) : '';
+                        const isAutoEnteredNextMonth = Boolean(
+                          req.status !== 'Declined' &&
+                            reqMonthKey &&
+                            reqMonthKey > currKey &&
+                            !rostersByMonth[reqMonthKey] &&
+                            extractDutyCodeFromRequest(req.request)
+                        );
+                        const displayStatus = isAutoEnteredNextMonth ? 'Auto-Entered' : req.status;
+                        return (
+                          <tr key={req.id} className="hover:bg-slate-50">
+                            <td className="py-3 px-4 font-bold text-slate-800 font-mono whitespace-nowrap">
+                              {req.duty_date}
+                            </td>
+                            <td className="py-3 px-4 text-slate-700 font-medium break-words">{req.request}</td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap">
+                              <span
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black uppercase border ${
+                                  isAutoEnteredNextMonth || req.status === 'Approved'
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : req.status === 'Declined'
+                                    ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                    : 'bg-amber-50 text-amber-800 border-amber-200'
+                                }`}
+                              >
+                                {displayStatus}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

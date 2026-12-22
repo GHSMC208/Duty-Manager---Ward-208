@@ -885,6 +885,140 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
     };
   };
 
+  // Automatically enter next-month unreleased staff duty requests directly into the Rota Schedule grid (no admin approval needed)
+  const autoSyncRequestsInFlightRef = useRef(false);
+  const autoAppliedReqIdsRef = useRef<Set<string>>(new Set());
+  const latestStaffRef = useRef(staff);
+  const latestUsersRef = useRef(users);
+  const latestWardIdRef = useRef(ward.id);
+  latestStaffRef.current = staff;
+  latestUsersRef.current = users;
+  latestWardIdRef.current = ward.id;
+
+  useEffect(() => {
+    if (!hasFullWardAuthority) return;
+    let active = true;
+
+    const syncUnreleasedDutyRequestsToGrid = async () => {
+      if (!active || autoSyncRequestsInFlightRef.current) return;
+      if (latestStaffRef.current.length === 0) return;
+      autoSyncRequestsInFlightRef.current = true;
+      try {
+        const client = requireDb();
+        const [pendingReqs, memberRows, rosterRows] = await Promise.all([
+          run(
+            client
+              .from('w208_requests')
+              .select('id,owner,duty_date,request,status,created_at')
+              .eq('status', 'Pending')
+              .order('created_at', { ascending: true })
+          ),
+          run(client.from('w208_members').select('id,name')),
+          run(client.from('w208_rosters').select('month,rows'))
+        ]);
+        if (!active || !Array.isArray(pendingReqs) || pendingReqs.length === 0) return;
+
+        const publishedSet = new Set<string>();
+        if (Array.isArray(rosterRows)) {
+          for (const r of rosterRows) {
+            if (typeof r?.month === 'string' && /^\d{4}-\d{2}$/.test(r.month) && Array.isArray(r.rows) && r.rows.length > 0) {
+              publishedSet.add(r.month);
+            }
+          }
+        }
+
+        const memberNameById = new Map<string, string>();
+        if (Array.isArray(memberRows)) {
+          for (const m of memberRows) {
+            if (m?.id && m?.name) memberNameById.set(m.id, m.name);
+          }
+        }
+
+        const now = new Date();
+        const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+        const batchUpdates: Assignment[] = [];
+        const appliedRequestIds: string[] = [];
+
+        for (const req of pendingReqs) {
+          if (!req?.id || autoAppliedReqIdsRef.current.has(req.id)) continue;
+          const dateStr = typeof req.duty_date === 'string' ? req.duty_date.trim() : '';
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) continue;
+          const monthKey = dateStr.slice(0, 7);
+          // Only auto-enter future UNRELEASED months (never ongoing or already-released months)
+          if (monthKey <= currentMonthKey || publishedSet.has(monthKey)) continue;
+
+          const parsedShift = parseRequestedDutyShift(req.request || '');
+          if (!parsedShift) continue;
+
+          const ownerName = memberNameById.get(req.owner) || '';
+          const matchedUser = latestUsersRef.current.find(
+            u => u.id === req.owner || (ownerName && u.name.trim().toLowerCase() === ownerName.trim().toLowerCase())
+          );
+          const matchedStaff = findStaffMemberForRequest(
+            latestStaffRef.current,
+            ownerName || matchedUser?.name,
+            matchedUser?.email
+          );
+          if (!matchedStaff) continue;
+
+          batchUpdates.push({
+            staffId: matchedStaff.id,
+            date: dateStr,
+            shift: parsedShift.shift,
+            wardId: latestWardIdRef.current
+          });
+          appliedRequestIds.push(req.id);
+          autoAppliedReqIdsRef.current.add(req.id);
+        }
+
+        if (!active || batchUpdates.length === 0) return;
+
+        // Enter all next-month unreleased duty requests directly into the Rota Schedule grid
+        setAssignments(prev => {
+          const map = new Map<string, Assignment>();
+          for (const a of prev) {
+            map.set(`${a.staffId}|${a.date}`, a);
+          }
+          for (const u of batchUpdates) {
+            map.set(`${u.staffId}|${u.date}`, u);
+          }
+          return Array.from(map.values());
+        });
+
+        if (isCurrentUserAdmin && appliedRequestIds.length > 0) {
+          await client
+            .from('w208_requests')
+            .update({ status: 'Approved' })
+            .in('id', appliedRequestIds)
+            .eq('status', 'Pending');
+        }
+
+        setTimeout(() => {
+          void flushDraftSaveRef.current?.();
+        }, 180);
+      } catch {
+        // Ignore non-fatal cloud sync errors when offline/unconfigured
+      } finally {
+        autoSyncRequestsInFlightRef.current = false;
+      }
+    };
+
+    void syncUnreleasedDutyRequestsToGrid();
+    const onFocus = () => {
+      void syncUnreleasedDutyRequestsToGrid();
+    };
+    window.addEventListener('focus', onFocus);
+    const intervalId = window.setInterval(() => {
+      void syncUnreleasedDutyRequestsToGrid();
+    }, 15000);
+
+    return () => {
+      active = false;
+      window.removeEventListener('focus', onFocus);
+      window.clearInterval(intervalId);
+    };
+  }, [hasFullWardAuthority, isCurrentUserAdmin, activeTab, config.month, config.year, staff.length]);
+
   const handleNavigateToRotaMonth = (year: number, monthName: string) => {
     if (MONTHS.includes(monthName)) {
       handleUpdateConfig(prev => ({

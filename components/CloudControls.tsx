@@ -71,6 +71,7 @@ export function findStaffMemberForRequest(
 export function parseRequestedDutyShift(reqText: string): { shift: ShiftType; displayCode: string } | null {
   const mainPart = (reqText || '').split(/\s+[—–-]\s+/)[0].trim();
   if (!mainPart) return null;
+  if (/duty\s+exchange|shift\s+swap|\bswap\b/i.test(mainPart)) return null;
 
   if (/\((R?W)\)/i.test(mainPart) || /^R?W$/i.test(mainPart) || /\b(requested\s+)?off\b/i.test(mainPart)) {
     return { shift: ShiftType.RequestedOff, displayCode: 'W (Requested Off)' };
@@ -1291,12 +1292,55 @@ export function Requests({
 
   async function load() {
     const client = requireDb();
-    set(await run(client.from('w208_requests').select('*').order('created_at', { ascending: false })));
+    const list = await run(client.from('w208_requests').select('*').order('created_at', { ascending: false }));
+    const rows = Array.isArray(list) ? list : [];
+
+    // Automatically enter pending next-month unreleased duty code requests into the Rota Grid (no admin approval needed)
+    if (members && onApplyApprovedRequest && rows.length > 0) {
+      const pendingAutoReqs = [...rows]
+        .filter(r => {
+          if (r.status !== 'Pending') return false;
+          const mKey = typeof r.duty_date === 'string' ? r.duty_date.slice(0, 7) : '';
+          if (!mKey || mKey <= currentMonthKey || publishedMonths[mKey]) return false;
+          return Boolean(parseRequestedDutyShift(r.request));
+        })
+        .reverse(); // chronological order so newest request for same date wins
+
+      const appliedIds: string[] = [];
+      for (const r of pendingAutoReqs) {
+        const member = members.find(m => m.id === r.owner);
+        const ownerEmail = memberEmails[r.owner] || member?.email || '';
+        const res = onApplyApprovedRequest({
+          ownerId: r.owner,
+          ownerName: member?.name,
+          ownerEmail,
+          dutyDate: r.duty_date,
+          requestText: r.request
+        });
+        if (res.applied) {
+          appliedIds.push(r.id);
+        }
+      }
+
+      if (appliedIds.length > 0) {
+        await client
+          .from('w208_requests')
+          .update({ status: 'Approved' })
+          .in('id', appliedIds)
+          .eq('status', 'Pending');
+        const refreshed = await run(client.from('w208_requests').select('*').order('created_at', { ascending: false }));
+        set(Array.isArray(refreshed) ? refreshed : rows);
+        return;
+      }
+    }
+
+    set(rows);
   }
 
   useEffect(() => {
     load().catch((e: any) => setStatus(e?.message || 'Unable to load requests.'));
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [members?.length, staff.length]);
 
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -1406,8 +1450,8 @@ export function Requests({
       )}
       {members ? (
         <p className="text-sm text-slate-600">
-          Approving a request for the next unreleased month automatically adds the requested duty to the Rota Schedule
-          (table grid).
+          Next-month unreleased duty requests (W, 1, 2, 3, L) are automatically entered into the Rota Schedule (table
+          grid) without requiring admin approval. Duty Exchange / Shift Swap requests require admin approval below.
         </p>
       ) : (
         <form
@@ -1439,20 +1483,22 @@ export function Requests({
           matchedStaff && r.duty_date
             ? assignments.find(a => a.staffId === matchedStaff.id && a.date === r.duty_date && a.shift !== ShiftType.None)
             : null;
+        const isAutoUnreleasedDutyRequest = Boolean(isNextUnreleased && parsedShift);
         const isSyncedInGrid = Boolean(
-          r.status === 'Approved' &&
+          (r.status === 'Approved' || isAutoUnreleasedDutyRequest) &&
             existingGridAssignment &&
             (!parsedShift || existingGridAssignment.shift === parsedShift.shift)
         );
         const canManualSync = Boolean(
           members &&
             onApplyApprovedRequest &&
-            r.status === 'Approved' &&
+            (r.status === 'Approved' || isAutoUnreleasedDutyRequest) &&
             isNextUnreleased &&
             matchedStaff &&
             parsedShift &&
             !isSyncedInGrid
         );
+        const needsAdminDecision = Boolean(members && r.status === 'Pending' && !isAutoUnreleasedDutyRequest);
 
         return (
           <div className="border-t pt-2 flex flex-wrap items-center gap-3 text-sm" key={r.id}>
@@ -1462,14 +1508,14 @@ export function Requests({
             <span className="flex-1 break-all">{r.request}</span>
             <span
               className={`font-semibold ${
-                r.status === 'Approved'
+                r.status === 'Approved' || (isAutoUnreleasedDutyRequest && r.status !== 'Declined')
                   ? 'text-emerald-700'
                   : r.status === 'Declined'
                   ? 'text-rose-700'
                   : 'text-amber-700'
               }`}
             >
-              {r.status}
+              {isAutoUnreleasedDutyRequest && r.status !== 'Declined' ? 'Auto-Entered' : r.status}
             </span>
             {isSyncedInGrid && (
               <span className="rounded-md bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-xs font-bold text-emerald-800">
@@ -1485,8 +1531,7 @@ export function Requests({
                 Add to Rota Grid
               </button>
             )}
-            {members &&
-              r.status === 'Pending' &&
+            {needsAdminDecision &&
               ['Approved', 'Declined'].map(s => (
                 <button
                   type="button"
