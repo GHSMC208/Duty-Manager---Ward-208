@@ -33,11 +33,14 @@ import { requireDb, run, logout } from '../lib/cloudClient';
 import {
   DUTY_SWAP_INBOX_KEY,
   LOCAL_PENDING_SWAPS_KEY,
+  filterOutPurgedRequests,
+  filterOutPurgedSwapLogs,
   formatSwapResponseText,
   isDutySwapRequestText,
   isSwapResponseRow,
   namesMatch,
   parseDutySwapRequest,
+  parseHistoryPurgeState,
   parseSwapResponseMarker,
   sanitizeUserSwapNote,
   type SharedSwapInboxItem,
@@ -374,10 +377,14 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
         // Ignore storage read errors
       }
 
+      const purgeState = parseHistoryPurgeState(allRows);
+      const visibleRequests = filterOutPurgedRequests(Array.isArray(requestList) ? requestList : [], purgeState);
+      const visibleSwaps = filterOutPurgedSwapLogs(loadedSwaps, purgeState);
+
       setRosters(normalizedRosters);
       setReleasedAnnualLeavePlan(latestPlan);
-      setRequests(Array.isArray(requestList) ? requestList : []);
-      setSharedSwaps(loadedSwaps);
+      setRequests(visibleRequests);
+      setSharedSwaps(visibleSwaps);
     } catch (e: any) {
       setError(e?.message || 'Unable to load published duty rota.');
     } finally {

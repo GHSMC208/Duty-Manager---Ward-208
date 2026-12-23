@@ -1,9 +1,64 @@
 import { ShiftType, type StaffMember } from '../types';
 
 export const DUTY_SWAP_INBOX_KEY = 'DUTY_SWAP_INBOX';
+export const HISTORY_PURGE_STATE_KEY = 'HISTORY_PURGE_STATE';
 export const LOCAL_PENDING_SWAPS_KEY = 'w208_pending_swaps_local_v1';
 
 export type PeerSwapStatus = 'pending' | 'accepted' | 'declined';
+
+export interface HistoryPurgeState {
+  deletedRequestIds: string[];
+  deletedSwapLogIds: string[];
+  lastUpdatedAt?: string;
+  lastResetSummary?: string;
+}
+
+export function emptyHistoryPurgeState(): HistoryPurgeState {
+  return { deletedRequestIds: [], deletedSwapLogIds: [] };
+}
+
+export function parseHistoryPurgeState(rosterRows: unknown): HistoryPurgeState {
+  if (!Array.isArray(rosterRows)) return emptyHistoryPurgeState();
+  const row = rosterRows.find(
+    (r: any) => r?.month === HISTORY_PURGE_STATE_KEY && Array.isArray(r?.rows) && r.rows.length > 0
+  ) as { rows?: unknown[] } | undefined;
+  const raw = row?.rows?.[0] as Partial<HistoryPurgeState> | undefined;
+  if (!raw || typeof raw !== 'object') return emptyHistoryPurgeState();
+  return {
+    deletedRequestIds: Array.isArray(raw.deletedRequestIds)
+      ? Array.from(new Set(raw.deletedRequestIds.filter((id): id is string => typeof id === 'string' && id.length > 0)))
+      : [],
+    deletedSwapLogIds: Array.isArray(raw.deletedSwapLogIds)
+      ? Array.from(new Set(raw.deletedSwapLogIds.filter((id): id is string => typeof id === 'string' && id.length > 0)))
+      : [],
+    lastUpdatedAt: typeof raw.lastUpdatedAt === 'string' ? raw.lastUpdatedAt : undefined,
+    lastResetSummary: typeof raw.lastResetSummary === 'string' ? raw.lastResetSummary : undefined
+  };
+}
+
+export function filterOutPurgedRequests<T extends { id?: string }>(
+  rows: T[],
+  purge: HistoryPurgeState
+): T[] {
+  if (!purge.deletedRequestIds.length) return rows;
+  const hidden = new Set(purge.deletedRequestIds);
+  return rows.filter(r => !r?.id || !hidden.has(r.id));
+}
+
+export function filterOutPurgedSwapLogs(
+  items: SharedSwapInboxItem[],
+  purge: HistoryPurgeState
+): SharedSwapInboxItem[] {
+  if (!purge.deletedRequestIds.length && !purge.deletedSwapLogIds.length) return items;
+  const hiddenReqs = new Set(purge.deletedRequestIds);
+  const hiddenLogs = new Set(purge.deletedSwapLogIds);
+  return items.filter(item => {
+    if (!item?.id) return false;
+    if (hiddenReqs.has(item.id)) return false;
+    if (hiddenLogs.has(item.id)) return false;
+    return true;
+  });
+}
 
 export interface ParsedDutySwap {
   targetStaffName: string;

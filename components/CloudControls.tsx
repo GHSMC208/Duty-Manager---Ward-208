@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { ArrowRightLeft, Check, CheckCircle2, RefreshCw, Search, X } from 'lucide-react';
+import { ArrowRightLeft, Check, CheckCircle2, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { MONTHS } from '../constants';
 import {
   ShiftType,
@@ -7,19 +7,32 @@ import {
   type Assignment,
   type RosterConfig,
   type AnnualLeavePlanData,
+  type AppNotification,
+  type DutyExchangeRequest,
   type ThemeType
 } from '../types';
 import { requireDb, run, logout, PASSWORD_RESET_REDIRECT_URL } from '../lib/cloudClient';
 import {
   DUTY_SWAP_INBOX_KEY,
+  HISTORY_PURGE_STATE_KEY,
+  LOCAL_PENDING_SWAPS_KEY,
   buildSharedSwapInboxItems,
+  emptyHistoryPurgeState,
+  filterOutPurgedRequests,
+  filterOutPurgedSwapLogs,
   isDutySwapRequestText,
   isSwapResponseRow,
+  namesMatch,
   parseDutySwapRequest,
+  parseHistoryPurgeState,
+  parseSwapResponseMarker,
   resolvePeerStatusForSwap,
-  type RawDutyRequestRow
+  type HistoryPurgeState,
+  type RawDutyRequestRow,
+  type SharedSwapInboxItem
 } from '../lib/dutySwapUtils';
 import { StaffRequestsHistoryReport } from './StaffRequestsHistoryReport';
+import { AdminHistoryResetPanel, type HistoryResetParams } from './AdminHistoryResetPanel';
 
 function formatFriendlyRequestDate(dateStr?: string): string {
   if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr || '';
@@ -809,19 +822,27 @@ export function Access({
   staff = [],
   assignments = [],
   publishedMonths = {},
+  notifications = [],
+  exchangeRequests = [],
+  cloudSwapInbox = [],
   theme = 'Professional',
   onApplyApprovedRequest,
   onApplyApprovedSwap,
-  onNavigateToMonth
+  onNavigateToMonth,
+  onHistoryPurged
 }: {
   account: any;
   staff?: StaffMember[];
   assignments?: Assignment[];
   publishedMonths?: Record<string, string>;
+  notifications?: AppNotification[];
+  exchangeRequests?: DutyExchangeRequest[];
+  cloudSwapInbox?: SharedSwapInboxItem[];
   theme?: ThemeType;
   onApplyApprovedRequest?: (req: ApprovedDutyRequestInput) => ApprovedDutyApplyResult;
   onApplyApprovedSwap?: (req: ApprovedDutySwapInput) => ApprovedDutySwapApplyResult;
   onNavigateToMonth?: (year: number, monthName: string) => void;
+  onHistoryPurged?: (params: HistoryResetParams, nextCloudSwapInbox: SharedSwapInboxItem[]) => void;
 }) {
   const [members, list] = useState<any[]>([]);
   const [emails, setEmails] = useState<Record<string, string>>({});
@@ -1345,12 +1366,16 @@ export function Access({
         staff={staff}
         assignments={assignments}
         publishedMonths={publishedMonths}
+        notifications={notifications}
+        exchangeRequests={exchangeRequests}
+        cloudSwapInbox={cloudSwapInbox}
         theme={theme}
         initialReportStaffKey={reportStaffKey}
         onClearInitialReportStaff={() => setReportStaffKey(null)}
         onApplyApprovedRequest={onApplyApprovedRequest}
         onApplyApprovedSwap={onApplyApprovedSwap}
         onNavigateToMonth={onNavigateToMonth}
+        onHistoryPurged={onHistoryPurged}
       />
     </div>
   );
@@ -1362,30 +1387,40 @@ export function Requests({
   staff = [],
   assignments = [],
   publishedMonths = {},
+  notifications = [],
+  exchangeRequests = [],
+  cloudSwapInbox = [],
   theme = 'Professional',
   initialReportStaffKey = null,
   onClearInitialReportStaff,
   onApplyApprovedRequest,
   onApplyApprovedSwap,
-  onNavigateToMonth
+  onNavigateToMonth,
+  onHistoryPurged
 }: {
   members?: any[];
   memberEmails?: Record<string, string>;
   staff?: StaffMember[];
   assignments?: Assignment[];
   publishedMonths?: Record<string, string>;
+  notifications?: AppNotification[];
+  exchangeRequests?: DutyExchangeRequest[];
+  cloudSwapInbox?: SharedSwapInboxItem[];
   theme?: ThemeType;
   initialReportStaffKey?: string | null;
   onClearInitialReportStaff?: () => void;
   onApplyApprovedRequest?: (req: ApprovedDutyRequestInput) => ApprovedDutyApplyResult;
   onApplyApprovedSwap?: (req: ApprovedDutySwapInput) => ApprovedDutySwapApplyResult;
   onNavigateToMonth?: (year: number, monthName: string) => void;
+  onHistoryPurged?: (params: HistoryResetParams, nextCloudSwapInbox: SharedSwapInboxItem[]) => void;
 }) {
   const [items, set] = useState<RawDutyRequestRow[]>([]);
+  const [purgeState, setPurgeState] = useState<HistoryPurgeState>(() => emptyHistoryPurgeState());
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'queue' | 'report'>('queue');
+  const [resetPanelOpen, setResetPanelOpen] = useState(false);
   const [focusedReportStaffKey, setFocusedReportStaffKey] = useState<string | null>(initialReportStaffKey);
   const [filterTab, setFilterTab] = useState<'all' | 'needs_action' | 'swaps' | 'duties'>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -1422,19 +1457,21 @@ export function Requests({
     return map;
   }, [members]);
 
-  async function publishSwapInboxSnapshot(allRows: RawDutyRequestRow[]) {
-    if (!members) return;
+  async function publishSwapInboxSnapshot(allRows: RawDutyRequestRow[], activePurge: HistoryPurgeState = purgeState) {
+    if (!members) return [];
     try {
       const client = requireDb();
-      const inboxItems = buildSharedSwapInboxItems(allRows, memberNameById, memberEmails, staff);
+      const rawInbox = buildSharedSwapInboxItems(allRows, memberNameById, memberEmails, staff);
+      const inboxItems = filterOutPurgedSwapLogs(rawInbox, activePurge);
       await client
         .from('w208_rosters')
         .upsert(
           { month: DUTY_SWAP_INBOX_KEY, rows: inboxItems, published_at: new Date().toISOString() },
           { onConflict: 'month' }
         );
+      return inboxItems;
     } catch {
-      // Non-fatal mirror sync
+      return [];
     }
   }
 
@@ -1442,8 +1479,13 @@ export function Requests({
     setLoading(true);
     try {
       const client = requireDb();
-      const list = await run(client.from('w208_requests').select('*').order('created_at', { ascending: false }));
-      let rows: RawDutyRequestRow[] = Array.isArray(list) ? list : [];
+      const [list, purgeRosterRows] = await Promise.all([
+        run(client.from('w208_requests').select('*').order('created_at', { ascending: false })),
+        run(client.from('w208_rosters').select('month,rows').eq('month', HISTORY_PURGE_STATE_KEY)).catch(() => [])
+      ]);
+      const activePurge = parseHistoryPurgeState(purgeRosterRows);
+      setPurgeState(activePurge);
+      let rows: RawDutyRequestRow[] = filterOutPurgedRequests(Array.isArray(list) ? list : [], activePurge);
 
       // Automatically enter pending next-month unreleased duty code requests into the Rota Grid (no admin approval needed)
       if (members && onApplyApprovedRequest && rows.length > 0) {
@@ -1500,17 +1542,234 @@ export function Requests({
 
         if (appliedIds.length > 0 || peerDeclinedIds.length > 0) {
           const refreshed = await run(client.from('w208_requests').select('*').order('created_at', { ascending: false }));
-          rows = Array.isArray(refreshed) ? refreshed : rows;
+          rows = filterOutPurgedRequests(Array.isArray(refreshed) ? refreshed : rows, activePurge);
         }
       }
 
       set(rows);
       if (members) {
-        void publishSwapInboxSnapshot(rows);
+        void publishSwapInboxSnapshot(rows, activePurge);
       }
     } finally {
       setLoading(false);
     }
+  }
+
+  async function handleExecuteHistoryReset(params: HistoryResetParams): Promise<{ deletedRequests: number; clearedLogs: number }> {
+    if (!members) return { deletedRequests: 0, clearedLogs: 0 };
+    setStatus('');
+    setApplyNotice(null);
+
+    const client = requireDb();
+    const { data: sessionData } = await client.auth.getSession();
+    const accessToken = sessionData?.session?.access_token;
+
+    let deletedRequests = 0;
+    let clearedLogs = 0;
+    let handledViaApi = false;
+    let nextPurge: HistoryPurgeState = {
+      deletedRequestIds: [...purgeState.deletedRequestIds],
+      deletedSwapLogIds: [...purgeState.deletedSwapLogIds]
+    };
+
+    // 1. Prefer server-side Vercel admin endpoint (hard-deletes rows in Postgres via service role)
+    if (accessToken) {
+      try {
+        const resp = await fetch('/api/duty-swaps', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer ' + accessToken
+          },
+          body: JSON.stringify({
+            action: 'purge_history',
+            target: params.target,
+            startDate: params.startDate,
+            endDate: params.endDate,
+            ownerId: params.ownerId
+          })
+        });
+        if (resp.headers.get('content-type')?.includes('application/json')) {
+          const payload = await resp.json();
+          if (resp.ok && payload?.ok) {
+            handledViaApi = true;
+            deletedRequests = Number(payload.deletedRequestsCount || 0);
+            clearedLogs = Number(payload.clearedLogsCount || 0);
+            if (payload.purgeState) {
+              nextPurge = payload.purgeState;
+            }
+          } else if (resp.status >= 400 && resp.status < 500) {
+            throw new Error(payload?.error || 'Unable to reset history.');
+          }
+        }
+      } catch (err: any) {
+        if (err?.message && !/fetch|network|json/i.test(err.message)) {
+          throw err;
+        }
+      }
+    }
+
+    // 2. Direct Supabase RLS-safe fallback (works seamlessly in SPA preview and on existing DB schemas)
+    const inRange = (raw?: string) => {
+      const d = (raw || '').slice(0, 10);
+      return /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= params.startDate && d <= params.endDate;
+    };
+
+    if (!handledViaApi) {
+      const reqIdsToPurge = new Set<string>();
+      const nextDeletedReqIds = new Set<string>(nextPurge.deletedRequestIds);
+      const nextDeletedLogIds = new Set<string>(nextPurge.deletedSwapLogIds);
+
+      if (params.target === 'requests' || params.target === 'both') {
+        for (const r of items) {
+          if (isSwapResponseRow(r.request)) continue;
+          const dateVal = /^\d{4}-\d{2}-\d{2}$/.test(r.duty_date || '')
+            ? r.duty_date
+            : (r.created_at || '').slice(0, 10);
+          if (!inRange(dateVal)) continue;
+
+          if (params.ownerId !== 'ALL') {
+            const parsedSwap = isDutySwapRequestText(r.request) ? parseDutySwapRequest(r.request, r.duty_date) : null;
+            const isPeer = Boolean(
+              parsedSwap?.targetStaffName && params.ownerName && namesMatch(parsedSwap.targetStaffName, params.ownerName)
+            );
+            if (r.owner !== params.ownerId && !isPeer) continue;
+          }
+          reqIdsToPurge.add(r.id);
+        }
+
+        // Also purge companion swap response marker rows
+        for (const r of items) {
+          const marker = parseSwapResponseMarker(r.request);
+          if (marker && reqIdsToPurge.has(marker.swapId)) {
+            reqIdsToPurge.add(r.id);
+          }
+        }
+
+        const idsArray = Array.from(reqIdsToPurge);
+        if (idsArray.length > 0) {
+          // Attempt hard delete (succeeds if admin DELETE policy is enabled on w208_requests)
+          await client.from('w208_requests').delete().in('id', idsArray).then(() => {}, () => {});
+          idsArray.forEach(id => nextDeletedReqIds.add(id));
+          deletedRequests = idsArray.filter(id => {
+            const row = items.find(x => x.id === id);
+            return row && !isSwapResponseRow(row.request);
+          }).length;
+        }
+      }
+
+      if (params.target === 'logs' || params.target === 'both') {
+        for (const s of cloudSwapInbox) {
+          const dateVal = /^\d{4}-\d{2}-\d{2}$/.test(s.dutyDate || '')
+            ? s.dutyDate
+            : (s.createdAt || '').slice(0, 10);
+          if (!inRange(dateVal)) continue;
+          if (params.ownerId !== 'ALL') {
+            const matchesOwner =
+              s.ownerId === params.ownerId || (params.ownerName ? namesMatch(s.ownerName, params.ownerName) : false);
+            const matchesPeer = Boolean(params.ownerName && namesMatch(s.targetStaffName, params.ownerName));
+            if (!matchesOwner && !matchesPeer) continue;
+          }
+          if (!nextDeletedLogIds.has(s.id)) {
+            nextDeletedLogIds.add(s.id);
+            clearedLogs++;
+          }
+        }
+      }
+
+      nextPurge = {
+        deletedRequestIds: Array.from(nextDeletedReqIds),
+        deletedSwapLogIds: Array.from(nextDeletedLogIds),
+        lastUpdatedAt: new Date().toISOString(),
+        lastResetSummary: `Cleared ${params.target} (${params.startDate} to ${params.endDate})`
+      };
+
+      await run(
+        client
+          .from('w208_rosters')
+          .upsert(
+            { month: HISTORY_PURGE_STATE_KEY, rows: [nextPurge], published_at: new Date().toISOString() },
+            { onConflict: 'month' }
+          )
+      );
+    }
+
+    // 3. Also prune matching entries from local preview pending swap cache
+    try {
+      const rawLocal = localStorage.getItem(LOCAL_PENDING_SWAPS_KEY);
+      if (rawLocal) {
+        const parsedLocal = JSON.parse(rawLocal);
+        if (Array.isArray(parsedLocal)) {
+          const filteredLocal = parsedLocal.filter((item: SharedSwapInboxItem) => {
+            if (!item?.id) return false;
+            if (nextPurge.deletedRequestIds.includes(item.id) || nextPurge.deletedSwapLogIds.includes(item.id)) {
+              return false;
+            }
+            const dateVal = /^\d{4}-\d{2}-\d{2}$/.test(item.dutyDate || '')
+              ? item.dutyDate
+              : (item.createdAt || '').slice(0, 10);
+            if (!inRange(dateVal)) return true;
+            if (params.ownerId === 'ALL') return false;
+            const matchesOwner =
+              item.ownerId === params.ownerId || (params.ownerName ? namesMatch(item.ownerName, params.ownerName) : false);
+            const matchesPeer = Boolean(params.ownerName && namesMatch(item.targetStaffName, params.ownerName));
+            return !matchesOwner && !matchesPeer;
+          });
+          localStorage.setItem(LOCAL_PENDING_SWAPS_KEY, JSON.stringify(filteredLocal));
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+
+    // Count local in-session notification & exchange log items cleared by App.tsx
+    let localLogsCleared = 0;
+    if (params.target === 'logs' || params.target === 'both') {
+      const matchedStaff = params.ownerName ? staff.find(s => namesMatch(s.name, params.ownerName)) : null;
+      localLogsCleared += exchangeRequests.filter(req => {
+        const d = /^\d{4}-\d{2}-\d{2}$/.test(req.requestorDate || '') ? req.requestorDate : (req.createdAt || '').slice(0, 10);
+        if (!inRange(d)) return false;
+        if (params.ownerId === 'ALL') return true;
+        return Boolean(
+          (params.ownerName && (namesMatch(req.requestorStaffName, params.ownerName) || namesMatch(req.targetStaffName, params.ownerName))) ||
+            (matchedStaff && (req.requestorStaffId === matchedStaff.id || req.targetStaffId === matchedStaff.id))
+        );
+      }).length;
+      localLogsCleared += notifications.filter(notif => {
+        if (!inRange(notif.createdAt)) return false;
+        if (params.ownerId === 'ALL') return true;
+        return Boolean(
+          (matchedStaff?.email && notif.recipientEmail?.toLowerCase() === matchedStaff.email.toLowerCase()) ||
+            (matchedStaff && notif.recipientStaffId === matchedStaff.id) ||
+            (params.ownerName &&
+              (notif.title?.toLowerCase().includes(params.ownerName.toLowerCase()) ||
+                notif.message?.toLowerCase().includes(params.ownerName.toLowerCase())))
+        );
+      }).length;
+    }
+    const totalClearedLogs = clearedLogs + localLogsCleared;
+
+    setPurgeState(nextPurge);
+    const remainingRows = filterOutPurgedRequests<RawDutyRequestRow>(items, nextPurge);
+    const nextInbox = await publishSwapInboxSnapshot(remainingRows, nextPurge);
+    onHistoryPurged?.(params, nextInbox);
+    await load();
+    setResetPanelOpen(false);
+
+    const summaryParts: string[] = [];
+    if (params.target !== 'logs') {
+      summaryParts.push(`${deletedRequests} ${deletedRequests === 1 ? 'request' : 'requests'}`);
+    }
+    if (params.target !== 'requests') {
+      summaryParts.push(`${totalClearedLogs} ${totalClearedLogs === 1 ? 'log entry' : 'log entries'}`);
+    }
+    const scopeText = params.ownerName ? params.ownerName : 'All Staff';
+    setApplyNotice({
+      tone: 'success',
+      text: `History reset complete: cleared ${summaryParts.join(' and ')} for ${scopeText} (${formatFriendlyRequestDate(params.startDate)} – ${formatFriendlyRequestDate(params.endDate)}).`
+    });
+
+    return { deletedRequests, clearedLogs: totalClearedLogs };
   }
 
   useEffect(() => {
@@ -1897,6 +2156,23 @@ export function Requests({
             </div>
           )}
 
+          {members && (
+            <button
+              type="button"
+              onClick={() => setResetPanelOpen(prev => !prev)}
+              className={`px-3 py-2 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                resetPanelOpen
+                  ? isNight
+                    ? 'border-rose-700 bg-rose-950/60 text-rose-200'
+                    : 'border-rose-300 bg-rose-50 text-rose-800'
+                  : secondaryActionBtn
+              }`}
+            >
+              <Trash2 size={13} />
+              Reset History
+            </button>
+          )}
+
           <button
             type="button"
             disabled={loading}
@@ -1908,6 +2184,26 @@ export function Requests({
           </button>
         </div>
       </div>
+
+      {/* Admin Delete / Reset History by Period Panel */}
+      {members && resetPanelOpen && (
+        <AdminHistoryResetPanel
+          items={items}
+          members={members}
+          staff={staff}
+          notifications={notifications}
+          exchangeRequests={exchangeRequests}
+          cloudSwapInbox={cloudSwapInbox}
+          theme={theme}
+          defaultOwnerId={
+            focusedReportStaffKey && focusedReportStaffKey.startsWith('member:')
+              ? focusedReportStaffKey.slice('member:'.length)
+              : 'ALL'
+          }
+          onExecuteReset={handleExecuteHistoryReset}
+          onClose={() => setResetPanelOpen(false)}
+        />
+      )}
 
       {/* Feedback Alerts */}
       {status && (

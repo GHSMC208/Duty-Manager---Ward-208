@@ -1,8 +1,10 @@
 import {createClient} from '@supabase/supabase-js'
 
 const UUID_RE=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const DATE_RE=/^\d{4}-\d{2}-\d{2}$/
 const SWAP_RESP_RE=/^\[SWAP_(ACCEPT|DECLINE):([0-9a-f-]{8,64})\]/i
 const DUTY_SWAP_INBOX_KEY='DUTY_SWAP_INBOX'
+const HISTORY_PURGE_STATE_KEY='HISTORY_PURGE_STATE'
 
 function normalizeName(name){
  return String(name||'')
@@ -161,25 +163,124 @@ export function makeHandler(factory,env){
    }
    const isCallerName=candidate=>Array.from(callerAliases).some(alias=>namesMatch(alias,candidate))
 
-   const {action,swapId,decision}=req.body||{}
+   const {action,swapId,decision,target,startDate,endDate,ownerId}=req.body||{}
    const [{data:allRequests,error:reqErr},{data:members,error:memErr}]=await Promise.all([
     db.from('w208_requests').select('id,owner,duty_date,request,status,created_at').order('created_at',{ascending:false}),
     db.from('w208_members').select('id,name')
    ])
    if(reqErr||memErr)return fail(502,'Unable to load duty swap requests.')
 
-   const rows=Array.isArray(allRequests)?allRequests:[]
+   const purgeRow=Array.isArray(rosters)?rosters.find(r=>r?.month===HISTORY_PURGE_STATE_KEY&&Array.isArray(r.rows)&&r.rows.length>0):null
+   const purgeState=purgeRow?.rows?.[0]&&typeof purgeRow.rows[0]==='object'?purgeRow.rows[0]:{deletedRequestIds:[],deletedSwapLogIds:[]}
+   const hiddenReqIds=new Set(Array.isArray(purgeState.deletedRequestIds)?purgeState.deletedRequestIds:[])
+   const hiddenLogIds=new Set(Array.isArray(purgeState.deletedSwapLogIds)?purgeState.deletedSwapLogIds:[])
+
+   const rows=(Array.isArray(allRequests)?allRequests:[]).filter(r=>r?.id&&!hiddenReqIds.has(r.id))
    const memberNameById=new Map()
    if(Array.isArray(members)){
     for(const m of members)if(m?.id&&m?.name)memberNameById.set(m.id,m.name)
    }
 
    if(action==='list'){
-    const inbox=buildInboxItems(rows,memberNameById)
+    const inbox=buildInboxItems(rows,memberNameById).filter(item=>!hiddenLogIds.has(item.id))
     const visible=me.role==='admin'
      ? inbox
      : inbox.filter(item=>item.ownerId===actor||isCallerName(item.targetStaffName))
     return res.status(200).json({swaps:visible})
+   }
+
+   if(action==='purge_history'){
+    if(me.role!=='admin')return fail(403,'Active ward administrator required.')
+    if(!['requests','logs','both'].includes(target))return fail(400,'Valid target (requests, logs, or both) is required.')
+    if(typeof startDate!=='string'||!DATE_RE.test(startDate)||typeof endDate!=='string'||!DATE_RE.test(endDate)||startDate>endDate){
+     return fail(400,'Valid startDate and endDate (YYYY-MM-DD) are required.')
+    }
+    const cleanOwner=ownerId&&ownerId!=='ALL'?String(ownerId):''
+    if(cleanOwner&&!UUID_RE.test(cleanOwner))return fail(400,'Invalid staff member ID.')
+    const ownerNameFilter=cleanOwner?memberNameById.get(cleanOwner)||'':''
+
+    const inRange=dateVal=>{
+     const d=String(dateVal||'').slice(0,10)
+     return DATE_RE.test(d)&&d>=startDate&&d<=endDate
+    }
+
+    let deletedRequestsCount=0
+    let clearedLogsCount=0
+    const nextDeletedSwapLogIds=new Set(hiddenLogIds)
+
+    if(target==='requests'||target==='both'){
+     const targetRequestIds=new Set()
+     for(const r of rows){
+      if(parseRespMarker(r.request))continue
+      const dateVal=DATE_RE.test(String(r.duty_date||''))?r.duty_date:String(r.created_at||'').slice(0,10)
+      if(!inRange(dateVal))continue
+      if(cleanOwner){
+       const parsedSwap=isSwapRequestText(r.request)?parseSwap(r.request,r.duty_date):null
+       const isPeerMatch=Boolean(parsedSwap?.targetStaffName&&ownerNameFilter&&namesMatch(parsedSwap.targetStaffName,ownerNameFilter))
+       if(r.owner!==cleanOwner&&!isPeerMatch)continue
+      }
+      targetRequestIds.add(r.id)
+     }
+     const primaryCount=targetRequestIds.size
+     // Include companion swap response rows for deleted swap requests
+     for(const r of rows){
+      const marker=parseRespMarker(r.request)
+      if(marker&&targetRequestIds.has(marker.swapId)){
+       targetRequestIds.add(r.id)
+      }
+     }
+     const idsToDelete=Array.from(targetRequestIds)
+     if(idsToDelete.length>0){
+      const {error:delErr}=await db.from('w208_requests').delete().in('id',idsToDelete)
+      if(delErr)return fail(502,'Unable to delete matching requests.')
+      deletedRequestsCount=primaryCount
+      idsToDelete.forEach(id=>hiddenReqIds.add(id))
+     }
+    }
+
+    if(target==='logs'||target==='both'){
+     for(const r of rows){
+      if(!isSwapRequestText(r.request))continue
+      const dateVal=DATE_RE.test(String(r.duty_date||''))?r.duty_date:String(r.created_at||'').slice(0,10)
+      if(!inRange(dateVal))continue
+      if(cleanOwner){
+       const parsedSwap=parseSwap(r.request,r.duty_date)
+       const isPeerMatch=Boolean(parsedSwap?.targetStaffName&&ownerNameFilter&&namesMatch(parsedSwap.targetStaffName,ownerNameFilter))
+       if(r.owner!==cleanOwner&&!isPeerMatch)continue
+      }
+      if(!nextDeletedSwapLogIds.has(r.id)){
+       nextDeletedSwapLogIds.add(r.id)
+       clearedLogsCount++
+      }
+     }
+    }
+
+    const updatedPurgeState={
+     deletedRequestIds:Array.from(hiddenReqIds),
+     deletedSwapLogIds:Array.from(nextDeletedSwapLogIds),
+     lastUpdatedAt:new Date().toISOString(),
+     lastResetSummary:`Cleared ${target} (${startDate} to ${endDate})`
+    }
+    await db
+     .from('w208_rosters')
+     .upsert({month:HISTORY_PURGE_STATE_KEY,rows:[updatedPurgeState],published_at:new Date().toISOString()},{onConflict:'month'})
+
+    const {data:freshRows}=await db
+     .from('w208_requests')
+     .select('id,owner,duty_date,request,status,created_at')
+     .order('created_at',{ascending:false})
+    const remainingRows=(Array.isArray(freshRows)?freshRows:[]).filter(r=>r?.id&&!hiddenReqIds.has(r.id))
+    const nextInbox=buildInboxItems(remainingRows,memberNameById).filter(item=>!nextDeletedSwapLogIds.has(item.id))
+    await db
+     .from('w208_rosters')
+     .upsert({month:DUTY_SWAP_INBOX_KEY,rows:nextInbox,published_at:new Date().toISOString()},{onConflict:'month'})
+
+    return res.status(200).json({
+     ok:true,
+     deletedRequestsCount,
+     clearedLogsCount,
+     purgeState:updatedPurgeState
+    })
    }
 
    if(action==='respond'){
@@ -227,7 +328,8 @@ export function makeHandler(factory,env){
      .select('id,owner,duty_date,request,status,created_at')
      .order('created_at',{ascending:false})
     if(Array.isArray(freshRows)){
-     const nextInbox=buildInboxItems(freshRows,memberNameById)
+     const cleanFresh=freshRows.filter(r=>r?.id&&!hiddenReqIds.has(r.id))
+     const nextInbox=buildInboxItems(cleanFresh,memberNameById).filter(item=>!hiddenLogIds.has(item.id))
      await db
       .from('w208_rosters')
       .upsert({month:DUTY_SWAP_INBOX_KEY,rows:nextInbox,published_at:new Date().toISOString()},{onConflict:'month'})

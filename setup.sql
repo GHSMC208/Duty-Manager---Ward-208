@@ -35,7 +35,7 @@ grant select on public.w208_members,public.w208_draft,public.w208_rosters,public
 grant insert,update on public.w208_members to authenticated;
 grant insert,update,delete on public.w208_rosters to authenticated;
 grant update(data,revision) on public.w208_draft to authenticated;
-grant insert(duty_date,request),update(status) on public.w208_requests to authenticated;
+grant insert(duty_date,request),update(status),delete on public.w208_requests to authenticated;
 create policy self on public.w208_members for select to authenticated using(id=auth.uid() and enabled);
 create policy manage on public.w208_members for all to authenticated using(public.w208_access()='admin') with check(public.w208_access()='admin' and id<>auth.uid());
 create policy edit on public.w208_draft for all to authenticated using(public.w208_access()='admin');
@@ -44,6 +44,7 @@ create policy publish on public.w208_rosters for all to authenticated using(publ
 create policy read_requests on public.w208_requests for select to authenticated using(public.w208_access()='admin' or (owner=auth.uid() and public.w208_access()='staff'));
 create policy submit on public.w208_requests for insert to authenticated with check(owner=auth.uid() and public.w208_access()='staff' and status='Pending');
 create policy decide on public.w208_requests for update to authenticated using(public.w208_access()='admin' and status='Pending') with check(public.w208_access()='admin' and status in ('Approved','Declined'));
+create policy purge_requests on public.w208_requests for delete to authenticated using(public.w208_access()='admin');
 create function public.w208_save(expected integer,payload jsonb,period text,snapshot jsonb)
 returns integer language plpgsql security invoker set search_path='' as $$
 begin

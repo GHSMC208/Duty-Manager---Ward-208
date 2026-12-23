@@ -61,14 +61,19 @@ import {
 import {
   DUTY_SWAP_INBOX_KEY,
   buildSharedSwapInboxItems,
+  filterOutPurgedRequests,
+  filterOutPurgedSwapLogs,
   isDutySwapRequestText,
   isSwapResponseRow,
+  namesMatch,
   parseDutySwapRequest,
+  parseHistoryPurgeState,
   resolvePeerStatusForSwap,
   toShiftTypeOrNone,
   type RawDutyRequestRow,
   type SharedSwapInboxItem
 } from './lib/dutySwapUtils';
+import type { HistoryResetParams } from './components/AdminHistoryResetPanel';
 
 const INITIAL_CONFIG: RosterConfig = {
   year: 2025,
@@ -1003,7 +1008,11 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
         ]);
         if (!active) return;
 
-        const allReqs: RawDutyRequestRow[] = Array.isArray(allReqsRaw) ? allReqsRaw : [];
+        const purgeState = parseHistoryPurgeState(rosterRows);
+        const allReqs: RawDutyRequestRow[] = filterOutPurgedRequests(
+          Array.isArray(allReqsRaw) ? allReqsRaw : [],
+          purgeState
+        );
         const publishedSet = new Set<string>();
         let existingSwapInboxRows: unknown[] = [];
         if (Array.isArray(rosterRows)) {
@@ -1114,7 +1123,8 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
 
         // Publish shared Duty Exchange / Shift Swap inbox snapshot so 2nd-party staff can accept/decline
         if (active) {
-          const inboxItems = buildSharedSwapInboxItems(allReqs, memberNameById, undefined, latestStaffRef.current);
+          const rawInbox = buildSharedSwapInboxItems(allReqs, memberNameById, undefined, latestStaffRef.current);
+          const inboxItems = filterOutPurgedSwapLogs(rawInbox, purgeState);
           setCloudSwapInbox(inboxItems);
           if (isCurrentUserAdmin) {
             const nextJson = JSON.stringify(inboxItems);
@@ -1229,6 +1239,48 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
 
   const handleClearNotifications = () => {
     setNotifications([]);
+  };
+
+  const handleHistoryPurged = (params: HistoryResetParams, nextCloudSwapInbox: SharedSwapInboxItem[]) => {
+    setCloudSwapInbox(nextCloudSwapInbox);
+    if (params.target === 'logs' || params.target === 'both') {
+      const inRange = (raw?: string) => {
+        const d = (raw || '').slice(0, 10);
+        return /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= params.startDate && d <= params.endDate;
+      };
+      const matchedStaff = params.ownerName ? staff.find(s => namesMatch(s.name, params.ownerName)) : null;
+
+      setExchangeRequests(prev =>
+        prev.filter(req => {
+          const d = /^\d{4}-\d{2}-\d{2}$/.test(req.requestorDate || '')
+            ? req.requestorDate
+            : (req.createdAt || '').slice(0, 10);
+          if (!inRange(d)) return true;
+          if (params.ownerId === 'ALL') return false;
+          const matchesStaff = Boolean(
+            (params.ownerName &&
+              (namesMatch(req.requestorStaffName, params.ownerName) || namesMatch(req.targetStaffName, params.ownerName))) ||
+              (matchedStaff && (req.requestorStaffId === matchedStaff.id || req.targetStaffId === matchedStaff.id))
+          );
+          return !matchesStaff;
+        })
+      );
+
+      setNotifications(prev =>
+        prev.filter(notif => {
+          if (!inRange(notif.createdAt)) return true;
+          if (params.ownerId === 'ALL') return false;
+          const matchesStaff = Boolean(
+            (matchedStaff?.email && notif.recipientEmail?.toLowerCase() === matchedStaff.email.toLowerCase()) ||
+              (matchedStaff && notif.recipientStaffId === matchedStaff.id) ||
+              (params.ownerName &&
+                (notif.title?.toLowerCase().includes(params.ownerName.toLowerCase()) ||
+                  notif.message?.toLowerCase().includes(params.ownerName.toLowerCase())))
+          );
+          return !matchesStaff;
+        })
+      );
+    }
   };
 
   const updateAssignmentsBatch = (updates: Assignment[], isSystemBypass: boolean = false) => {
@@ -1625,10 +1677,14 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
             staff={staff}
             assignments={assignments}
             publishedMonths={publishedMonths}
+            notifications={notifications}
+            exchangeRequests={exchangeRequests}
+            cloudSwapInbox={cloudSwapInbox}
             theme={theme}
             onApplyApprovedRequest={handleApplyApprovedDutyRequest}
             onApplyApprovedSwap={handleApplyApprovedDutySwap}
             onNavigateToMonth={handleNavigateToRotaMonth}
+            onHistoryPurged={handleHistoryPurged}
           />
         );
       case 'Wards':
