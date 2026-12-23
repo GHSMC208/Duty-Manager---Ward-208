@@ -3,11 +3,13 @@ import {
   ArrowLeft,
   ArrowRightLeft,
   Calendar,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Download,
   Printer,
-  Search
+  Search,
+  X
 } from 'lucide-react';
 import { ShiftType, type StaffMember, type ThemeType } from '../types';
 import {
@@ -75,7 +77,7 @@ interface NormalizedHistoryItem {
 interface StaffWindowSummary {
   profile: StaffProfile;
   records: NormalizedHistoryItem[];
-  monthCounts: [number, number, number];
+  monthCounts: Record<string, number>;
   offCount: number;
   morningCount: number;
   eveningCount: number;
@@ -88,10 +90,29 @@ interface StaffWindowSummary {
   total: number;
 }
 
+const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
 function addMonths(monthKey: string, delta: number): string {
   const [y, m] = monthKey.split('-').map(Number);
   const d = new Date(y, m - 1 + delta, 1);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function buildConsecutiveMonths(endMonthKey: string, count: number): string[] {
+  const safeCount = Math.max(1, count);
+  const list: string[] = [];
+  for (let i = safeCount - 1; i >= 0; i--) {
+    list.push(addMonths(endMonthKey, -i));
+  }
+  return list;
+}
+
+function areConsecutiveMonths(months: string[]): boolean {
+  if (months.length <= 1) return true;
+  for (let i = 1; i < months.length; i++) {
+    if (addMonths(months[i - 1], 1) !== months[i]) return false;
+  }
+  return true;
 }
 
 function formatMonthLong(monthKey: string): string {
@@ -102,6 +123,18 @@ function formatMonthLong(monthKey: string): string {
 function formatMonthShort(monthKey: string): string {
   const [y, m] = monthKey.split('-').map(Number);
   return new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+}
+
+function formatSelectedMonthsLabel(months: string[]): string {
+  if (months.length === 0) return 'Select month';
+  if (months.length === 1) return formatMonthLong(months[0]);
+  if (areConsecutiveMonths(months)) {
+    return `${formatMonthShort(months[0])} – ${formatMonthShort(months[months.length - 1])} (${months.length} mo)`;
+  }
+  if (months.length <= 3) {
+    return months.map(formatMonthShort).join(', ');
+  }
+  return `${formatMonthShort(months[0])} … ${formatMonthShort(months[months.length - 1])} (${months.length} months)`;
 }
 
 function formatShortDate(dateStr?: string): string {
@@ -167,7 +200,7 @@ export const StaffRequestsHistoryReport: React.FC<StaffRequestsHistoryReportProp
   const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   const nextMonthKey = addMonths(currentMonthKey, 1);
 
-  // Default 3-month window includes next month whenever any requests exist for next month
+  // Default end month includes next month whenever any requests exist for next month
   const defaultEndMonthKey = useMemo(() => {
     const hasNextMonthRequest = items.some(
       r => !isSwapResponseRow(r.request) && typeof r.duty_date === 'string' && r.duty_date.slice(0, 7) >= nextMonthKey
@@ -175,7 +208,15 @@ export const StaffRequestsHistoryReport: React.FC<StaffRequestsHistoryReportProp
     return hasNextMonthRequest ? nextMonthKey : currentMonthKey;
   }, [items, nextMonthKey, currentMonthKey]);
 
-  const [endMonthKey, setEndMonthKey] = useState<string>(defaultEndMonthKey);
+  const defaultSelectedMonths = useMemo(
+    () => buildConsecutiveMonths(defaultEndMonthKey, 3),
+    [defaultEndMonthKey]
+  );
+
+  const [selectedMonths, setSelectedMonths] = useState<string[]>(defaultSelectedMonths);
+  const [userChangedMonths, setUserChangedMonths] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerYear, setPickerYear] = useState<number>(() => Number(defaultEndMonthKey.split('-')[0]));
   const [selectedStaffKey, setSelectedStaffKey] = useState<string>(initialStaffKey || 'ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [detailFilter, setDetailFilter] = useState<'all' | 'duties' | 'swaps'>('all');
@@ -189,19 +230,46 @@ export const StaffRequestsHistoryReport: React.FC<StaffRequestsHistoryReportProp
     }
   }, [initialStaffKey]);
 
-  // If items finish loading after mount and defaultEndMonthKey shifts to include next month while user hasn't navigated
-  const [userChangedWindow, setUserChangedWindow] = useState(false);
+  // If items finish loading after mount and default changes before user interacted
   React.useEffect(() => {
-    if (!userChangedWindow) {
-      setEndMonthKey(defaultEndMonthKey);
+    if (!userChangedMonths) {
+      setSelectedMonths(defaultSelectedMonths);
+      setPickerYear(Number(defaultEndMonthKey.split('-')[0]));
     }
-  }, [defaultEndMonthKey, userChangedWindow]);
+  }, [defaultSelectedMonths, defaultEndMonthKey, userChangedMonths]);
 
-  const windowMonths = useMemo<[string, string, string]>(() => {
-    return [addMonths(endMonthKey, -2), addMonths(endMonthKey, -1), endMonthKey];
-  }, [endMonthKey]);
+  // Always keep selectedMonths deduplicated and chronologically sorted
+  const orderedMonths = useMemo<string[]>(
+    () => Array.from(new Set<string>(selectedMonths)).sort((a, b) => a.localeCompare(b)),
+    [selectedMonths]
+  );
 
-  const windowMonthSet = useMemo(() => new Set<string>(windowMonths), [windowMonths]);
+  const selectedMonthSet = useMemo(() => new Set<string>(orderedMonths), [orderedMonths]);
+  const activeAnchorEnd = orderedMonths[orderedMonths.length - 1] || defaultEndMonthKey;
+
+  // Detect active preset length when months are consecutive
+  const activePresetCount = useMemo(() => {
+    if (!areConsecutiveMonths(orderedMonths)) return null;
+    if ([1, 2, 3, 6].includes(orderedMonths.length)) return orderedMonths.length;
+    return null;
+  }, [orderedMonths]);
+
+  // Count how many requests exist in each month (for subtle indicators inside the month picker)
+  const requestCountByMonth = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const r of items) {
+      if (isSwapResponseRow(r.request)) continue;
+      const d =
+        typeof r.duty_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.duty_date)
+          ? r.duty_date
+          : (r.created_at || '').slice(0, 10);
+      const mk = d.slice(0, 7);
+      if (/^\d{4}-\d{2}$/.test(mk)) {
+        map.set(mk, (map.get(mk) || 0) + 1);
+      }
+    }
+    return map;
+  }, [items]);
 
   const memberNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -240,7 +308,6 @@ export const StaffRequestsHistoryReport: React.FC<StaffRequestsHistoryReportProp
 
     for (const s of staff) {
       if (s.isInactive || matchedStaffIds.has(s.id)) continue;
-      // Avoid duplicates if name already matched
       if (profiles.some(p => namesMatch(p.name, s.name))) continue;
       const subtitleParts: string[] = [];
       if (s.jobTitle) subtitleParts.push(s.jobTitle);
@@ -257,16 +324,18 @@ export const StaffRequestsHistoryReport: React.FC<StaffRequestsHistoryReportProp
     return profiles.sort((a, b) => a.name.localeCompare(b.name));
   }, [members, memberEmails, staff, findStaffMemberForRequest]);
 
-  // Build per-staff 3-month summaries & detailed records
+  // Build per-staff summaries & detailed records for the selected month(s)
   const summaries = useMemo<StaffWindowSummary[]>(() => {
     const visibleRequests = items.filter(r => !isSwapResponseRow(r.request));
 
     const summaryMap = new Map<string, StaffWindowSummary>();
     for (const profile of staffProfiles) {
+      const monthCounts: Record<string, number> = {};
+      for (const mk of orderedMonths) monthCounts[mk] = 0;
       summaryMap.set(profile.key, {
         profile,
         records: [],
-        monthCounts: [0, 0, 0],
+        monthCounts,
         offCount: 0,
         morningCount: 0,
         eveningCount: 0,
@@ -284,9 +353,8 @@ export const StaffRequestsHistoryReport: React.FC<StaffRequestsHistoryReportProp
       const target = summaryMap.get(profileKey);
       if (!target) return;
       target.records.push(rec);
-      const mIdx = windowMonths.indexOf(rec.monthKey);
-      if (mIdx >= 0 && mIdx <= 2) {
-        target.monthCounts[mIdx]++;
+      if (rec.monthKey in target.monthCounts) {
+        target.monthCounts[rec.monthKey]++;
       }
       target.total++;
       if (rec.category === 'off') target.offCount++;
@@ -302,11 +370,12 @@ export const StaffRequestsHistoryReport: React.FC<StaffRequestsHistoryReportProp
     };
 
     for (const r of visibleRequests) {
-      const dutyDate = typeof r.duty_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.duty_date)
-        ? r.duty_date
-        : (r.created_at || '').slice(0, 10);
+      const dutyDate =
+        typeof r.duty_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.duty_date)
+          ? r.duty_date
+          : (r.created_at || '').slice(0, 10);
       const monthKey = dutyDate.slice(0, 7);
-      if (!windowMonthSet.has(monthKey)) continue;
+      if (!selectedMonthSet.has(monthKey)) continue;
 
       const isSwap = isDutySwapRequestText(r.request);
       const ownerProfile = staffProfiles.find(p => p.memberId === r.owner);
@@ -362,20 +431,19 @@ export const StaffRequestsHistoryReport: React.FC<StaffRequestsHistoryReportProp
           });
         }
 
-        // Also record on the 2nd-party colleague's history so admin sees both participants
         if (targetName) {
           const peerProfile = staffProfiles.find(
             p => p.key !== ownerProfile?.key && namesMatch(p.name, targetName)
           );
           if (peerProfile) {
+            const peerDutyDate =
+              parsedSwap?.targetDate && selectedMonthSet.has(parsedSwap.targetDate.slice(0, 7))
+                ? parsedSwap.targetDate
+                : dutyDate;
             addRecordToProfile(peerProfile.key, {
               id: `${r.id}:peer`,
-              dutyDate: parsedSwap?.targetDate && windowMonthSet.has(parsedSwap.targetDate.slice(0, 7))
-                ? parsedSwap.targetDate
-                : dutyDate,
-              monthKey: parsedSwap?.targetDate && windowMonthSet.has(parsedSwap.targetDate.slice(0, 7))
-                ? parsedSwap.targetDate.slice(0, 7)
-                : monthKey,
+              dutyDate: peerDutyDate,
+              monthKey: peerDutyDate.slice(0, 7),
               createdAt: r.created_at,
               category: 'swap',
               isSwap: true,
@@ -429,9 +497,12 @@ export const StaffRequestsHistoryReport: React.FC<StaffRequestsHistoryReportProp
       }
     }
 
-    // Sort each staff member's records chronologically descending by duty date
     for (const s of summaryMap.values()) {
-      s.records.sort((a, b) => b.dutyDate.localeCompare(a.dutyDate) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+      s.records.sort(
+        (a, b) =>
+          b.dutyDate.localeCompare(a.dutyDate) ||
+          String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+      );
     }
 
     return Array.from(summaryMap.values()).sort((a, b) => {
@@ -441,8 +512,8 @@ export const StaffRequestsHistoryReport: React.FC<StaffRequestsHistoryReportProp
   }, [
     items,
     staffProfiles,
-    windowMonths,
-    windowMonthSet,
+    orderedMonths,
+    selectedMonthSet,
     memberNameById,
     memberEmails,
     staff,
@@ -458,7 +529,6 @@ export const StaffRequestsHistoryReport: React.FC<StaffRequestsHistoryReportProp
     let totalShifts = 0;
     let totalSwaps = 0;
 
-    // Count unique requests (avoid double-counting peer swap copies in ward totals)
     for (const s of summaries) {
       if (s.total > 0) staffWithRequests++;
       for (const rec of s.records) {
@@ -495,14 +565,44 @@ export const StaffRequestsHistoryReport: React.FC<StaffRequestsHistoryReportProp
     });
   }, [selectedSummary, detailFilter]);
 
-  function shiftWindow(delta: number) {
-    setUserChangedWindow(true);
-    setEndMonthKey(prev => addMonths(prev, delta));
+  function applyPresetCount(count: number) {
+    setUserChangedMonths(true);
+    setSelectedMonths(buildConsecutiveMonths(activeAnchorEnd, count));
   }
 
-  function resetToLatestWindow() {
-    setUserChangedWindow(false);
-    setEndMonthKey(defaultEndMonthKey);
+  function shiftSelectedMonths(delta: number) {
+    setUserChangedMonths(true);
+    setSelectedMonths(prev => prev.map(mk => addMonths(mk, delta)));
+  }
+
+  function toggleSingleMonth(monthKey: string) {
+    setUserChangedMonths(true);
+    setSelectedMonths(prev => {
+      if (prev.includes(monthKey)) {
+        // Keep at least one month selected
+        if (prev.length <= 1) return prev;
+        return prev.filter(m => m !== monthKey);
+      }
+      return [...prev, monthKey];
+    });
+  }
+
+  function selectOnlyMonth(monthKey: string) {
+    setUserChangedMonths(true);
+    setSelectedMonths([monthKey]);
+  }
+
+  function selectFullPickerYear() {
+    setUserChangedMonths(true);
+    setSelectedMonths(
+      Array.from({ length: 12 }, (_, idx) => `${pickerYear}-${String(idx + 1).padStart(2, '0')}`)
+    );
+  }
+
+  function resetToDefaultMonths() {
+    setUserChangedMonths(false);
+    setSelectedMonths(defaultSelectedMonths);
+    setPickerYear(Number(defaultEndMonthKey.split('-')[0]));
   }
 
   function selectStaff(key: string) {
@@ -514,9 +614,12 @@ export const StaffRequestsHistoryReport: React.FC<StaffRequestsHistoryReportProp
   }
 
   function handleExportCsv() {
-    const periodSlug = `${windowMonths[0]}_to_${windowMonths[2]}`;
+    const periodSlug =
+      orderedMonths.length === 1
+        ? orderedMonths[0]
+        : `${orderedMonths[0]}_to_${orderedMonths[orderedMonths.length - 1]}_${orderedMonths.length}mo`;
     let rows: Array<Array<string | number>> = [];
-    let filename = `ward_requests_3mo_${periodSlug}.csv`;
+    let filename = `ward_requests_${periodSlug}.csv`;
 
     if (selectedSummary) {
       const safeName = selectedSummary.profile.name.replace(/[^a-z0-9]+/gi, '_').replace(/^_|_$/g, '');
@@ -539,9 +642,7 @@ export const StaffRequestsHistoryReport: React.FC<StaffRequestsHistoryReportProp
         [
           'Staff Member',
           'Email',
-          formatMonthShort(windowMonths[0]),
-          formatMonthShort(windowMonths[1]),
-          formatMonthShort(windowMonths[2]),
+          ...orderedMonths.map(formatMonthShort),
           'Off (W)',
           'Morning (1)',
           'Evening (2)',
@@ -550,14 +651,12 @@ export const StaffRequestsHistoryReport: React.FC<StaffRequestsHistoryReportProp
           'Approved / Auto',
           'Pending',
           'Declined',
-          '3-Month Total'
+          'Period Total'
         ],
         ...filteredOverview.map(s => [
           s.profile.name,
           s.profile.email,
-          s.monthCounts[0],
-          s.monthCounts[1],
-          s.monthCounts[2],
+          ...orderedMonths.map(mk => s.monthCounts[mk] || 0),
           s.offCount,
           s.morningCount,
           s.eveningCount,
@@ -602,6 +701,15 @@ export const StaffRequestsHistoryReport: React.FC<StaffRequestsHistoryReportProp
     : theme === 'Day'
     ? 'border-stone-200 bg-white hover:bg-stone-50 text-stone-700'
     : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700';
+  const selectedMonthBtn = isNight
+    ? 'bg-sky-600 text-white border-sky-500'
+    : theme === 'Colorful'
+    ? 'bg-emerald-700 text-white border-emerald-700'
+    : theme === 'Attractive'
+    ? 'bg-indigo-700 text-white border-indigo-700'
+    : theme === 'Day'
+    ? 'bg-stone-800 text-stone-50 border-stone-800'
+    : 'bg-slate-800 text-white border-slate-800';
   const accentText = isNight
     ? 'text-sky-300'
     : theme === 'Colorful'
@@ -619,87 +727,225 @@ export const StaffRequestsHistoryReport: React.FC<StaffRequestsHistoryReportProp
   const segmentActive = isNight ? 'bg-[#253348] text-sky-100 shadow-2xs' : 'bg-white text-slate-900 shadow-2xs';
   const segmentInactive = isNight ? 'text-slate-400 hover:text-slate-200' : 'text-slate-600 hover:text-slate-900';
 
-  const windowSpanLabel = `${formatMonthShort(windowMonths[0])} – ${formatMonthShort(windowMonths[2])}`;
+  const periodLabel = formatSelectedMonthsLabel(orderedMonths);
+  const isDefaultSelection =
+    orderedMonths.length === defaultSelectedMonths.length &&
+    orderedMonths.every((m, idx) => m === defaultSelectedMonths[idx]);
+
+  const monthGridCols =
+    orderedMonths.length === 1
+      ? 'grid-cols-1'
+      : orderedMonths.length === 2
+      ? 'grid-cols-1 sm:grid-cols-2'
+      : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3';
 
   return (
     <div className="space-y-5">
-      {/* Report Toolbar: Staff Picker + 3-Month Period Navigator + Export/Print */}
-      <div className={`flex flex-wrap items-center justify-between gap-3 pt-4 border-t ${dividerClass} no-print`}>
-        <div className="flex flex-wrap items-center gap-2.5">
-          {/* Staff Selector */}
-          <label className="inline-flex items-center gap-2 text-xs">
-            <span className={`font-semibold whitespace-nowrap ${mutedText}`}>Staff</span>
-            <select
-              value={selectedStaffKey}
-              onChange={e => selectStaff(e.target.value)}
-              className={`rounded-lg border px-3 py-1.5 text-xs font-semibold outline-none min-w-[200px] max-w-[260px] cursor-pointer ${inputClass}`}
-            >
-              <option value="ALL">All Staff Overview ({staffProfiles.length})</option>
-              {summaries.map(s => (
-                <option key={s.profile.key} value={s.profile.key}>
-                  {s.profile.name} ({s.total})
-                </option>
-              ))}
-            </select>
-          </label>
+      {/* Report Toolbar: Staff Picker + Month Count Presets + Multi-Month Picker + Export/Print */}
+      <div className={`space-y-3 pt-4 border-t ${dividerClass} no-print`}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            {/* Staff Selector */}
+            <label className="inline-flex items-center gap-2 text-xs">
+              <span className={`font-semibold whitespace-nowrap ${mutedText}`}>Staff</span>
+              <select
+                value={selectedStaffKey}
+                onChange={e => selectStaff(e.target.value)}
+                className={`rounded-lg border px-3 py-1.5 text-xs font-semibold outline-none min-w-[200px] max-w-[260px] cursor-pointer ${inputClass}`}
+              >
+                <option value="ALL">All Staff Overview ({staffProfiles.length})</option>
+                {summaries.map(s => (
+                  <option key={s.profile.key} value={s.profile.key}>
+                    {s.profile.name} ({s.total})
+                  </option>
+                ))}
+              </select>
+            </label>
 
-          {/* 3-Month Period Stepper */}
-          <div className={`inline-flex items-center rounded-lg border ${dividerClass} overflow-hidden`}>
-            <button
-              type="button"
-              onClick={() => shiftWindow(-1)}
-              title="Previous 3-month window"
-              className={`px-2 py-1.5 transition-colors cursor-pointer ${rowHover} ${mutedText}`}
-            >
-              <ChevronLeft size={14} />
-            </button>
-            <span className={`px-3 py-1.5 text-xs font-semibold tabular-nums whitespace-nowrap inline-flex items-center gap-1.5 ${headingText}`}>
-              <Calendar size={12} className={mutedText} />
-              {windowSpanLabel}
-            </span>
-            <button
-              type="button"
-              onClick={() => shiftWindow(1)}
-              title="Next 3-month window"
-              className={`px-2 py-1.5 transition-colors cursor-pointer ${rowHover} ${mutedText}`}
-            >
-              <ChevronRight size={14} />
-            </button>
+            {/* Quick Duration Presets (1 / 2 / 3 / 6 Months) */}
+            <div className={`inline-flex items-center gap-0.5 p-0.5 rounded-lg border ${segmentWrap}`}>
+              {[1, 2, 3, 6].map(count => (
+                <button
+                  key={count}
+                  type="button"
+                  onClick={() => applyPresetCount(count)}
+                  className={`px-2.5 py-1 rounded-md text-xs font-semibold whitespace-nowrap tabular-nums cursor-pointer transition-colors ${
+                    activePresetCount === count ? segmentActive : segmentInactive
+                  }`}
+                >
+                  {count} Mo
+                </button>
+              ))}
+            </div>
+
+            {/* Period Stepper & Multi-Month Picker Toggle */}
+            <div className={`inline-flex items-center rounded-lg border ${dividerClass} overflow-hidden`}>
+              <button
+                type="button"
+                onClick={() => shiftSelectedMonths(-1)}
+                title="Shift selection back 1 month"
+                className={`px-2 py-1.5 transition-colors cursor-pointer ${rowHover} ${mutedText}`}
+              >
+                <ChevronLeft size={14} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setPickerOpen(prev => !prev)}
+                className={`px-3 py-1.5 text-xs font-semibold tabular-nums whitespace-nowrap inline-flex items-center gap-1.5 cursor-pointer transition-colors ${rowHover} ${headingText}`}
+                title="Pick one or multiple specific months"
+              >
+                <Calendar size={12} className={mutedText} />
+                <span>{periodLabel}</span>
+                <ChevronDown
+                  size={12}
+                  className={`transition-transform ${pickerOpen ? 'rotate-180' : ''} ${mutedText}`}
+                />
+              </button>
+              <button
+                type="button"
+                onClick={() => shiftSelectedMonths(1)}
+                title="Shift selection forward 1 month"
+                className={`px-2 py-1.5 transition-colors cursor-pointer ${rowHover} ${mutedText}`}
+              >
+                <ChevronRight size={14} />
+              </button>
+            </div>
+
+            {!isDefaultSelection && (
+              <button
+                type="button"
+                onClick={resetToDefaultMonths}
+                className={`text-xs font-semibold underline underline-offset-2 whitespace-nowrap cursor-pointer ${accentText}`}
+              >
+                Reset
+              </button>
+            )}
           </div>
 
-          {endMonthKey !== defaultEndMonthKey && (
+          {/* Export & Print */}
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={resetToLatestWindow}
-              className={`text-xs font-semibold underline underline-offset-2 whitespace-nowrap cursor-pointer ${accentText}`}
+              onClick={handleExportCsv}
+              className={`px-3 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${secondaryBtn}`}
             >
-              Latest 3 months
+              <Download size={13} />
+              Export CSV
             </button>
-          )}
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className={`px-3 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${secondaryBtn}`}
+            >
+              <Printer size={13} />
+              Print
+            </button>
+          </div>
         </div>
 
-        {/* Export & Print */}
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            className={`px-3 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${secondaryBtn}`}
-          >
-            <Download size={13} />
-            Export CSV
-          </button>
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className={`px-3 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${secondaryBtn}`}
-          >
-            <Printer size={13} />
-            Print
-          </button>
-        </div>
+        {/* Expandable Interactive Multi-Month Picker */}
+        {pickerOpen && (
+          <div className={`rounded-xl border p-4 space-y-3 ${subtleSurface}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPickerYear(y => y - 1)}
+                  className={`p-1.5 rounded-lg border cursor-pointer transition-colors ${secondaryBtn}`}
+                  aria-label="Previous year"
+                >
+                  <ChevronLeft size={13} />
+                </button>
+                <span className={`text-sm font-bold tabular-nums px-1 ${headingText}`}>{pickerYear}</span>
+                <button
+                  type="button"
+                  onClick={() => setPickerYear(y => y + 1)}
+                  className={`p-1.5 rounded-lg border cursor-pointer transition-colors ${secondaryBtn}`}
+                  aria-label="Next year"
+                >
+                  <ChevronRight size={13} />
+                </button>
+                <span className={`text-xs ml-1 ${mutedText}`}>
+                  Click months to toggle · Double-click any month to view only that month
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => selectOnlyMonth(currentMonthKey)}
+                  className={`px-2.5 py-1 rounded-lg border text-xs font-semibold whitespace-nowrap cursor-pointer ${secondaryBtn}`}
+                >
+                  This Month
+                </button>
+                <button
+                  type="button"
+                  onClick={selectFullPickerYear}
+                  className={`px-2.5 py-1 rounded-lg border text-xs font-semibold whitespace-nowrap cursor-pointer ${secondaryBtn}`}
+                >
+                  Full {pickerYear}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPickerOpen(false)}
+                  className={`p-1.5 rounded-lg border cursor-pointer ${secondaryBtn}`}
+                  aria-label="Close month selector"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2">
+              {MONTH_LABELS.map((label, idx) => {
+                const mk = `${pickerYear}-${String(idx + 1).padStart(2, '0')}`;
+                const isSelected = selectedMonthSet.has(mk);
+                const reqCount = requestCountByMonth.get(mk) || 0;
+                return (
+                  <button
+                    key={mk}
+                    type="button"
+                    onClick={() => toggleSingleMonth(mk)}
+                    onDoubleClick={() => selectOnlyMonth(mk)}
+                    className={`px-3 py-2 rounded-lg border text-xs font-semibold flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                      isSelected ? selectedMonthBtn : secondaryBtn
+                    }`}
+                  >
+                    <span>{label}</span>
+                    <span
+                      className={`font-mono text-[11px] tabular-nums ${
+                        isSelected ? 'opacity-85' : reqCount > 0 ? headingText : 'opacity-40'
+                      }`}
+                    >
+                      {reqCount}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {orderedMonths.length > 0 && (
+              <div className={`flex flex-wrap items-center justify-between gap-2 pt-2 border-t text-xs ${dividerClass} ${mutedText}`}>
+                <span className="tabular-nums">
+                  Selected ({orderedMonths.length} {orderedMonths.length === 1 ? 'month' : 'months'}):{' '}
+                  <strong className={headingText}>
+                    {orderedMonths.map(formatMonthShort).join(', ')}
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPickerOpen(false)}
+                  className={`font-semibold hover:underline cursor-pointer ${accentText}`}
+                >
+                  Done
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* MODE B: INDIVIDUAL STAFF 3-MONTH REPORT */}
+      {/* MODE B: INDIVIDUAL STAFF HISTORY REPORT */}
       {selectedSummary ? (
         <div className="space-y-5">
           {/* Individual Header */}
@@ -721,7 +967,7 @@ export const StaffRequestsHistoryReport: React.FC<StaffRequestsHistoryReportProp
               </div>
               <p className={`text-xs ${mutedText}`}>
                 {selectedSummary.profile.subtitle ? `${selectedSummary.profile.subtitle} · ` : ''}
-                3-Month History Report ({windowSpanLabel})
+                Requests History ({periodLabel})
               </p>
             </div>
           </div>
@@ -758,9 +1004,9 @@ export const StaffRequestsHistoryReport: React.FC<StaffRequestsHistoryReportProp
             </div>
           </div>
 
-          {/* Month-by-Month 3-Column Breakdown */}
-          <div className={`grid grid-cols-1 sm:grid-cols-3 rounded-xl border divide-y sm:divide-y-0 sm:divide-x ${subtleSurface}`}>
-            {windowMonths.map((mKey, idx) => {
+          {/* Month-by-Month Breakdown (adapts to 1 or more selected months) */}
+          <div className={`grid ${monthGridCols} rounded-xl border ${subtleSurface} overflow-hidden`}>
+            {orderedMonths.map((mKey, idx) => {
               const monthRecs = selectedSummary.records.filter(rec => rec.monthKey === mKey);
               const mOff = monthRecs.filter(rec => rec.category === 'off').length;
               const mMorn = monthRecs.filter(rec => rec.category === 'morning').length;
@@ -778,11 +1024,16 @@ export const StaffRequestsHistoryReport: React.FC<StaffRequestsHistoryReportProp
               if (mLeave > 0) parts.push(`Leave: ${mLeave}`);
 
               return (
-                <div key={mKey} className="p-3.5 space-y-1">
+                <div
+                  key={mKey}
+                  className={`p-3.5 space-y-1 ${idx > 0 ? `border-t sm:border-t-0 sm:border-l ${dividerClass}` : ''} ${
+                    idx >= 3 ? `lg:border-t ${dividerClass}` : ''
+                  }`}
+                >
                   <div className="flex items-baseline justify-between gap-2">
                     <span className={`text-xs font-semibold ${headingText}`}>{formatMonthLong(mKey)}</span>
                     <span className={`text-sm font-bold tabular-nums ${headingText}`}>
-                      {selectedSummary.monthCounts[idx]}
+                      {selectedSummary.monthCounts[mKey] || 0}
                     </span>
                   </div>
                   <p className={`text-xs tabular-nums ${mutedText}`}>
@@ -824,10 +1075,10 @@ export const StaffRequestsHistoryReport: React.FC<StaffRequestsHistoryReportProp
             {filteredDetailRecords.length === 0 ? (
               <div className={`py-8 text-center border-t ${dividerClass}`}>
                 <p className={`text-sm font-medium ${headingText}`}>
-                  No requests recorded for {selectedSummary.profile.name} in {windowSpanLabel}
+                  No requests recorded for {selectedSummary.profile.name} in {periodLabel}
                 </p>
                 <p className={`text-xs mt-1 ${mutedText}`}>
-                  Use the period arrows above to check an earlier or later 3-month window.
+                  Choose a different month or expand the month selection above to check other periods.
                 </p>
               </div>
             ) : (
@@ -890,12 +1141,12 @@ export const StaffRequestsHistoryReport: React.FC<StaffRequestsHistoryReportProp
           </div>
         </div>
       ) : (
-        /* MODE A: ALL STAFF 3-MONTH OVERVIEW TABLE */
+        /* MODE A: ALL STAFF OVERVIEW TABLE */
         <div className="space-y-4">
-          {/* Ward 3-Month KPI Strip */}
+          {/* Ward Period KPI Strip */}
           <div className={`grid grid-cols-2 lg:grid-cols-4 border-y divide-y lg:divide-y-0 lg:divide-x ${dividerClass}`}>
             <div className="py-3.5 pr-4">
-              <div className={`text-xs font-medium ${mutedText}`}>Ward Requests ({windowSpanLabel})</div>
+              <div className={`text-xs font-medium ${mutedText}`}>Ward Requests ({periodLabel})</div>
               <div className={`text-2xl font-bold tabular-nums mt-0.5 ${headingText}`}>{wardTotals.totalRequests}</div>
             </div>
             <div className="py-3.5 lg:px-4">
@@ -941,7 +1192,7 @@ export const StaffRequestsHistoryReport: React.FC<StaffRequestsHistoryReportProp
                 onChange={e => setShowOnlyActive(e.target.checked)}
                 className="rounded cursor-pointer"
               />
-              Show only staff with requests in this 3-month period
+              Show only staff with requests in selected {orderedMonths.length === 1 ? 'month' : 'months'}
             </label>
           </div>
 
@@ -958,16 +1209,12 @@ export const StaffRequestsHistoryReport: React.FC<StaffRequestsHistoryReportProp
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className={`border-y text-xs font-semibold ${dividerClass} ${mutedText}`}>
-                    <th className="py-2.5 pr-4">Staff Member</th>
-                    <th className="py-2.5 px-2.5 text-right whitespace-nowrap tabular-nums">
-                      {formatMonthShort(windowMonths[0])}
-                    </th>
-                    <th className="py-2.5 px-2.5 text-right whitespace-nowrap tabular-nums">
-                      {formatMonthShort(windowMonths[1])}
-                    </th>
-                    <th className="py-2.5 px-2.5 text-right whitespace-nowrap tabular-nums">
-                      {formatMonthShort(windowMonths[2])}
-                    </th>
+                    <th className="py-2.5 pr-4 whitespace-nowrap">Staff Member</th>
+                    {orderedMonths.map(mk => (
+                      <th key={mk} className="py-2.5 px-2.5 text-right whitespace-nowrap tabular-nums">
+                        {formatMonthShort(mk)}
+                      </th>
+                    ))}
                     <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Off (W)</th>
                     <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Shifts (1/2/3)</th>
                     <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Swaps</th>
@@ -985,20 +1232,22 @@ export const StaffRequestsHistoryReport: React.FC<StaffRequestsHistoryReportProp
                         className={`text-xs cursor-pointer transition-colors ${rowHover}`}
                       >
                         <td className="py-2.5 pr-4">
-                          <div className={`font-semibold ${headingText}`}>{s.profile.name}</div>
+                          <div className={`font-semibold whitespace-nowrap ${headingText}`}>{s.profile.name}</div>
                           {s.profile.subtitle && (
                             <div className={`text-[11px] truncate max-w-xs ${mutedText}`}>{s.profile.subtitle}</div>
                           )}
                         </td>
-                        <td className={`py-2.5 px-2.5 text-right font-mono tabular-nums ${s.monthCounts[0] > 0 ? headingText : mutedText}`}>
-                          {s.monthCounts[0]}
-                        </td>
-                        <td className={`py-2.5 px-2.5 text-right font-mono tabular-nums ${s.monthCounts[1] > 0 ? headingText : mutedText}`}>
-                          {s.monthCounts[1]}
-                        </td>
-                        <td className={`py-2.5 px-2.5 text-right font-mono tabular-nums ${s.monthCounts[2] > 0 ? headingText : mutedText}`}>
-                          {s.monthCounts[2]}
-                        </td>
+                        {orderedMonths.map(mk => {
+                          const c = s.monthCounts[mk] || 0;
+                          return (
+                            <td
+                              key={mk}
+                              className={`py-2.5 px-2.5 text-right font-mono tabular-nums ${c > 0 ? headingText : mutedText}`}
+                            >
+                              {c}
+                            </td>
+                          );
+                        })}
                         <td className={`py-2.5 px-2.5 text-right font-mono tabular-nums ${s.offCount > 0 ? headingText : mutedText}`}>
                           {s.offCount}
                         </td>

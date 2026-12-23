@@ -1220,7 +1220,7 @@ export function Access({
                   }, 50);
                 }}
               >
-                3-Mo Report
+                Requests Report
               </button>
               <button
                 type="button"
@@ -1861,13 +1861,13 @@ export function Requests({
         <div className="space-y-1">
           <h2 className={`text-lg font-bold tracking-tight ${headingText}`}>
             {members && viewMode === 'report'
-              ? '3-Month Staff Requests History Report'
+              ? 'Staff Requests History Report'
               : 'Duty Requests & Swap Approvals'}
           </h2>
           {members && (
             <p className={`text-xs ${mutedText}`}>
               {viewMode === 'report'
-                ? 'Review each staff member’s duty preferences and shift swaps across any 3-month period'
+                ? 'Review each staff member’s duty preferences and shift swaps for one or multiple months'
                 : 'Shift swaps unlock for approval after both colleagues accept · Next-month duty codes (W, 1, 2, 3) sync to the rota grid automatically'}
             </p>
           )}
@@ -1892,7 +1892,7 @@ export function Requests({
                   viewMode === 'report' ? segmentActive : segmentInactive
                 }`}
               >
-                3-Month Staff Report
+                Staff Report
               </button>
             </div>
           )}
@@ -2096,7 +2096,7 @@ export function Requests({
                         <button
                           type="button"
                           onClick={() => openStaffReport(r.owner)}
-                          title={`View 3-month request history report for ${ownerName}`}
+                          title={`View request history report for ${ownerName}`}
                           className="hover:underline cursor-pointer text-left"
                         >
                           {ownerName}
@@ -2208,7 +2208,7 @@ export function Requests({
                     <button
                       type="button"
                       onClick={() => openStaffReport(r.owner)}
-                      title={`View 3-month request history report for ${ownerName}`}
+                      title={`View request history report for ${ownerName}`}
                       className={`font-semibold hover:underline cursor-pointer text-left ${headingText}`}
                     >
                       {ownerName}
