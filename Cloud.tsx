@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import React, { useState, useEffect } from 'react';
 import App from './App';
-import { db, requireDb, run, PASSWORD_RESET_REDIRECT_URL } from './lib/cloudClient';
+import { db, dbConfigError, requireDb, run, PASSWORD_RESET_REDIRECT_URL } from './lib/cloudClient';
 import { Password } from './components/CloudControls';
 import { StaffAccountDashboard } from './components/StaffAccountDashboard';
 
@@ -82,7 +82,7 @@ export default function Cloud() {
       set({ member: { ...member, email: user.email }, draft });
     } catch (err: any) {
       msg(err?.message || 'Sign in failed. Please try again.');
-      if (db) await db.auth.signOut({ scope: 'local' });
+      if (db) await db.auth.signOut({ scope: 'local' }).catch(() => {});
     } finally {
       wait(false);
     }
@@ -117,6 +117,16 @@ export default function Cloud() {
       wait(false);
     }
   }
+
+  const isAiStudioPreview =
+    typeof window !== 'undefined' &&
+    (/\.run\.app$/i.test(window.location.hostname) || window.location.hostname === 'localhost');
+
+  const missingDbNotice =
+    dbConfigError ||
+    (isAiStudioPreview
+      ? 'To sign in from AI Studio App Preview, open Settings → Secrets and add VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY (the same public values from your Supabase / Vercel project), then reload the preview.'
+      : 'Configure VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY in your environment variables and redeploy.');
 
   if (db && isRecoveryFlow()) return <Password recovery />;
   if (session) return session.draft ? <App initial={session.draft} account={session.member} /> : <StaffAccountDashboard account={session.member} />;
@@ -162,9 +172,11 @@ export default function Cloud() {
               {notice}
             </p>
           )}
-          <p role="alert" className="text-red-700 text-sm">
-            {db ? message : 'Configure both Supabase variables in Vercel and redeploy.'}
-          </p>
+          {(db ? message : missingDbNotice) && (
+            <p role="alert" className="text-red-700 text-sm">
+              {db ? message : missingDbNotice}
+            </p>
+          )}
         </form>
       ) : (
         <form onSubmit={login} className={card + ' w-full max-w-sm sm:p-8'}>
@@ -208,9 +220,11 @@ export default function Cloud() {
           <button type="submit" className={button + ' w-full'} disabled={!db || busy}>
             {busy ? 'Signing in…' : 'Sign in'}
           </button>
-          <p role="alert" className="text-red-700 text-sm">
-            {db ? message : 'Configure both Supabase variables in Vercel and redeploy.'}
-          </p>
+          {(db ? message : missingDbNotice) && (
+            <p role="alert" className="text-red-700 text-sm">
+              {db ? message : missingDbNotice}
+            </p>
+          )}
           <p className="text-sm text-slate-500">Sign in again after a refresh. Contact your supervisor for access.</p>
         </form>
       )}

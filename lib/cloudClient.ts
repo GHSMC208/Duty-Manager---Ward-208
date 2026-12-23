@@ -1,21 +1,49 @@
 /// <reference types="vite/client" />
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
-const { VITE_SUPABASE_URL: url, VITE_SUPABASE_PUBLISHABLE_KEY: key, VITE_APP_URL: configuredAppUrl } = import.meta.env;
+const rawUrl = typeof import.meta.env.VITE_SUPABASE_URL === 'string' ? import.meta.env.VITE_SUPABASE_URL.trim() : '';
+const rawKey =
+  typeof import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY === 'string'
+    ? import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY.trim()
+    : '';
+const configuredAppUrl = typeof import.meta.env.VITE_APP_URL === 'string' ? import.meta.env.VITE_APP_URL.trim() : '';
 
 export const PASSWORD_RESET_REDIRECT_URL =
-  ((configuredAppUrl && configuredAppUrl.trim()) || 'https://duty-manager-ward-208.vercel.app').replace(/\/+$/, '') + '/';
+  (configuredAppUrl || 'https://duty-manager-ward-208.vercel.app').replace(/\/+$/, '') + '/';
 
-export const db: SupabaseClient | null =
-  url && key
-    ? createClient(url, key, {
-        auth: { persistSession: false, detectSessionInUrl: false, flowType: 'implicit' }
-      })
-    : null;
+function initSupabaseClient(): { client: SupabaseClient | null; configError: string } {
+  if (!rawUrl || !rawKey) {
+    return { client: null, configError: '' };
+  }
+  if (!/^https?:\/\//i.test(rawUrl)) {
+    return {
+      client: null,
+      configError: 'VITE_SUPABASE_URL must start with https:// (for example https://your-project.supabase.co).'
+    };
+  }
+  try {
+    const client = createClient(rawUrl, rawKey, {
+      auth: { persistSession: false, detectSessionInUrl: false, flowType: 'implicit' }
+    });
+    return { client, configError: '' };
+  } catch (err: any) {
+    return {
+      client: null,
+      configError: err?.message || 'Supabase client configuration is invalid.'
+    };
+  }
+}
+
+const initialized = initSupabaseClient();
+export const db: SupabaseClient | null = initialized.client;
+export const dbConfigError: string = initialized.configError;
 
 export function requireDb(): SupabaseClient {
   if (!db) {
-    throw new Error('Configure both Supabase variables (VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY) and reload.');
+    throw new Error(
+      dbConfigError ||
+        'Configure VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY in Settings → Secrets (AI Studio) or Environment Variables (Vercel) and reload.'
+    );
   }
   return db;
 }
