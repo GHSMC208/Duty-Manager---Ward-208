@@ -19,6 +19,7 @@ import {
   resolvePeerStatusForSwap,
   type RawDutyRequestRow
 } from '../lib/dutySwapUtils';
+import { StaffRequestsHistoryReport } from './StaffRequestsHistoryReport';
 
 function formatFriendlyRequestDate(dateStr?: string): string {
   if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr || '';
@@ -835,6 +836,7 @@ export function Access({
   const [passwordUserId, setPasswordUserId] = useState<string | null>(null);
   const [newPass, setNewPass] = useState('');
   const [confirmPass, setConfirmPass] = useState('');
+  const [reportStaffKey, setReportStaffKey] = useState<string | null>(null);
 
   function closePasswordEditor() {
     setPasswordUserId(null);
@@ -964,7 +966,7 @@ export function Access({
 
   return (
     <div className="space-y-5">
-      <section className={card}>
+      <section className={`${card} no-print`}>
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex-1">
             <h2 className="font-bold text-xl">Ward access</h2>
@@ -1210,6 +1212,21 @@ export function Access({
                 disabled={busy}
                 className={minor}
                 onClick={() => {
+                  setReportStaffKey(`member:${m.id}`);
+                  setTimeout(() => {
+                    document
+                      .getElementById('duty-requests-section')
+                      ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }, 50);
+                }}
+              >
+                3-Mo Report
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                className={minor}
+                onClick={() => {
                   setRenamingId(null);
                   setPendingConfirm(null);
                   msg('');
@@ -1329,6 +1346,8 @@ export function Access({
         assignments={assignments}
         publishedMonths={publishedMonths}
         theme={theme}
+        initialReportStaffKey={reportStaffKey}
+        onClearInitialReportStaff={() => setReportStaffKey(null)}
         onApplyApprovedRequest={onApplyApprovedRequest}
         onApplyApprovedSwap={onApplyApprovedSwap}
         onNavigateToMonth={onNavigateToMonth}
@@ -1344,6 +1363,8 @@ export function Requests({
   assignments = [],
   publishedMonths = {},
   theme = 'Professional',
+  initialReportStaffKey = null,
+  onClearInitialReportStaff,
   onApplyApprovedRequest,
   onApplyApprovedSwap,
   onNavigateToMonth
@@ -1354,6 +1375,8 @@ export function Requests({
   assignments?: Assignment[];
   publishedMonths?: Record<string, string>;
   theme?: ThemeType;
+  initialReportStaffKey?: string | null;
+  onClearInitialReportStaff?: () => void;
   onApplyApprovedRequest?: (req: ApprovedDutyRequestInput) => ApprovedDutyApplyResult;
   onApplyApprovedSwap?: (req: ApprovedDutySwapInput) => ApprovedDutySwapApplyResult;
   onNavigateToMonth?: (year: number, monthName: string) => void;
@@ -1362,6 +1385,8 @@ export function Requests({
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<'queue' | 'report'>('queue');
+  const [focusedReportStaffKey, setFocusedReportStaffKey] = useState<string | null>(initialReportStaffKey);
   const [filterTab, setFilterTab] = useState<'all' | 'needs_action' | 'swaps' | 'duties'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [applyNotice, setApplyNotice] = useState<{
@@ -1370,6 +1395,19 @@ export function Requests({
     year?: number;
     monthName?: string;
   } | null>(null);
+
+  useEffect(() => {
+    if (initialReportStaffKey && members) {
+      setFocusedReportStaffKey(initialReportStaffKey);
+      setViewMode('report');
+    }
+  }, [initialReportStaffKey, members]);
+
+  function openStaffReport(memberId?: string) {
+    if (!members) return;
+    setFocusedReportStaffKey(memberId ? `member:${memberId}` : null);
+    setViewMode('report');
+  }
 
   const now = new Date();
   const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -1821,23 +1859,54 @@ export function Requests({
       {/* Header Row */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
-          <h2 className={`text-lg font-bold tracking-tight ${headingText}`}>Duty Requests &amp; Swap Approvals</h2>
+          <h2 className={`text-lg font-bold tracking-tight ${headingText}`}>
+            {members && viewMode === 'report'
+              ? '3-Month Staff Requests History Report'
+              : 'Duty Requests & Swap Approvals'}
+          </h2>
           {members && (
             <p className={`text-xs ${mutedText}`}>
-              Shift swaps unlock for approval after both colleagues accept · Next-month duty codes (W, 1, 2, 3) sync to the rota grid automatically
+              {viewMode === 'report'
+                ? 'Review each staff member’s duty preferences and shift swaps across any 3-month period'
+                : 'Shift swaps unlock for approval after both colleagues accept · Next-month duty codes (W, 1, 2, 3) sync to the rota grid automatically'}
             </p>
           )}
         </div>
 
-        <button
-          type="button"
-          disabled={loading}
-          className={`px-3.5 py-2 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${secondaryActionBtn}`}
-          onClick={() => load().catch((e: any) => setStatus(e?.message || 'Refresh failed.'))}
-        >
-          <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
-          {loading ? 'Refreshing…' : 'Refresh'}
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0 no-print">
+          {members && (
+            <div className={`inline-flex items-center gap-1 p-1 rounded-xl border ${segmentWrap}`}>
+              <button
+                type="button"
+                onClick={() => setViewMode('queue')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  viewMode === 'queue' ? segmentActive : segmentInactive
+                }`}
+              >
+                Requests Queue
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('report')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  viewMode === 'report' ? segmentActive : segmentInactive
+                }`}
+              >
+                3-Month Staff Report
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            disabled={loading}
+            className={`px-3.5 py-2 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${secondaryActionBtn}`}
+            onClick={() => load().catch((e: any) => setStatus(e?.message || 'Refresh failed.'))}
+          >
+            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+            {loading ? 'Refreshing…' : 'Refresh'}
+          </button>
+        </div>
       </div>
 
       {/* Feedback Alerts */}
@@ -1896,72 +1965,91 @@ export function Requests({
         </form>
       )}
 
-      {/* Filter Bar + Search + Bulk Sync */}
-      {members && enrichedRows.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className={`inline-flex flex-wrap items-center gap-1 p-1 rounded-xl border ${segmentWrap}`}>
-            {(
-              [
-                { id: 'all', label: `All (${counts.all})` },
-                { id: 'needs_action', label: `Needs Action (${counts.needsAction})` },
-                { id: 'swaps', label: `Shift Swaps (${counts.swaps})` },
-                { id: 'duties', label: `Next Month Duties (${counts.duties})` }
-              ] as const
-            ).map(tab => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setFilterTab(tab.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap tabular-nums cursor-pointer ${
-                  filterTab === tab.id ? segmentActive : segmentInactive
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {counts.unsyncedDuties > 0 && (
-              <button
-                type="button"
-                onClick={handleSyncAllToGrid}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${primaryActionBtn}`}
-              >
-                Sync All to Grid ({counts.unsyncedDuties})
-              </button>
-            )}
-            <div className="relative">
-              <Search size={13} className={`absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none ${mutedText}`} />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
-                placeholder="Search staff or date…"
-                className={`pl-8 pr-3 py-1.5 rounded-lg border text-xs outline-none w-48 sm:w-56 ${inputClass}`}
-              />
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Empty State */}
-      {filteredRows.length === 0 ? (
-        <div className={`py-8 text-center border-t ${dividerClass}`}>
-          <p className={`text-sm font-medium ${headingText}`}>
-            {enrichedRows.length === 0
-              ? 'No duty requests yet'
-              : filterTab === 'needs_action'
-              ? 'No requests need your approval right now'
-              : 'No matching requests found'}
-          </p>
-          <p className={`text-xs mt-1 ${mutedText}`}>
-            {enrichedRows.length === 0
-              ? 'Shift swaps and next-month staff duty preferences will appear here.'
-              : 'Try switching filters or clearing the search box.'}
-          </p>
-        </div>
+      {/* 3-Month Staff History Report Mode (Admin) */}
+      {members && viewMode === 'report' ? (
+        <StaffRequestsHistoryReport
+          items={items}
+          members={members}
+          memberEmails={memberEmails}
+          staff={staff}
+          publishedMonths={publishedMonths}
+          theme={theme}
+          initialStaffKey={focusedReportStaffKey}
+          onClearInitialStaff={() => {
+            setFocusedReportStaffKey(null);
+            onClearInitialReportStaff?.();
+          }}
+          parseRequestedDutyShift={parseRequestedDutyShift}
+          findStaffMemberForRequest={findStaffMemberForRequest}
+        />
       ) : (
+        <>
+          {/* Filter Bar + Search + Bulk Sync */}
+          {members && enrichedRows.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className={`inline-flex flex-wrap items-center gap-1 p-1 rounded-xl border ${segmentWrap}`}>
+                {(
+                  [
+                    { id: 'all', label: `All (${counts.all})` },
+                    { id: 'needs_action', label: `Needs Action (${counts.needsAction})` },
+                    { id: 'swaps', label: `Shift Swaps (${counts.swaps})` },
+                    { id: 'duties', label: `Next Month Duties (${counts.duties})` }
+                  ] as const
+                ).map(tab => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setFilterTab(tab.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap tabular-nums cursor-pointer ${
+                      filterTab === tab.id ? segmentActive : segmentInactive
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {counts.unsyncedDuties > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleSyncAllToGrid}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${primaryActionBtn}`}
+                  >
+                    Sync All to Grid ({counts.unsyncedDuties})
+                  </button>
+                )}
+                <div className="relative">
+                  <Search size={13} className={`absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none ${mutedText}`} />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={e => setSearchQuery(e.target.value)}
+                    placeholder="Search staff or date…"
+                    className={`pl-8 pr-3 py-1.5 rounded-lg border text-xs outline-none w-48 sm:w-56 ${inputClass}`}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Empty State */}
+          {filteredRows.length === 0 ? (
+            <div className={`py-8 text-center border-t ${dividerClass}`}>
+              <p className={`text-sm font-medium ${headingText}`}>
+                {enrichedRows.length === 0
+                  ? 'No duty requests yet'
+                  : filterTab === 'needs_action'
+                  ? 'No requests need your approval right now'
+                  : 'No matching requests found'}
+              </p>
+              <p className={`text-xs mt-1 ${mutedText}`}>
+                {enrichedRows.length === 0
+                  ? 'Shift swaps and next-month staff duty preferences will appear here.'
+                  : 'Try switching filters or clearing the search box.'}
+              </p>
+            </div>
+          ) : (
         /* Clean Hairline-Divided Request List */
         <div className={`divide-y border-t ${dividerClass}`}>
           {filteredRows.map(row => {
@@ -2004,7 +2092,18 @@ export function Requests({
                 >
                   <div className="space-y-1 min-w-0 flex-1">
                     <div className={`text-sm font-semibold flex flex-wrap items-center gap-1.5 ${headingText}`}>
-                      <span>{ownerName}</span>
+                      {members ? (
+                        <button
+                          type="button"
+                          onClick={() => openStaffReport(r.owner)}
+                          title={`View 3-month request history report for ${ownerName}`}
+                          className="hover:underline cursor-pointer text-left"
+                        >
+                          {ownerName}
+                        </button>
+                      ) : (
+                        <span>{ownerName}</span>
+                      )}
                       <ArrowRightLeft size={13} className={mutedText} />
                       <span>{peerColleagueLabel}</span>
                       <span aria-hidden="true" className={mutedText}>·</span>
@@ -2105,7 +2204,18 @@ export function Requests({
                 className={`py-2.5 px-2 -mx-2 rounded-xl flex flex-wrap items-center justify-between gap-3 transition-colors ${rowHover}`}
               >
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0 flex-1 text-sm">
-                  <span className={`font-semibold ${headingText}`}>{ownerName}</span>
+                  {members ? (
+                    <button
+                      type="button"
+                      onClick={() => openStaffReport(r.owner)}
+                      title={`View 3-month request history report for ${ownerName}`}
+                      className={`font-semibold hover:underline cursor-pointer text-left ${headingText}`}
+                    >
+                      {ownerName}
+                    </button>
+                  ) : (
+                    <span className={`font-semibold ${headingText}`}>{ownerName}</span>
+                  )}
                   <span aria-hidden="true" className={mutedText}>·</span>
                   <span className={`font-mono text-xs tabular-nums ${mutedText}`}>
                     {formatFriendlyRequestDate(r.duty_date)}
@@ -2178,6 +2288,8 @@ export function Requests({
             );
           })}
         </div>
+      )}
+        </>
       )}
     </section>
   );
