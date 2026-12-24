@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { ArrowRightLeft, Check, CheckCircle2, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { ArrowRightLeft, CalendarClock, Check, CheckCircle2, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { MONTHS } from '../constants';
 import {
   ShiftType,
@@ -13,20 +13,26 @@ import {
 } from '../types';
 import { requireDb, run, logout, PASSWORD_RESET_REDIRECT_URL } from '../lib/cloudClient';
 import {
+  DUTY_REQUEST_DEADLINES_KEY,
   DUTY_SWAP_INBOX_KEY,
   HISTORY_PURGE_STATE_KEY,
   LOCAL_PENDING_SWAPS_KEY,
   buildSharedSwapInboxItems,
+  daysUntilDutyRequestDeadline,
   emptyHistoryPurgeState,
   filterOutPurgedRequests,
   filterOutPurgedSwapLogs,
+  getNextUnreleasedMonthKey,
   isDutySwapRequestText,
+  isPastDutyRequestDeadline,
   isSwapResponseRow,
   namesMatch,
+  parseDutyRequestDeadlines,
   parseDutySwapRequest,
   parseHistoryPurgeState,
   parseSwapResponseMarker,
   resolvePeerStatusForSwap,
+  type DutyRequestDeadlinesMap,
   type HistoryPurgeState,
   type RawDutyRequestRow,
   type SharedSwapInboxItem
@@ -1416,6 +1422,9 @@ export function Requests({
 }) {
   const [items, set] = useState<RawDutyRequestRow[]>([]);
   const [purgeState, setPurgeState] = useState<HistoryPurgeState>(() => emptyHistoryPurgeState());
+  const [deadlinesMap, setDeadlinesMap] = useState<DutyRequestDeadlinesMap>({});
+  const [deadlineDraftDate, setDeadlineDraftDate] = useState<string>('');
+  const [savingDeadline, setSavingDeadline] = useState(false);
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -1446,6 +1455,18 @@ export function Requests({
 
   const now = new Date();
   const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const nextUnreleasedMonthKey = useMemo(() => getNextUnreleasedMonthKey(publishedMonths), [publishedMonths]);
+  const nextUnreleasedMonthLabel = useMemo(() => {
+    const [y, m] = nextUnreleasedMonthKey.split('-').map(Number);
+    return new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  }, [nextUnreleasedMonthKey]);
+  const savedDeadlineDate = deadlinesMap[nextUnreleasedMonthKey]?.deadlineDate || '';
+  const isDeadlinePassed = isPastDutyRequestDeadline(savedDeadlineDate);
+  const daysLeftToDeadline = daysUntilDutyRequestDeadline(savedDeadlineDate);
+
+  useEffect(() => {
+    setDeadlineDraftDate(savedDeadlineDate);
+  }, [savedDeadlineDate, nextUnreleasedMonthKey]);
 
   const memberNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -1479,12 +1500,18 @@ export function Requests({
     setLoading(true);
     try {
       const client = requireDb();
-      const [list, purgeRosterRows] = await Promise.all([
+      const [list, metaRosterRows] = await Promise.all([
         run(client.from('w208_requests').select('*').order('created_at', { ascending: false })),
-        run(client.from('w208_rosters').select('month,rows').eq('month', HISTORY_PURGE_STATE_KEY)).catch(() => [])
+        run(
+          client
+            .from('w208_rosters')
+            .select('month,rows')
+            .in('month', [HISTORY_PURGE_STATE_KEY, DUTY_REQUEST_DEADLINES_KEY])
+        ).catch(() => [])
       ]);
-      const activePurge = parseHistoryPurgeState(purgeRosterRows);
+      const activePurge = parseHistoryPurgeState(metaRosterRows);
       setPurgeState(activePurge);
+      setDeadlinesMap(parseDutyRequestDeadlines(metaRosterRows));
       let rows: RawDutyRequestRow[] = filterOutPurgedRequests(Array.isArray(list) ? list : [], activePurge);
 
       // Automatically enter pending next-month unreleased duty code requests into the Rota Grid (no admin approval needed)
@@ -1770,6 +1797,74 @@ export function Requests({
     });
 
     return { deletedRequests, clearedLogs: totalClearedLogs };
+  }
+
+  async function handleSaveDeadline() {
+    if (!members || savingDeadline) return;
+    const cleanDate = deadlineDraftDate.trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+      setStatus('Please pick a valid deadline date.');
+      return;
+    }
+    setSavingDeadline(true);
+    setStatus('');
+    try {
+      const client = requireDb();
+      const nextMap: DutyRequestDeadlinesMap = {
+        ...deadlinesMap,
+        [nextUnreleasedMonthKey]: {
+          targetMonth: nextUnreleasedMonthKey,
+          deadlineDate: cleanDate,
+          updatedAt: new Date().toISOString()
+        }
+      };
+      await run(
+        client
+          .from('w208_rosters')
+          .upsert(
+            { month: DUTY_REQUEST_DEADLINES_KEY, rows: [nextMap], published_at: new Date().toISOString() },
+            { onConflict: 'month' }
+          )
+      );
+      setDeadlinesMap(nextMap);
+      setApplyNotice({
+        tone: 'success',
+        text: `Duty request deadline for ${nextUnreleasedMonthLabel} set to ${formatFriendlyRequestDate(cleanDate)}.`
+      });
+    } catch (e: any) {
+      setStatus(e?.message || 'Unable to save deadline date.');
+    } finally {
+      setSavingDeadline(false);
+    }
+  }
+
+  async function handleClearDeadline() {
+    if (!members || savingDeadline || !savedDeadlineDate) return;
+    setSavingDeadline(true);
+    setStatus('');
+    try {
+      const client = requireDb();
+      const nextMap: DutyRequestDeadlinesMap = { ...deadlinesMap };
+      delete nextMap[nextUnreleasedMonthKey];
+      await run(
+        client
+          .from('w208_rosters')
+          .upsert(
+            { month: DUTY_REQUEST_DEADLINES_KEY, rows: [nextMap], published_at: new Date().toISOString() },
+            { onConflict: 'month' }
+          )
+      );
+      setDeadlinesMap(nextMap);
+      setDeadlineDraftDate('');
+      setApplyNotice({
+        tone: 'success',
+        text: `Removed duty request deadline for ${nextUnreleasedMonthLabel}. Staff can now submit duty requests anytime.`
+      });
+    } catch (e: any) {
+      setStatus(e?.message || 'Unable to clear deadline date.');
+    } finally {
+      setSavingDeadline(false);
+    }
   }
 
   useEffect(() => {
@@ -2184,6 +2279,75 @@ export function Requests({
           </button>
         </div>
       </div>
+
+      {/* Next Unreleased Month Deadline Bar (Admin Only) */}
+      {members && (
+        <div
+          className={`rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 no-print ${
+            isNight
+              ? 'bg-slate-900/50 border-slate-700/70'
+              : theme === 'Day'
+              ? 'bg-stone-50/80 border-stone-200/80'
+              : 'bg-slate-50/70 border-slate-200/80'
+          }`}
+        >
+          <div className="space-y-0.5 min-w-0">
+            <div className={`text-xs font-semibold flex flex-wrap items-center gap-1.5 ${headingText}`}>
+              <CalendarClock size={14} className={mutedText} />
+              <span>Request Deadline</span>
+              <span aria-hidden="true" className={mutedText}>·</span>
+              <span>{nextUnreleasedMonthLabel} (Next Unreleased)</span>
+            </div>
+            <p className="text-xs tabular-nums">
+              {!savedDeadlineDate ? (
+                <span className={mutedText}>No deadline set · Staff can submit duty requests anytime</span>
+              ) : isDeadlinePassed ? (
+                <span className={isNight ? 'text-rose-300 font-medium' : 'text-rose-700 font-medium'}>
+                  Closed on {formatFriendlyRequestDate(savedDeadlineDate)} · Staff submissions are locked
+                </span>
+              ) : daysLeftToDeadline === 0 ? (
+                <span className={isNight ? 'text-amber-300 font-medium' : 'text-amber-700 font-medium'}>
+                  Closes today ({formatFriendlyRequestDate(savedDeadlineDate)}) · Last day for staff submissions
+                </span>
+              ) : (
+                <span className={isNight ? 'text-emerald-300 font-medium' : 'text-emerald-700 font-medium'}>
+                  Open until {formatFriendlyRequestDate(savedDeadlineDate)} · {daysLeftToDeadline}{' '}
+                  {daysLeftToDeadline === 1 ? 'day' : 'days'} left
+                </span>
+              )}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <input
+              type="date"
+              value={deadlineDraftDate}
+              disabled={savingDeadline}
+              aria-label={`Duty request deadline for ${nextUnreleasedMonthLabel}`}
+              onChange={e => setDeadlineDraftDate(e.target.value)}
+              className={`rounded-lg border px-2.5 py-1.5 text-xs font-mono tabular-nums outline-none ${inputClass}`}
+            />
+            <button
+              type="button"
+              disabled={savingDeadline || !deadlineDraftDate || deadlineDraftDate === savedDeadlineDate}
+              onClick={() => void handleSaveDeadline()}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${primaryActionBtn}`}
+            >
+              {savingDeadline ? 'Saving…' : savedDeadlineDate ? 'Update Deadline' : 'Set Deadline'}
+            </button>
+            {savedDeadlineDate && (
+              <button
+                type="button"
+                disabled={savingDeadline}
+                onClick={() => void handleClearDeadline()}
+                className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${secondaryActionBtn}`}
+              >
+                Clear
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Admin Delete / Reset History by Period Panel */}
       {members && resetPanelOpen && (

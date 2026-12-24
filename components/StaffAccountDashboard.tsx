@@ -33,16 +33,20 @@ import { requireDb, run, logout } from '../lib/cloudClient';
 import {
   DUTY_SWAP_INBOX_KEY,
   LOCAL_PENDING_SWAPS_KEY,
+  daysUntilDutyRequestDeadline,
   filterOutPurgedRequests,
   filterOutPurgedSwapLogs,
   formatSwapResponseText,
   isDutySwapRequestText,
+  isPastDutyRequestDeadline,
   isSwapResponseRow,
   namesMatch,
+  parseDutyRequestDeadlines,
   parseDutySwapRequest,
   parseHistoryPurgeState,
   parseSwapResponseMarker,
   sanitizeUserSwapNote,
+  type DutyRequestDeadlinesMap,
   type SharedSwapInboxItem,
   type PeerSwapStatus
 } from '../lib/dutySwapUtils';
@@ -239,6 +243,7 @@ function extractDutyCodeFromRequest(reqText: string): DutyRequestCode | null {
 export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = ({ account }) => {
   const [rosters, setRosters] = useState<PublishedRoster[]>([]);
   const [releasedAnnualLeavePlan, setReleasedAnnualLeavePlan] = useState<AnnualLeavePlanData | null>(null);
+  const [dutyRequestDeadlines, setDutyRequestDeadlines] = useState<DutyRequestDeadlinesMap>({});
   const [requests, setRequests] = useState<DutyRequestRecord[]>([]);
   const [sharedSwaps, setSharedSwaps] = useState<SharedSwapInboxItem[]>([]);
   const [respondingSwapId, setRespondingSwapId] = useState<string | null>(null);
@@ -378,11 +383,13 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
       }
 
       const purgeState = parseHistoryPurgeState(allRows);
+      const parsedDeadlines = parseDutyRequestDeadlines(allRows);
       const visibleRequests = filterOutPurgedRequests(Array.isArray(requestList) ? requestList : [], purgeState);
       const visibleSwaps = filterOutPurgedSwapLogs(loadedSwaps, purgeState);
 
       setRosters(normalizedRosters);
       setReleasedAnnualLeavePlan(latestPlan);
+      setDutyRequestDeadlines(parsedDeadlines);
       setRequests(visibleRequests);
       setSharedSwaps(visibleSwaps);
     } catch (e: any) {
@@ -423,6 +430,14 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
     return nextKey;
   }, [now, rostersByMonth, nextKey]);
   const nextUnreleasedPeriod = useMemo(() => parsePeriodKey(nextUnreleasedKey), [nextUnreleasedKey]);
+  const nextUnreleasedDeadlineDate = dutyRequestDeadlines[nextUnreleasedKey]?.deadlineDate || '';
+  const isNextUnreleasedDeadlinePassed = isPastDutyRequestDeadline(nextUnreleasedDeadlineDate);
+  const daysLeftNextUnreleasedDeadline = daysUntilDutyRequestDeadline(nextUnreleasedDeadlineDate);
+  const formatFriendlyDeadlineDate = (iso: string) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
+    const [y, m, d] = iso.split('-').map(Number);
+    return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  };
 
   const extraArchiveMonths = useMemo(
     () => rosters.filter(r => r.month !== prevKey && r.month !== currKey && r.month !== nextKey),
@@ -1021,6 +1036,13 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
     const cleanNote = requestNote.trim();
 
     if (isPopupCalendarMode) {
+      if (isNextUnreleasedDeadlinePassed) {
+        setRequestFeedback({
+          type: 'error',
+          text: `Duty requests for ${requestTargetPeriod.month} ${requestTargetPeriod.year} closed on ${formatFriendlyDeadlineDate(nextUnreleasedDeadlineDate)}. Contact your Ward Supervisor if you need an exception.`
+        });
+        return;
+      }
       if (selectedNextMonthEntries.length === 0) {
         setRequestFeedback({
           type: 'error',
@@ -2475,10 +2497,44 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                       {nextPeriod.month} {nextPeriod.year} is already released (Duty Exchange / Shift Swap only) — showing next unreleased month ({nextUnreleasedPeriod.month} {nextUnreleasedPeriod.year}) for advance duty requests.
                     </p>
                   )}
+                  {isPopupCalendarMode && nextUnreleasedDeadlineDate && (
+                    <div
+                      className={`mt-2.5 inline-flex flex-wrap items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl border ${
+                        isNextUnreleasedDeadlinePassed
+                          ? 'bg-rose-50 border-rose-200 text-rose-800'
+                          : daysLeftNextUnreleasedDeadline !== null && daysLeftNextUnreleasedDeadline <= 2
+                          ? 'bg-amber-50 border-amber-200 text-amber-900'
+                          : 'bg-slate-50 border-slate-200 text-slate-700'
+                      }`}
+                    >
+                      {isNextUnreleasedDeadlinePassed ? (
+                        <>
+                          <Lock size={13} className="shrink-0" />
+                          <span>
+                            Requests closed on {formatFriendlyDeadlineDate(nextUnreleasedDeadlineDate)} · Contact your Ward Supervisor for exceptions
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <Clock size={13} className="shrink-0" />
+                          <span className="tabular-nums">
+                            Submission deadline: {formatFriendlyDeadlineDate(nextUnreleasedDeadlineDate)}
+                            {daysLeftNextUnreleasedDeadline === 0
+                              ? ' · Closes today'
+                              : daysLeftNextUnreleasedDeadline !== null
+                              ? ` · ${daysLeftNextUnreleasedDeadline} ${daysLeftNextUnreleasedDeadline === 1 ? 'day' : 'days'} left`
+                              : ''}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div className="bg-indigo-50 px-4 py-2 rounded-2xl border border-indigo-100 text-xs font-black text-indigo-950 shrink-0">
-                  {activeSelectedDateCount > 0
+                  {isPopupCalendarMode && isNextUnreleasedDeadlinePassed
+                    ? 'Submissions Closed'
+                    : activeSelectedDateCount > 0
                     ? `${activeSelectedDateCount} Ready to Submit`
                     : submittedRequestsForTargetMonthCount > 0 && isPopupCalendarMode
                     ? `${submittedRequestsForTargetMonthCount} Submitted on Calendar`
@@ -2497,7 +2553,9 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                       {isPopupCalendarMode && (
                         <button
                           type="button"
+                          disabled={isNextUnreleasedDeadlinePassed}
                           onClick={() => {
+                            if (isNextUnreleasedDeadlinePassed) return;
                             setActivePopupDate(null);
                             setNextMonthDateCodes(prev => {
                               const next = { ...prev };
@@ -2510,14 +2568,16 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                               return next;
                             });
                           }}
-                          className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-[11px] font-bold transition cursor-pointer"
+                          className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 disabled:opacity-40 disabled:cursor-not-allowed text-amber-800 border border-amber-200 rounded-lg text-[11px] font-bold transition cursor-pointer"
                         >
                           + Select Weekends (Fri/Sat)
                         </button>
                       )}
                       <button
                         type="button"
+                        disabled={isPopupCalendarMode && isNextUnreleasedDeadlinePassed}
                         onClick={() => {
+                          if (isPopupCalendarMode && isNextUnreleasedDeadlinePassed) return;
                           setActivePopupDate(null);
                           setActiveSwapModalDate(null);
                           if (isPopupCalendarMode) {
@@ -2532,7 +2592,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                             });
                           }
                         }}
-                        className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-[11px] font-bold transition cursor-pointer"
+                        className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 disabled:opacity-40 disabled:cursor-not-allowed text-slate-600 rounded-lg text-[11px] font-bold transition cursor-pointer"
                       >
                         Clear All
                       </button>
@@ -2595,14 +2655,20 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                           <div key={dateStr} className={`relative ${isPopupOpen ? 'z-40' : ''}`}>
                             <button
                               type="button"
+                              disabled={isPopupCalendarMode && isNextUnreleasedDeadlinePassed}
                               onClick={() => {
                                 if (isPopupCalendarMode) {
+                                  if (isNextUnreleasedDeadlinePassed) return;
                                   setActivePopupDate(prev => (prev === dateStr ? null : dateStr));
                                 } else {
                                   handleOpenSwapModal(dateStr);
                                 }
                               }}
-                              className={`w-full p-2 rounded-xl border text-left transition-all flex flex-col justify-between h-16 cursor-pointer ${
+                              className={`w-full p-2 rounded-xl border text-left transition-all flex flex-col justify-between h-16 ${
+                                isPopupCalendarMode && isNextUnreleasedDeadlinePassed
+                                  ? 'opacity-70 cursor-not-allowed'
+                                  : 'cursor-pointer'
+                              } ${
                                 isPopupCalendarMode
                                   ? draftMeta
                                     ? `${draftMeta.cellClass} shadow-sm`
@@ -2858,14 +2924,17 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                     <input
                       type="text"
                       maxLength={320}
+                      disabled={isPopupCalendarMode && isNextUnreleasedDeadlinePassed}
                       value={requestNote}
                       onChange={e => setRequestNote(e.target.value)}
                       placeholder={
-                        isPopupCalendarMode
+                        isPopupCalendarMode && isNextUnreleasedDeadlinePassed
+                          ? `Submissions closed after ${formatFriendlyDeadlineDate(nextUnreleasedDeadlineDate)}`
+                          : isPopupCalendarMode
                           ? 'e.g. Family commitment / Requested shift preference...'
                           : 'e.g. Swap with [Colleague Name] — my Evening (2) for Morning (1)...'
                       }
-                      className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-medium text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500"
+                      className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-medium text-slate-800 outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50"
                     />
                   </div>
                 </div>
@@ -2890,12 +2959,14 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
 
                 <button
                   type="submit"
-                  disabled={submittingRequest}
-                  className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-2xl font-black text-xs uppercase tracking-wider transition-all shadow-lg shadow-indigo-600/20 flex items-center justify-center gap-2 cursor-pointer"
+                  disabled={submittingRequest || (isPopupCalendarMode && isNextUnreleasedDeadlinePassed)}
+                  className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-2xl font-black text-xs uppercase tracking-wider transition-all shadow-lg shadow-indigo-600/20 flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  <Send size={15} />
+                  {isPopupCalendarMode && isNextUnreleasedDeadlinePassed ? <Lock size={15} /> : <Send size={15} />}
                   {submittingRequest
                     ? 'Submitting Request…'
+                    : isPopupCalendarMode && isNextUnreleasedDeadlinePassed
+                    ? `Duty Requests Closed (Deadline ${formatFriendlyDeadlineDate(nextUnreleasedDeadlineDate)})`
                     : isPopupCalendarMode
                     ? `Submit Request for ${requestTargetPeriod.month} ${requestTargetPeriod.year} (${activeSelectedDateCount} Date${activeSelectedDateCount === 1 ? '' : 's'})`
                     : `Submit Duty Exchange / Shift Swap for ${requestTargetPeriod.month} ${requestTargetPeriod.year} (${activeSelectedDateCount} Date${activeSelectedDateCount === 1 ? '' : 's'})`}

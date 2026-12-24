@@ -2,9 +2,72 @@ import { ShiftType, type StaffMember } from '../types';
 
 export const DUTY_SWAP_INBOX_KEY = 'DUTY_SWAP_INBOX';
 export const HISTORY_PURGE_STATE_KEY = 'HISTORY_PURGE_STATE';
+export const DUTY_REQUEST_DEADLINES_KEY = 'DUTY_REQUEST_DEADLINES';
 export const LOCAL_PENDING_SWAPS_KEY = 'w208_pending_swaps_local_v1';
 
 export type PeerSwapStatus = 'pending' | 'accepted' | 'declined';
+
+export interface DutyRequestDeadlineEntry {
+  targetMonth: string; // YYYY-MM
+  deadlineDate: string; // YYYY-MM-DD (inclusive)
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export type DutyRequestDeadlinesMap = Record<string, DutyRequestDeadlineEntry>;
+
+export function getLocalTodayIso(baseDate: Date = new Date()): string {
+  return `${baseDate.getFullYear()}-${String(baseDate.getMonth() + 1).padStart(2, '0')}-${String(baseDate.getDate()).padStart(2, '0')}`;
+}
+
+export function getNextUnreleasedMonthKey(
+  publishedMonths: Record<string, unknown>,
+  baseDate: Date = new Date()
+): string {
+  for (let offset = 1; offset <= 12; offset++) {
+    const d = new Date(baseDate.getFullYear(), baseDate.getMonth() + offset, 1);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    if (!publishedMonths[key]) return key;
+  }
+  const fallback = new Date(baseDate.getFullYear(), baseDate.getMonth() + 1, 1);
+  return `${fallback.getFullYear()}-${String(fallback.getMonth() + 1).padStart(2, '0')}`;
+}
+
+export function parseDutyRequestDeadlines(rosterRows: unknown): DutyRequestDeadlinesMap {
+  if (!Array.isArray(rosterRows)) return {};
+  const row = rosterRows.find(
+    (r: any) => r?.month === DUTY_REQUEST_DEADLINES_KEY && Array.isArray(r?.rows) && r.rows.length > 0
+  ) as { rows?: unknown[] } | undefined;
+  const raw = row?.rows?.[0];
+  if (!raw || typeof raw !== 'object') return {};
+  const out: DutyRequestDeadlinesMap = {};
+  for (const [k, v] of Object.entries(raw as Record<string, any>)) {
+    if (!/^\d{4}-\d{2}$/.test(k) || !v || typeof v !== 'object') continue;
+    const deadlineDate = typeof v.deadlineDate === 'string' ? v.deadlineDate.trim() : '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(deadlineDate)) continue;
+    out[k] = {
+      targetMonth: k,
+      deadlineDate,
+      updatedAt: typeof v.updatedAt === 'string' ? v.updatedAt : undefined,
+      updatedBy: typeof v.updatedBy === 'string' ? v.updatedBy : undefined
+    };
+  }
+  return out;
+}
+
+export function isPastDutyRequestDeadline(deadlineDate?: string, todayIso: string = getLocalTodayIso()): boolean {
+  if (!deadlineDate || !/^\d{4}-\d{2}-\d{2}$/.test(deadlineDate)) return false;
+  return todayIso > deadlineDate;
+}
+
+export function daysUntilDutyRequestDeadline(deadlineDate?: string, todayIso: string = getLocalTodayIso()): number | null {
+  if (!deadlineDate || !/^\d{4}-\d{2}-\d{2}$/.test(deadlineDate)) return null;
+  const [ty, tm, td] = todayIso.split('-').map(Number);
+  const [dy, dm, dd] = deadlineDate.split('-').map(Number);
+  const todayUtc = Date.UTC(ty, tm - 1, td);
+  const deadlineUtc = Date.UTC(dy, dm - 1, dd);
+  return Math.round((deadlineUtc - todayUtc) / (24 * 60 * 60 * 1000));
+}
 
 export interface HistoryPurgeState {
   deletedRequestIds: string[];
