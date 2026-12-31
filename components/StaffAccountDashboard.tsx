@@ -1677,81 +1677,73 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
         )}
 
         {/* Navigation Sub-Tabs */}
-        <nav className="flex gap-2 border-b border-slate-200 pb-3 overflow-x-auto no-print">
+        <nav className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 border-b border-slate-200 pb-3 no-print">
           <button
             type="button"
             onClick={() => setActiveSubTab('card')}
-            className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs font-black uppercase transition-all cursor-pointer whitespace-nowrap ${
+            className={`flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 px-3 sm:px-5 py-2.5 min-h-[42px] rounded-2xl text-[11px] sm:text-xs font-black uppercase transition-all cursor-pointer whitespace-nowrap min-w-0 ${
               activeSubTab === 'card'
                 ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
                 : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
             }`}
           >
-            <CalendarIcon size={15} />
-            My Duty Card
+            <CalendarIcon size={15} className="shrink-0" />
+            <span className="truncate">My Duty Card</span>
           </button>
 
           <button
             type="button"
             onClick={() => setActiveSubTab('schedule')}
-            className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs font-black uppercase transition-all cursor-pointer whitespace-nowrap ${
+            className={`flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 px-3 sm:px-5 py-2.5 min-h-[42px] rounded-2xl text-[11px] sm:text-xs font-black uppercase transition-all cursor-pointer whitespace-nowrap min-w-0 ${
               activeSubTab === 'schedule'
                 ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
                 : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
             }`}
           >
-            <FileText size={15} />
-            Monthly Schedule List
+            <FileText size={15} className="shrink-0" />
+            <span className="truncate">Monthly Schedule</span>
           </button>
 
           <button
             type="button"
             onClick={() => setActiveSubTab('ward_grid')}
-            className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs font-black uppercase transition-all cursor-pointer whitespace-nowrap ${
+            className={`flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 px-3 sm:px-5 py-2.5 min-h-[42px] rounded-2xl text-[11px] sm:text-xs font-black uppercase transition-all cursor-pointer whitespace-nowrap min-w-0 ${
               activeSubTab === 'ward_grid'
                 ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
                 : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
             }`}
           >
-            <Table2 size={15} />
-            Ward Rota Grid
+            <Table2 size={15} className="shrink-0" />
+            <span className="truncate">Ward Rota Grid</span>
           </button>
 
           <button
             type="button"
             onClick={() => setActiveSubTab('annual_leave')}
-            className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs font-black uppercase transition-all cursor-pointer whitespace-nowrap ${
+            className={`flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 px-3 sm:px-5 py-2.5 min-h-[42px] rounded-2xl text-[11px] sm:text-xs font-black uppercase transition-all cursor-pointer whitespace-nowrap min-w-0 ${
               activeSubTab === 'annual_leave'
                 ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
                 : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
             }`}
           >
-            <CalendarRange size={15} />
-            Annual Leave Plan
-            {releasedAnnualLeavePlan && (
-              <span
-                className={`w-2 h-2 rounded-full ${
-                  activeSubTab === 'annual_leave' ? 'bg-emerald-300' : 'bg-emerald-500'
-                }`}
-                title="Released by Admin"
-              />
-            )}
+            <CalendarRange size={15} className="shrink-0" />
+            <span className="truncate">Annual Leave Plan</span>
           </button>
 
           <button
             type="button"
             onClick={() => setActiveSubTab('requests')}
-            className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs font-black uppercase transition-all cursor-pointer whitespace-nowrap ${
+            className={`col-span-2 sm:col-span-1 flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 px-3 sm:px-5 py-2.5 min-h-[42px] rounded-2xl text-[11px] sm:text-xs font-black uppercase transition-all cursor-pointer whitespace-nowrap min-w-0 ${
               activeSubTab === 'requests'
                 ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
                 : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
             }`}
           >
-            <Send size={15} />
-            Request Shift / Leave
+            <Send size={15} className="shrink-0" />
+            <span className="truncate">Request Shift / Leave</span>
             {pendingIncomingSwaps.length > 0 && (
               <span
-                className={`px-1.5 py-0.5 rounded-full text-[10px] font-black leading-none ${
+                className={`px-1.5 py-0.5 rounded-full text-[10px] font-black leading-none shrink-0 ${
                   activeSubTab === 'requests' ? 'bg-amber-400 text-slate-950' : 'bg-rose-600 text-white'
                 }`}
                 title={`${pendingIncomingSwaps.length} incoming Duty Exchange / Shift Swap request(s) awaiting your acceptance`}
@@ -1793,7 +1785,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
         {activeSubTab === 'card' && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             {/* Left 2 Columns: Personal Duty Calendar Card */}
-            <div className="lg:col-span-2 bg-slate-900/5 p-6 sm:p-8 rounded-3xl border border-slate-200 flex flex-col items-center justify-center space-y-6">
+            <div className="lg:col-span-2 bg-slate-900/5 p-4 sm:p-8 rounded-3xl border border-slate-200 flex flex-col items-center justify-center space-y-5 sm:space-y-6">
               <div className="flex flex-col sm:flex-row justify-between items-center w-full max-w-md gap-3">
                 <div className="text-center sm:text-left">
                   <h3 className="font-black text-slate-800 text-sm uppercase tracking-wider">
@@ -1816,17 +1808,19 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
               </div>
 
               {/* High-Fidelity Calendar Card */}
-              <div className="transform scale-110 sm:scale-125 my-6">
-                <CardLayout
-                  member={staffProfile}
-                  config={activeConfig}
-                  rosterTitle={wardName}
-                  footerText={cardFooterText}
-                  colorMode={cardColorMode}
-                  appTheme="Professional"
-                  gridCells={gridCellsTemplate}
-                  assignments={staffAssignments}
-                />
+              <div className="w-full flex justify-center py-3 sm:py-4 overflow-hidden">
+                <div className="transform scale-[1.12] sm:scale-125 my-3 sm:my-6 origin-center">
+                  <CardLayout
+                    member={staffProfile}
+                    config={activeConfig}
+                    rosterTitle={wardName}
+                    footerText={cardFooterText}
+                    colorMode={cardColorMode}
+                    appTheme="Professional"
+                    gridCells={gridCellsTemplate}
+                    assignments={staffAssignments}
+                  />
+                </div>
               </div>
 
               {/* Primary Card Action Buttons */}
@@ -2141,11 +2135,11 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
 
               <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto justify-start lg:justify-end">
                 {nursingWardRows.length > 0 && msaWardRows.length > 0 && (
-                  <div className="inline-flex bg-slate-100 p-0.5 rounded-xl border border-slate-200">
+                  <div className="inline-flex flex-wrap max-w-full bg-slate-100 p-0.5 rounded-xl border border-slate-200">
                     <button
                       type="button"
                       onClick={() => setWardGridRotaScope('nursing')}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-black transition cursor-pointer ${
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black transition cursor-pointer whitespace-nowrap ${
                         effectiveWardScope === 'nursing'
                           ? 'bg-indigo-600 text-white shadow-xs'
                           : 'text-slate-600 hover:text-slate-900'
@@ -2156,7 +2150,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                     <button
                       type="button"
                       onClick={() => setWardGridRotaScope('msa')}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-black transition cursor-pointer ${
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black transition cursor-pointer whitespace-nowrap ${
                         effectiveWardScope === 'msa'
                           ? 'bg-emerald-600 text-white shadow-xs'
                           : 'text-slate-600 hover:text-slate-900'
@@ -2773,7 +2767,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                                   handleOpenSwapModal(dateStr);
                                 }
                               }}
-                              className={`w-full p-2 rounded-xl border text-left transition-all flex flex-col justify-between h-16 ${
+                              className={`w-full p-1 sm:p-2 rounded-xl border text-left transition-all flex flex-col justify-between min-h-[56px] sm:h-16 overflow-hidden ${
                                 isPopupCalendarMode && isNextUnreleasedDeadlinePassed
                                   ? 'opacity-70 cursor-not-allowed'
                                   : 'cursor-pointer'

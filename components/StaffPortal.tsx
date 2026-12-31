@@ -1196,74 +1196,74 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
       )}
 
       {/* Navigation Sub-Tabs inside Staff Portal */}
-      <div className="flex gap-2 border-b border-slate-200 pb-2 overflow-x-auto no-print">
+      <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 border-b border-slate-200 pb-3 no-print">
         <button
           onClick={() => setActiveSubTab('card')}
-          className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs font-black uppercase transition-all ${
+          className={`flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 px-3 sm:px-5 py-2.5 min-h-[42px] rounded-2xl text-[11px] sm:text-xs font-black uppercase transition-all whitespace-nowrap min-w-0 cursor-pointer ${
             activeSubTab === 'card'
               ? 'bg-indigo-600 text-white shadow-md'
               : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
           }`}
         >
-          <CalendarIcon size={16} />
-          My Duty Card
+          <CalendarIcon size={15} className="shrink-0" />
+          <span className="truncate">My Duty Card</span>
         </button>
 
         <button
           onClick={() => setActiveSubTab('schedule')}
-          className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs font-black uppercase transition-all ${
+          className={`flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 px-3 sm:px-5 py-2.5 min-h-[42px] rounded-2xl text-[11px] sm:text-xs font-black uppercase transition-all whitespace-nowrap min-w-0 cursor-pointer ${
             activeSubTab === 'schedule'
               ? 'bg-indigo-600 text-white shadow-md'
               : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
           }`}
         >
-          <FileText size={16} />
-          Monthly Schedule List
+          <FileText size={15} className="shrink-0" />
+          <span className="truncate">Monthly Schedule</span>
         </button>
 
         {onSwitchTab && (
           <button
             type="button"
             onClick={() => onSwitchTab('Calendar')}
-            className="flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs font-black uppercase transition-all bg-white text-slate-600 hover:bg-slate-100 border border-slate-200 cursor-pointer"
+            className="flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 px-3 sm:px-5 py-2.5 min-h-[42px] rounded-2xl text-[11px] sm:text-xs font-black uppercase transition-all bg-white text-slate-600 hover:bg-slate-100 border border-slate-200 cursor-pointer whitespace-nowrap min-w-0"
           >
-            <Table2 size={16} />
-            Ward Rota Grid
+            <Table2 size={15} className="shrink-0" />
+            <span className="truncate">Ward Rota Grid</span>
           </button>
         )}
 
         <button
           onClick={() => setActiveSubTab('annual_leave')}
-          className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs font-black uppercase transition-all cursor-pointer ${
+          className={`flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 px-3 sm:px-5 py-2.5 min-h-[42px] rounded-2xl text-[11px] sm:text-xs font-black uppercase transition-all cursor-pointer whitespace-nowrap min-w-0 ${
             activeSubTab === 'annual_leave'
               ? 'bg-indigo-600 text-white shadow-md'
               : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
           }`}
         >
-          <CalendarRange size={16} />
-          Annual Leave Plan
+          <CalendarRange size={15} className="shrink-0" />
+          <span className="truncate">Annual Leave Plan</span>
         </button>
 
         <button
           onClick={() => setActiveSubTab('requests')}
-          className={`flex items-center gap-2 px-5 py-2.5 rounded-2xl text-xs font-black uppercase transition-all ${
+          className={`col-span-2 sm:col-span-1 flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 px-3 sm:px-5 py-2.5 min-h-[42px] rounded-2xl text-[11px] sm:text-xs font-black uppercase transition-all whitespace-nowrap min-w-0 cursor-pointer ${
             activeSubTab === 'requests'
               ? 'bg-indigo-600 text-white shadow-md'
               : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
           }`}
         >
-          <Send size={16} />
-          Request Shift / Leave
+          <Send size={15} className="shrink-0" />
+          <span className="truncate">Request Shift / Leave</span>
         </button>
       </div>
 
       {/* SUB-TAB 1: MY DUTY CARD VIEW */}
       {activeSubTab === 'card' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 sm:gap-6">
           {/* Main Duty Card Display */}
-          <div className="lg:col-span-2 bg-slate-900/5 p-6 rounded-3xl border border-slate-200 flex flex-col items-center justify-center space-y-6">
+          <div className="lg:col-span-2 bg-slate-900/5 p-4 sm:p-6 rounded-3xl border border-slate-200 flex flex-col items-center justify-center space-y-5 sm:space-y-6">
             <div className="flex flex-col sm:flex-row justify-between items-center w-full max-w-md gap-3">
-              <div>
+              <div className="text-center sm:text-left">
                 <h3 className="font-black text-slate-800 text-sm uppercase tracking-wider">
                   Personal Duty Calendar Card
                 </h3>
@@ -1283,17 +1283,19 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
             </div>
 
             {/* Render High-Fidelity Card */}
-            <div className="print-card-item transform scale-110 sm:scale-125 my-6">
-              <CardLayout 
-                member={currentStaff}
-                config={activeConfig}
-                rosterTitle={config.wardName || '208 CCU'}
-                footerText={config.cardFooterText?.trim() || `Done By ${config.wardName || 'Ward'}`}
-                colorMode={cardColorMode}
-                appTheme={appTheme}
-                gridCells={gridCellsTemplate}
-                assignments={assignments}
-              />
+            <div className="w-full flex justify-center py-3 sm:py-4 overflow-hidden">
+              <div className="print-card-item transform scale-[1.12] sm:scale-125 my-3 sm:my-6 origin-center">
+                <CardLayout 
+                  member={currentStaff}
+                  config={activeConfig}
+                  rosterTitle={config.wardName || '208 CCU'}
+                  footerText={config.cardFooterText?.trim() || `Done By ${config.wardName || 'Ward'}`}
+                  colorMode={cardColorMode}
+                  appTheme={appTheme}
+                  gridCells={gridCellsTemplate}
+                  assignments={assignments}
+                />
+              </div>
             </div>
 
             {/* Actions for Duty Card */}

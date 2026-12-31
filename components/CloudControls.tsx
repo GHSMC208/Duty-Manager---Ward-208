@@ -2227,13 +2227,13 @@ export function Requests({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0 no-print">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto no-print">
           {members && (
-            <div className={`inline-flex items-center gap-1 p-1 rounded-xl border ${segmentWrap}`}>
+            <div className={`w-full sm:w-auto grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 rounded-xl border ${segmentWrap}`}>
               <button
                 type="button"
                 onClick={() => setViewMode('queue')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                className={`px-3 py-2 sm:py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer text-center ${
                   viewMode === 'queue' ? segmentActive : segmentInactive
                 }`}
               >
@@ -2242,7 +2242,7 @@ export function Requests({
               <button
                 type="button"
                 onClick={() => setViewMode('report')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                className={`px-3 py-2 sm:py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer text-center ${
                   viewMode === 'report' ? segmentActive : segmentInactive
                 }`}
               >

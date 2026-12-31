@@ -2208,7 +2208,7 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
 
   return (
     <div
-      className={`w-full min-h-screen max-w-[100vw] mx-auto px-2 sm:px-4 py-8 overflow-x-hidden transition-all duration-500 print:bg-white print:text-black print:p-0 print:m-0 print:min-h-0 ${themeClasses[theme]}`}
+      className={`w-full min-h-screen max-w-[100vw] mx-auto px-2 sm:px-4 py-4 sm:py-8 overflow-x-hidden transition-all duration-500 print:bg-white print:text-black print:p-0 print:m-0 print:min-h-0 ${themeClasses[theme]}`}
     >
       <Controls
         data={{ staff, config, assignments, ward, users, annualLeavePlan }}
@@ -2221,7 +2221,7 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
         onPublishedMonthsChange={setPublishedMonths}
       />
       {/* Header */}
-      <header className="flex flex-col items-center mb-8 no-print gap-4">
+      <header className="flex flex-col items-center mb-5 sm:mb-8 no-print gap-3 sm:gap-4">
         <div className="text-center">
           <h1
             className={`text-3xl sm:text-4xl font-extrabold mb-1 tracking-tight transition-colors duration-300 ${
@@ -2255,7 +2255,7 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
               : 'bg-white border-slate-200/90 text-slate-800 shadow-2xs'
           }`}
         >
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center justify-center gap-2">
             {isCurrentUserAdmin ? (
               <span className={`px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 border ${
                 theme === 'Night'
@@ -2296,9 +2296,9 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
               </span>
             )}
 
-            <div className={`text-xs font-semibold flex items-center gap-1.5 ${theme === 'Night' ? 'text-slate-100' : 'text-slate-800'}`}>
+            <div className={`text-xs font-semibold flex flex-wrap items-center justify-center gap-1.5 ${theme === 'Night' ? 'text-slate-100' : 'text-slate-800'}`}>
               <span>{currentUser.name}</span>
-              <span className={`text-[11px] font-mono font-normal ${theme === 'Night' ? 'text-slate-400' : 'text-slate-500'}`}>({currentUser.email})</span>
+              <span className={`text-[11px] font-mono font-normal break-all sm:break-normal ${theme === 'Night' ? 'text-slate-400' : 'text-slate-500'}`}>({currentUser.email})</span>
             </div>
           </div>
 
@@ -2390,9 +2390,13 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
       </div>
 
       {/* Navigation Bar */}
-      <nav className="flex justify-center mb-6 no-print">
+      <nav className="flex justify-center mb-5 sm:mb-6 no-print">
         <div
-          className={`p-1.5 rounded-2xl border flex flex-wrap sm:flex-nowrap gap-1.5 w-full xl:w-5/6 mx-auto transition-colors duration-300 ${
+          className={`p-1.5 rounded-2xl border ${
+            visibleTabs.length > 4
+              ? 'grid grid-cols-2 sm:grid-cols-4 xl:flex xl:flex-nowrap'
+              : 'grid grid-cols-2 sm:flex sm:flex-nowrap'
+          } gap-1.5 w-full xl:w-5/6 mx-auto transition-colors duration-300 ${
             theme === 'Night'
               ? 'bg-[#18202c] border-slate-700/80 shadow-md'
               : theme === 'Day'
@@ -2437,7 +2441,7 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id as TabType)}
-                className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-3 sm:px-4 rounded-xl transition-all duration-150 text-xs sm:text-sm font-semibold border cursor-pointer whitespace-nowrap ${
+                className={`xl:flex-1 flex items-center justify-center gap-1.5 sm:gap-2 min-h-[42px] py-2 px-2.5 sm:px-3.5 rounded-xl transition-all duration-150 text-xs sm:text-[13px] font-semibold border cursor-pointer whitespace-nowrap min-w-0 ${
                   isActive ? activeClass : inactiveClass
                 }`}
               >

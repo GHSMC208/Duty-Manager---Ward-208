@@ -699,13 +699,13 @@ export const AdminDutyCardView: React.FC<AdminDutyCardViewProps> = ({
           </div>
 
           {/* Linked Admin / Staff Selector + License Card */}
-          <div className="flex flex-wrap items-center gap-2.5">
-            <label className="flex items-center gap-2 text-xs font-bold">
-              <span className={isNight ? 'text-slate-400' : 'text-slate-500'}>Duty Profile:</span>
+          <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto">
+            <label className="flex flex-wrap sm:flex-nowrap items-center gap-2 text-xs font-bold w-full sm:w-auto">
+              <span className={`shrink-0 ${isNight ? 'text-slate-400' : 'text-slate-500'}`}>Duty Profile:</span>
               <select
                 value={selectedMember.id}
                 onChange={e => handleSelectStaffId(e.target.value)}
-                className={`px-3 py-2 rounded-xl border text-xs font-bold max-w-[230px] cursor-pointer ${
+                className={`flex-1 sm:flex-initial min-w-0 w-full sm:max-w-[230px] px-3 py-2 min-h-[40px] rounded-xl border text-xs font-bold cursor-pointer ${
                   isNight
                     ? 'bg-[#11161f] border-slate-700 text-slate-100'
                     : 'bg-slate-50 border-slate-200 text-slate-800'
@@ -724,7 +724,7 @@ export const AdminDutyCardView: React.FC<AdminDutyCardViewProps> = ({
               <button
                 type="button"
                 onClick={() => setIsLicenseModalOpen(true)}
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-bold border transition cursor-pointer whitespace-nowrap shrink-0 ${
                   isNight
                     ? 'bg-slate-800 border-slate-700 text-sky-300 hover:bg-slate-700'
                     : 'bg-indigo-50 border-indigo-200 text-indigo-700 hover:bg-indigo-100'
@@ -739,7 +739,7 @@ export const AdminDutyCardView: React.FC<AdminDutyCardViewProps> = ({
 
         {/* Period Switcher + Sub-view Tabs */}
         <div
-          className={`pt-3.5 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+          className={`pt-3.5 border-t flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
             isNight ? 'border-slate-700/80' : 'border-slate-100'
           }`}
         >
@@ -768,14 +768,14 @@ export const AdminDutyCardView: React.FC<AdminDutyCardViewProps> = ({
           </div>
 
           <div
-            className={`inline-flex p-1 rounded-xl border self-start sm:self-auto ${
+            className={`w-full lg:w-auto flex flex-wrap gap-1 p-1 rounded-xl border ${
               isNight ? 'bg-[#11161f] border-slate-700' : 'bg-slate-100 border-slate-200'
             }`}
           >
             <button
               type="button"
               onClick={() => setActiveSubTab('card')}
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer whitespace-nowrap ${
+              className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3 py-2 min-h-[40px] rounded-lg text-xs font-bold transition cursor-pointer whitespace-nowrap ${
                 activeSubTab === 'card'
                   ? isNight
                     ? 'bg-slate-700 text-white'
@@ -785,13 +785,13 @@ export const AdminDutyCardView: React.FC<AdminDutyCardViewProps> = ({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <CalendarIcon size={14} />
-              Duty Card
+              <CalendarIcon size={14} className="shrink-0" />
+              <span>Duty Card</span>
             </button>
             <button
               type="button"
               onClick={() => setActiveSubTab('schedule')}
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer whitespace-nowrap ${
+              className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3 py-2 min-h-[40px] rounded-lg text-xs font-bold transition cursor-pointer whitespace-nowrap ${
                 activeSubTab === 'schedule'
                   ? isNight
                     ? 'bg-slate-700 text-white'
@@ -801,13 +801,13 @@ export const AdminDutyCardView: React.FC<AdminDutyCardViewProps> = ({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <FileText size={14} />
-              Monthly Schedule List
+              <FileText size={14} className="shrink-0" />
+              <span>Monthly Schedule</span>
             </button>
             <button
               type="button"
               onClick={() => setActiveSubTab('exchange')}
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer whitespace-nowrap ${
+              className={`flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3 py-2 min-h-[40px] rounded-lg text-xs font-bold transition cursor-pointer whitespace-nowrap ${
                 activeSubTab === 'exchange'
                   ? isNight
                     ? 'bg-slate-700 text-white'
@@ -817,8 +817,8 @@ export const AdminDutyCardView: React.FC<AdminDutyCardViewProps> = ({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <ArrowLeftRight size={14} />
-              Duty Exchange
+              <ArrowLeftRight size={14} className="shrink-0" />
+              <span>Duty Exchange</span>
               {swapAttentionCount > 0 && (
                 <span className="ml-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-black leading-none bg-amber-500 text-white tabular-nums">
                   {swapAttentionCount}
@@ -831,10 +831,10 @@ export const AdminDutyCardView: React.FC<AdminDutyCardViewProps> = ({
 
       {/* SUB-TAB 1: DUTY CARD + MONTHLY DUTY SUMMARY */}
       {activeSubTab === 'card' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
           {/* Left: Duty Card & Actions */}
           <div
-            className={`lg:col-span-7 p-6 rounded-3xl border shadow-sm space-y-5 flex flex-col items-center print:border-0 print:shadow-none print:p-0 ${
+            className={`lg:col-span-7 p-4 sm:p-6 rounded-3xl border shadow-sm space-y-5 flex flex-col items-center print:border-0 print:shadow-none print:p-0 ${
               isNight ? 'bg-[#18202c] border-slate-700/90' : 'bg-white border-slate-200'
             }`}
           >
@@ -883,8 +883,8 @@ export const AdminDutyCardView: React.FC<AdminDutyCardViewProps> = ({
             </div>
 
             {/* Scaled Duty Card */}
-            <div className="admin-duty-card-print-wrap w-full flex justify-center py-6 sm:py-10 overflow-x-auto">
-              <div className="admin-duty-card-scale transform scale-125 sm:scale-150 origin-center my-6 sm:my-10">
+            <div className="admin-duty-card-print-wrap w-full flex justify-center py-4 sm:py-10 overflow-hidden">
+              <div className="admin-duty-card-scale transform scale-[1.12] sm:scale-150 origin-center my-3 sm:my-10">
                 <CardLayout
                   member={selectedMember}
                   config={displayConfig}
@@ -1273,18 +1273,18 @@ export const AdminDutyCardView: React.FC<AdminDutyCardViewProps> = ({
           {/* Request New Duty Exchange Calendar Form */}
           <form
             onSubmit={handleSubmitAdminSwaps}
-            className={`p-6 rounded-3xl border shadow-sm space-y-5 ${
+            className={`p-4 sm:p-6 rounded-3xl border shadow-sm space-y-5 ${
               isNight ? 'bg-[#18202c] border-slate-700/90 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
             }`}
           >
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
-                <h3 className="text-base font-black flex items-center gap-2">
-                  <ArrowLeftRight size={17} className="text-indigo-500" />
-                  Request Duty Exchange / Shift Swap ({activePeriod.month} {activePeriod.year})
+                <h3 className="text-sm sm:text-base font-black flex items-center gap-2">
+                  <ArrowLeftRight size={17} className="text-indigo-500 shrink-0" />
+                  <span>Request Duty Exchange / Shift Swap ({activePeriod.month} {activePeriod.year})</span>
                 </h3>
                 <p className={`text-xs mt-0.5 ${isNight ? 'text-slate-400' : 'text-slate-500'}`}>
-                  Click any date on your calendar to choose a colleague and swap date. The colleague will receive your request in their Staff Portal to accept or decline before the rota is updated.
+                  Tap any date on your calendar to choose a colleague and swap date. The colleague will receive your request in their Staff Portal to accept or decline before the rota is updated.
                 </p>
               </div>
               {selectedSwapEntries.length > 0 && (
@@ -1304,11 +1304,11 @@ export const AdminDutyCardView: React.FC<AdminDutyCardViewProps> = ({
 
             {/* Interactive Monthly Swap Calendar */}
             <div
-              className={`rounded-2xl border p-3 sm:p-4 ${
+              className={`rounded-2xl border p-2 sm:p-4 ${
                 isNight ? 'bg-[#11161f] border-slate-700' : 'bg-slate-50/70 border-slate-200'
               }`}
             >
-              <div className="grid grid-cols-7 gap-1.5 mb-2 text-center text-[10px] font-black uppercase tracking-wider">
+              <div className="grid grid-cols-7 gap-1 sm:gap-1.5 mb-2 text-center text-[10px] font-black uppercase tracking-wider">
                 {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d, idx) => (
                   <div
                     key={d}
@@ -1318,10 +1318,10 @@ export const AdminDutyCardView: React.FC<AdminDutyCardViewProps> = ({
                   </div>
                 ))}
               </div>
-              <div className="grid grid-cols-7 gap-1.5 tabular-nums">
+              <div className="grid grid-cols-7 gap-1 sm:gap-1.5 tabular-nums">
                 {gridCells.map((cell, idx) => {
                   if (cell.isPadding || !cell.dateStr) {
-                    return <div key={`pad-${idx}`} className="h-16 sm:h-18 rounded-xl" />;
+                    return <div key={`pad-${idx}`} className="min-h-[54px] sm:h-18 rounded-xl" />;
                   }
                   const dateStr = cell.dateStr;
                   const myShift = getShiftForMemberOnDate(selectedMember.id, dateStr);
@@ -1333,7 +1333,7 @@ export const AdminDutyCardView: React.FC<AdminDutyCardViewProps> = ({
                       key={dateStr}
                       type="button"
                       onClick={() => openSwapModalForDate(dateStr)}
-                      className={`h-16 sm:h-18 p-2 rounded-xl border text-left flex flex-col justify-between transition cursor-pointer ${
+                      className={`min-h-[54px] sm:h-18 p-1 sm:p-2 rounded-xl border text-left flex flex-col justify-between transition cursor-pointer overflow-hidden ${
                         queued
                           ? 'bg-indigo-600 border-indigo-600 text-white shadow-sm'
                           : isNight
@@ -1345,11 +1345,11 @@ export const AdminDutyCardView: React.FC<AdminDutyCardViewProps> = ({
                           : 'bg-white border-slate-200 hover:border-indigo-400 text-slate-900'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-xs font-black">{cell.dayNum}</span>
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-0.5 sm:gap-1">
+                        <span className="text-[11px] sm:text-xs font-black leading-none">{cell.dayNum}</span>
                         {myShift && (
                           <span
-                            className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-black leading-none ${
+                            className={`self-start sm:self-auto px-1 sm:px-1.5 py-0.5 rounded text-[9px] sm:text-[10px] font-mono font-black leading-none ${
                               queued
                                 ? 'bg-white/20 text-white'
                                 : isNight
@@ -1362,16 +1362,16 @@ export const AdminDutyCardView: React.FC<AdminDutyCardViewProps> = ({
                         )}
                       </div>
                       {queued ? (
-                        <span className="text-[10px] font-bold truncate leading-tight text-indigo-100">
+                        <span className="text-[9px] sm:text-[10px] font-bold truncate leading-tight text-indigo-100">
                           ⇄ {queued.targetStaffName.split(' ')[0]}
                         </span>
                       ) : (
                         <span
-                          className={`text-[9px] font-semibold truncate ${
+                          className={`hidden sm:block text-[9px] font-semibold truncate ${
                             isNight ? 'text-slate-500' : 'text-slate-400'
                           }`}
                         >
-                          Click to swap
+                          Tap to swap
                         </span>
                       )}
                     </button>

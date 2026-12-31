@@ -680,21 +680,21 @@ const CalendarView: React.FC<Props> = ({
 
       {/* Dedicated Duty Rota Switcher: Nursing Duty Rota vs MSA Duty Rota */}
       <div className="p-3 bg-white rounded-2xl border border-slate-200/90 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex p-1 bg-slate-100 rounded-xl border border-slate-200">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          <div className="grid grid-cols-2 sm:inline-flex w-full sm:w-auto gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200">
             <button
               type="button"
               onClick={() => setRotaScope('nursing')}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-black uppercase tracking-wider transition-all cursor-pointer ${
+              className={`flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 min-h-[40px] rounded-lg text-xs font-black uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap ${
                 rotaScope === 'nursing'
                   ? 'bg-slate-900 text-white shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Users size={14} />
-              <span>Nursing Duty Rota</span>
+              <Users size={14} className="shrink-0" />
+              <span className="truncate">Nursing Rota</span>
               <span
-                className={`px-1.5 py-0.5 rounded-md text-[10px] font-black ${
+                className={`px-1.5 py-0.5 rounded-md text-[10px] font-black shrink-0 ${
                   rotaScope === 'nursing' ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
                 }`}
               >
@@ -705,16 +705,16 @@ const CalendarView: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => setRotaScope('msa')}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-black uppercase tracking-wider transition-all cursor-pointer ${
+              className={`flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 min-h-[40px] rounded-lg text-xs font-black uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap ${
                 rotaScope === 'msa'
                   ? 'bg-emerald-700 text-white shadow-xs'
                   : 'text-slate-600 hover:text-emerald-800'
               }`}
             >
-              <Users size={14} />
-              <span>MSA Duty Rota</span>
+              <Users size={14} className="shrink-0" />
+              <span className="truncate">MSA Rota</span>
               <span
-                className={`px-1.5 py-0.5 rounded-md text-[10px] font-black ${
+                className={`px-1.5 py-0.5 rounded-md text-[10px] font-black shrink-0 ${
                   rotaScope === 'msa' ? 'bg-white/20 text-white' : 'bg-emerald-100 text-emerald-800'
                 }`}
               >
@@ -762,55 +762,55 @@ const CalendarView: React.FC<Props> = ({
           </div>
 
           {/* Roster View Mode Segmented Controls */}
-          <div className="flex p-1 bg-slate-100/90 rounded-xl border border-slate-200 shadow-inner">
+          <div className="w-full sm:w-auto grid grid-cols-2 sm:inline-flex gap-1 p-1 bg-slate-100/90 rounded-xl border border-slate-200 shadow-inner">
             <button
               onClick={() => setViewMode('table')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black uppercase tracking-wider transition-all cursor-pointer ${
+              className={`flex items-center justify-center gap-1.5 px-3 py-2 min-h-[38px] rounded-lg text-xs font-black uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap ${
                 activeViewMode === 'table'
                   ? 'bg-white text-blue-600 shadow-xs'
                   : 'text-slate-500 hover:text-slate-800'
               }`}
             >
-              <Table2 size={14} />
-              Table Grid
+              <Table2 size={14} className="shrink-0" />
+              <span>Table Grid</span>
             </button>
             {!isStaffOrMsa && !isHeadNurse && (
               <button
                 onClick={() => setViewMode('cards')}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black uppercase tracking-wider transition-all cursor-pointer ${
+                className={`flex items-center justify-center gap-1.5 px-3 py-2 min-h-[38px] rounded-lg text-xs font-black uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap ${
                   activeViewMode === 'cards'
                     ? 'bg-white text-blue-600 shadow-xs'
                     : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
-                <Layers size={14} />
-                Staff Cards
+                <Layers size={14} className="shrink-0" />
+                <span>Staff Cards</span>
               </button>
             )}
             {!isStaffOrMsa && !isHeadNurse && (
               <button
                 onClick={() => setViewMode('daily')}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black uppercase tracking-wider transition-all cursor-pointer ${
+                className={`flex items-center justify-center gap-1.5 px-3 py-2 min-h-[38px] rounded-lg text-xs font-black uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap ${
                   activeViewMode === 'daily'
                     ? 'bg-white text-blue-600 shadow-xs'
                     : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
-                <ICONS.Save size={14} />
-                Daily Sheet
+                <ICONS.Save size={14} className="shrink-0" />
+                <span>Daily Sheet</span>
               </button>
             )}
             {!isStaffOrMsa && (
               <button
                 onClick={() => setViewMode('oncall')}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black uppercase tracking-wider transition-all cursor-pointer ${
+                className={`flex items-center justify-center gap-1.5 px-3 py-2 min-h-[38px] rounded-lg text-xs font-black uppercase tracking-wider transition-all cursor-pointer whitespace-nowrap ${
                   activeViewMode === 'oncall'
                     ? 'bg-white text-blue-600 shadow-xs'
                     : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
-                <PhoneCall size={14} />
-                On-Call List
+                <PhoneCall size={14} className="shrink-0" />
+                <span>On-Call List</span>
               </button>
             )}
           </div>
@@ -818,7 +818,7 @@ const CalendarView: React.FC<Props> = ({
 
         {/* Right: Actions Toolbar (Edit Mode, Reset, Import, Export, Print) */}
         {activeViewMode === 'table' && (
-          <div className="flex flex-wrap items-center gap-2 w-full xl:w-auto justify-end shrink-0 pt-2 xl:pt-0 border-t xl:border-t-0 border-slate-100">
+          <div className="flex flex-wrap items-center gap-2 w-full xl:w-auto justify-start sm:justify-end shrink-0 pt-2 xl:pt-0 border-t xl:border-t-0 border-slate-100">
             {/* Edit / View Mode Switch for Supervisors */}
             {canEdit ? (
               <div className="flex p-0.5 bg-slate-100 rounded-xl border border-slate-200">
