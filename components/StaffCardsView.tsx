@@ -1,8 +1,9 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { motion } from 'motion/react';
-import { Phone, User } from 'lucide-react';
+import { Phone, Share2, User } from 'lucide-react';
 import { StaffMember, RosterConfig, Assignment, ShiftType, ThemeType } from '../types';
 import { ICONS, MONTHS, THEME_SHIFT_STYLES } from '../constants';
+import { shareDutyCardAsImage } from '../utils/dutyCardImage';
 
 interface Props {
   staff: StaffMember[];
@@ -43,6 +44,23 @@ const StaffCardsView: React.FC<Props> = ({
     staff.map(s => s.id)
   );
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [sharingStaffId, setSharingStaffId] = useState<string | null>(null);
+
+  const handleShareMemberCard = async (member: StaffMember) => {
+    if (sharingStaffId) return;
+    setSharingStaffId(member.id);
+    await shareDutyCardAsImage({
+      member,
+      config,
+      rosterTitle,
+      footerText,
+      colorMode,
+      appTheme,
+      gridCells: gridCellsTemplate,
+      assignments
+    });
+    setSharingStaffId(null);
+  };
 
   // Date constants and math
   const monthIdx = useMemo(() => {
@@ -415,8 +433,18 @@ const StaffCardsView: React.FC<Props> = ({
                 >
                   <div className="absolute top-2.5 right-2.5 flex gap-1.5 no-print z-20">
                     <button
+                      type="button"
+                      onClick={() => handleShareMemberCard(member)}
+                      disabled={sharingStaffId === member.id}
+                      className="p-1.5 bg-teal-50 text-teal-700 hover:bg-teal-600 hover:text-white disabled:opacity-50 rounded-lg transition border border-teal-200 cursor-pointer"
+                      title="Share or save duty card as picture"
+                    >
+                      <Share2 size={12} />
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => toggleStaffSelection(member.id)}
-                      className="p-1.5 bg-gray-50 text-gray-400 hover:text-rose-500 hover:bg-rose-50 rounded-lg transition border border-gray-100"
+                      className="p-1.5 bg-gray-50 text-gray-400 hover:text-rose-500 hover:bg-rose-50 rounded-lg transition border border-gray-100 cursor-pointer"
                       title="Hide Card"
                     >
                       <ICONS.Trash2 size={12} />

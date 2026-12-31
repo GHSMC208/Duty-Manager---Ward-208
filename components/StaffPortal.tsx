@@ -26,7 +26,8 @@ import {
   CreditCard,
   Image as ImageIcon,
   X,
-  CalendarRange
+  CalendarRange,
+  Share2
 } from 'lucide-react';
 import { StaffMember, RosterConfig, Assignment, ShiftType, ThemeType, UserAccount, DutyExchangeRequest, AppNotification, AnnualLeavePlanData } from '../types';
 import { MONTHS, THEME_SHIFT_STYLES, ALL_SUMMARY_SHIFT_CODES } from '../constants';
@@ -35,6 +36,7 @@ import { StaffLicenseCardModal } from './StaffLicenseCardModal';
 import { PasswordAuthModal, PendingAuthUser } from './PasswordAuthModal';
 import { AnnualLeavePlanView } from './AnnualLeavePlanView';
 import { isMsaMember } from '../utils/sequenceRules';
+import { shareDutyCardAsImage } from '../utils/dutyCardImage';
 
 type PortalDutyRequestCode = 'W' | '1' | '2' | '3';
 
@@ -168,6 +170,8 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
   const [authError, setAuthError] = useState<string | null>(null);
   const [activeSubTab, setActiveSubTab] = useState<'card' | 'schedule' | 'annual_leave' | 'requests'>('card');
   const [copiedSuccess, setCopiedSuccess] = useState(false);
+  const [sharingPicture, setSharingPicture] = useState(false);
+  const [sharePictureMsg, setSharePictureMsg] = useState<string | null>(null);
   const [cardColorMode, setCardColorMode] = useState<'ClassicRetro' | 'AppTheme'>('ClassicRetro');
   const [isLicenseCardModalOpen, setIsLicenseCardModalOpen] = useState<boolean>(false);
 
@@ -532,6 +536,28 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
   // Print current staff duty card
   const handlePrintCard = () => {
     window.print();
+  };
+
+  // Share duty card as high-resolution PNG picture
+  const handleShareCardPicture = async () => {
+    if (!currentStaff || sharingPicture) return;
+    setSharingPicture(true);
+    setSharePictureMsg(null);
+    const res = await shareDutyCardAsImage({
+      member: currentStaff,
+      config: activeConfig,
+      rosterTitle: config.wardName || '208 CCU',
+      footerText: `Done By ${config.wardName || 'Ward'}`,
+      colorMode: cardColorMode,
+      appTheme,
+      gridCells: gridCellsTemplate,
+      assignments: staffAssignments
+    });
+    setSharingPicture(false);
+    if (res.message) {
+      setSharePictureMsg(res.message);
+      window.setTimeout(() => setSharePictureMsg(null), 4000);
+    }
   };
 
   // Copy schedule summary text to clipboard
@@ -1271,10 +1297,20 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
             </div>
 
             {/* Actions for Duty Card */}
-            <div className="flex flex-wrap justify-center gap-3 w-full max-w-md pt-4 border-t border-slate-200/80">
+            <div className="flex flex-wrap justify-center gap-3 w-full max-w-lg pt-4 border-t border-slate-200/80">
+              <button
+                type="button"
+                onClick={handleShareCardPicture}
+                disabled={sharingPicture}
+                className="flex items-center gap-2 px-4 py-2.5 bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white rounded-xl text-xs font-black shadow-md transition uppercase cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Share2 size={16} />
+                {sharingPicture ? 'Preparing…' : 'Share as Picture'}
+              </button>
+
               <button
                 onClick={handlePrintCard}
-                className="flex items-center gap-2 px-4 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-black shadow-md transition uppercase"
+                className="flex items-center gap-2 px-4 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-black shadow-md transition uppercase cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Printer size={16} />
                 Print My Duty Card
@@ -1282,7 +1318,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
 
               <button
                 onClick={handleDownloadICS}
-                className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black shadow-md transition uppercase"
+                className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black shadow-md transition uppercase cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Download size={16} />
                 Export to Calendar (.ics)
@@ -1290,12 +1326,17 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
 
               <button
                 onClick={handleCopySchedule}
-                className="flex items-center gap-2 px-4 py-2.5 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-black shadow-md transition uppercase"
+                className="flex items-center gap-2 px-4 py-2.5 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-black shadow-md transition uppercase cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Copy size={16} />
                 {copiedSuccess ? 'Schedule Copied!' : 'Copy Summary'}
               </button>
             </div>
+            {sharePictureMsg && (
+              <p role="status" className="text-xs font-bold text-teal-700 text-center">
+                {sharePictureMsg}
+              </p>
+            )}
           </div>
 
           {/* Side Summary & Instructions */}

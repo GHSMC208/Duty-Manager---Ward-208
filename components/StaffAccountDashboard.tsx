@@ -20,7 +20,8 @@ import {
   Search,
   X,
   CalendarRange,
-  ArrowLeftRight
+  ArrowLeftRight,
+  Share2
 } from 'lucide-react';
 import { StaffMember, RosterConfig, Assignment, ShiftType, AnnualLeavePlanData } from '../types';
 import { MONTHS, ALL_SUMMARY_SHIFT_CODES, SHIFT_DETAILS } from '../constants';
@@ -30,6 +31,7 @@ import { Password } from './CloudControls';
 import { AnnualLeavePlanView } from './AnnualLeavePlanView';
 import { isAnnualLeaveRosterKey } from '../lib/initialAnnualLeavePlan';
 import { requireDb, run, logout } from '../lib/cloudClient';
+import { shareDutyCardAsImage } from '../utils/dutyCardImage';
 import {
   DUTY_SWAP_INBOX_KEY,
   LOCAL_PENDING_SWAPS_KEY,
@@ -262,6 +264,8 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
   const [printMode, setPrintMode] = useState<'card' | 'ward_grid' | 'annual_leave'>('card');
   const [wardGridSearch, setWardGridSearch] = useState<string>('');
   const [copiedSuccess, setCopiedSuccess] = useState(false);
+  const [sharingPicture, setSharingPicture] = useState(false);
+  const [sharePictureMsg, setSharePictureMsg] = useState<string | null>(null);
   const [expandedDate, setExpandedDate] = useState<string | null>(null);
   const [isLicenseCardModalOpen, setIsLicenseCardModalOpen] = useState(false);
 
@@ -661,6 +665,28 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
   const handlePrintCard = () => {
     setPrintMode('card');
     setTimeout(() => window.print(), 60);
+  };
+
+  // Share My Duty Card as high-resolution PNG picture
+  const handleShareCardPicture = async () => {
+    if (sharingPicture) return;
+    setSharingPicture(true);
+    setSharePictureMsg(null);
+    const res = await shareDutyCardAsImage({
+      member: staffProfile,
+      config: activeConfig,
+      rosterTitle: wardName,
+      footerText: `Done By ${wardName}`,
+      colorMode: cardColorMode,
+      appTheme: 'Professional',
+      gridCells: gridCellsTemplate,
+      assignments: staffAssignments
+    });
+    setSharingPicture(false);
+    if (res.message) {
+      setSharePictureMsg(res.message);
+      window.setTimeout(() => setSharePictureMsg(null), 4000);
+    }
   };
 
   // Print Ward Rota Grid (landscape)
@@ -1793,11 +1819,21 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
               </div>
 
               {/* Primary Card Action Buttons */}
-              <div className="flex flex-wrap justify-center gap-3 w-full max-w-md pt-4 border-t border-slate-200/80">
+              <div className="flex flex-wrap justify-center gap-3 w-full max-w-lg pt-4 border-t border-slate-200/80">
+                <button
+                  type="button"
+                  onClick={handleShareCardPicture}
+                  disabled={sharingPicture}
+                  className="flex items-center gap-2 px-4 py-2.5 bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white rounded-xl text-xs font-black shadow-md transition uppercase cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Share2 size={15} />
+                  {sharingPicture ? 'Preparing…' : 'Share as Picture'}
+                </button>
+
                 <button
                   type="button"
                   onClick={handlePrintCard}
-                  className="flex items-center gap-2 px-4 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-black shadow-md transition uppercase cursor-pointer whitespace-nowrap"
+                  className="flex items-center gap-2 px-4 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-black shadow-md transition uppercase cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Printer size={15} />
                   Print My Duty Card
@@ -1806,7 +1842,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                 <button
                   type="button"
                   onClick={handleDownloadICS}
-                  className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black shadow-md transition uppercase cursor-pointer whitespace-nowrap"
+                  className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black shadow-md transition uppercase cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Download size={15} />
                   Export to Calendar (.ics)
@@ -1815,12 +1851,17 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                 <button
                   type="button"
                   onClick={handleCopySchedule}
-                  className="flex items-center gap-2 px-4 py-2.5 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-black shadow-md transition uppercase cursor-pointer whitespace-nowrap"
+                  className="flex items-center gap-2 px-4 py-2.5 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-black shadow-md transition uppercase cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Copy size={15} />
                   {copiedSuccess ? 'Schedule Copied!' : 'Copy Summary'}
                 </button>
               </div>
+              {sharePictureMsg && (
+                <p role="status" className="text-xs font-bold text-teal-700 text-center">
+                  {sharePictureMsg}
+                </p>
+              )}
             </div>
 
             {/* Right Column: Monthly Duty Summary & Staff Privilege Features */}

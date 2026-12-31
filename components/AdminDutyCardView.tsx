@@ -7,6 +7,7 @@ import {
   Download,
   FileText,
   Printer,
+  Share2,
   ShieldCheck,
   UserCheck,
   Users
@@ -16,6 +17,7 @@ import { ALL_SUMMARY_SHIFT_CODES, MONTHS, THEME_SHIFT_STYLES } from '../constant
 import { CardLayout } from './StaffCardsView';
 import { StaffLicenseCardModal } from './StaffLicenseCardModal';
 import { isMsaMember, isWsMember } from '../utils/sequenceRules';
+import { shareDutyCardAsImage } from '../utils/dutyCardImage';
 
 interface AdminDutyCardViewProps {
   currentUser: UserAccount;
@@ -177,6 +179,8 @@ export const AdminDutyCardView: React.FC<AdminDutyCardViewProps> = ({
   const [activeSubTab, setActiveSubTab] = useState<'card' | 'schedule'>('card');
   const [cardColorMode, setCardColorMode] = useState<'ClassicRetro' | 'AppTheme'>('ClassicRetro');
   const [copiedSuccess, setCopiedSuccess] = useState(false);
+  const [sharingPicture, setSharingPicture] = useState(false);
+  const [sharePictureMsg, setSharePictureMsg] = useState<string | null>(null);
   const [isLicenseModalOpen, setIsLicenseModalOpen] = useState(false);
 
   const displayConfig = useMemo<RosterConfig>(
@@ -270,6 +274,27 @@ export const AdminDutyCardView: React.FC<AdminDutyCardViewProps> = ({
 
   const handlePrintCard = () => {
     window.print();
+  };
+
+  const handleShareCardPicture = async () => {
+    if (!selectedMember || sharingPicture) return;
+    setSharingPicture(true);
+    setSharePictureMsg(null);
+    const res = await shareDutyCardAsImage({
+      member: selectedMember,
+      config: displayConfig,
+      rosterTitle: config.wardName || 'Ward 208',
+      footerText: `Done By ${config.wardName || 'Ward 208'}`,
+      colorMode: cardColorMode,
+      appTheme,
+      gridCells,
+      assignments: memberAssignments
+    });
+    setSharingPicture(false);
+    if (res.message) {
+      setSharePictureMsg(res.message);
+      window.setTimeout(() => setSharePictureMsg(null), 4000);
+    }
   };
 
   const handleCopySummary = () => {
@@ -624,6 +649,16 @@ export const AdminDutyCardView: React.FC<AdminDutyCardViewProps> = ({
             <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2 w-full no-print">
               <button
                 type="button"
+                onClick={handleShareCardPicture}
+                disabled={sharingPicture}
+                className="flex items-center gap-2 px-4 py-2.5 bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white rounded-xl text-xs font-black uppercase shadow-sm transition cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Share2 size={15} />
+                {sharingPicture ? 'Preparing…' : 'Share as Picture'}
+              </button>
+
+              <button
+                type="button"
                 onClick={handlePrintCard}
                 className="flex items-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black uppercase shadow-sm transition cursor-pointer whitespace-nowrap shrink-0"
               >
@@ -653,6 +688,16 @@ export const AdminDutyCardView: React.FC<AdminDutyCardViewProps> = ({
                 {copiedSuccess ? 'Schedule Copied!' : 'Copy Summary'}
               </button>
             </div>
+            {sharePictureMsg && (
+              <p
+                role="status"
+                className={`text-xs font-bold text-center no-print ${
+                  isNight ? 'text-teal-300' : 'text-teal-700'
+                }`}
+              >
+                {sharePictureMsg}
+              </p>
+            )}
           </div>
 
           {/* Right: Monthly Duty Summary (Only Active Codes in This Calendar) */}
