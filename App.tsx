@@ -26,7 +26,8 @@ import {
   PhoneCall,
   Eye,
   Crown,
-  CalendarRange
+  CalendarRange,
+  CreditCard
 } from 'lucide-react';
 import StaffManager from './components/StaffManager';
 import RulesManager from './components/RulesManager';
@@ -34,6 +35,7 @@ import Generator from './components/Generator';
 import CalendarView from './components/CalendarView';
 import OnCallPrintView from './components/OnCallPrintView';
 import StaffPortal from './components/StaffPortal';
+import { AdminDutyCardView } from './components/AdminDutyCardView';
 import { WardSettings } from './components/WardSettings';
 import { NotificationCenter } from './components/NotificationCenter';
 import { AnnualLeavePlanView } from './components/AnnualLeavePlanView';
@@ -1865,6 +1867,17 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
             annualLeavePlan={annualLeavePlan}
           />
         );
+      case 'AdminDutyCard':
+        return (
+          <AdminDutyCardView
+            currentUser={currentUser}
+            staff={activeStaff}
+            config={config}
+            assignments={resolvedAssignments}
+            appTheme={theme}
+            publishedMonths={publishedMonths}
+          />
+        );
       case 'AnnualLeave':
         return (
           <AnnualLeavePlanView
@@ -1905,6 +1918,7 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
     visibleTabs = [
       { id: 'Users', icon: <Crown size={18} />, label: 'User Control' },
       { id: 'Calendar', icon: <Table2 size={18} />, label: 'Rota Schedule' },
+      { id: 'AdminDutyCard', icon: <CreditCard size={18} />, label: 'My Duty Card' },
       { id: 'Generate', icon: <Sparkles size={18} />, label: 'AI Generator' },
       { id: 'AnnualLeave', icon: <CalendarRange size={18} />, label: 'Annual Leave Plan' },
       { id: 'Staff', icon: <ICONS.Users size={18} />, label: 'Staff Directory' },
@@ -1914,6 +1928,7 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
   } else if (isCurrentUserNurseSupervisor) {
     visibleTabs = [
       { id: 'Calendar', icon: <Table2 size={18} />, label: 'Rota Schedule' },
+      { id: 'AdminDutyCard', icon: <CreditCard size={18} />, label: 'My Duty Card' },
       { id: 'Generate', icon: <Sparkles size={18} />, label: 'AI Generator' },
       { id: 'AnnualLeave', icon: <CalendarRange size={18} />, label: 'Annual Leave Plan' },
       { id: 'Staff', icon: <ICONS.Users size={18} />, label: 'Staff Directory' },

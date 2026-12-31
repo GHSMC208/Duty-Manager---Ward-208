@@ -329,6 +329,7 @@ export type TabType =
   | 'Calendar'
   | 'AnnualLeave'
   | 'StaffPortal'
+  | 'AdminDutyCard'
   | 'Hierarchy'
   | 'OnCall'
   | 'Users';
