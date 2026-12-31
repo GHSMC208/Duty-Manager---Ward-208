@@ -42,12 +42,15 @@ import {
   isDutySwapRequestText,
   isPastDutyRequestDeadline,
   isSwapResponseRow,
+  loadLocalStaffCardDoneBy,
   namesMatch,
   parseDutyRequestDeadlines,
   parseDutySwapRequest,
   parseHistoryPurgeState,
+  parseStaffCardSettings,
   parseSwapResponseMarker,
   sanitizeUserSwapNote,
+  saveLocalStaffCardDoneBy,
   type DutyRequestDeadlinesMap,
   type SharedSwapInboxItem,
   type PeerSwapStatus
@@ -246,6 +249,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
   const [rosters, setRosters] = useState<PublishedRoster[]>([]);
   const [releasedAnnualLeavePlan, setReleasedAnnualLeavePlan] = useState<AnnualLeavePlanData | null>(null);
   const [dutyRequestDeadlines, setDutyRequestDeadlines] = useState<DutyRequestDeadlinesMap>({});
+  const [savedCardDoneBy, setSavedCardDoneBy] = useState<string>(() => loadLocalStaffCardDoneBy());
   const [requests, setRequests] = useState<DutyRequestRecord[]>([]);
   const [sharedSwaps, setSharedSwaps] = useState<SharedSwapInboxItem[]>([]);
   const [respondingSwapId, setRespondingSwapId] = useState<string | null>(null);
@@ -388,12 +392,17 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
 
       const purgeState = parseHistoryPurgeState(allRows);
       const parsedDeadlines = parseDutyRequestDeadlines(allRows);
+      const parsedCardSettings = parseStaffCardSettings(allRows);
       const visibleRequests = filterOutPurgedRequests(Array.isArray(requestList) ? requestList : [], purgeState);
       const visibleSwaps = filterOutPurgedSwapLogs(loadedSwaps, purgeState);
 
       setRosters(normalizedRosters);
       setReleasedAnnualLeavePlan(latestPlan);
       setDutyRequestDeadlines(parsedDeadlines);
+      if (parsedCardSettings) {
+        setSavedCardDoneBy(parsedCardSettings.doneBy);
+        saveLocalStaffCardDoneBy(parsedCardSettings.doneBy);
+      }
       setRequests(visibleRequests);
       setSharedSwaps(visibleSwaps);
     } catch (e: any) {
@@ -528,6 +537,8 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
     const fromRow = activeStaffRow?.wardName || latestMatchedRow?.wardName || activeRoster?.rows?.[0]?.wardName;
     return fromRow || '208 CCU';
   }, [activeStaffRow, latestMatchedRow, activeRoster]);
+
+  const cardFooterText = savedCardDoneBy.trim() || `Done By ${wardName}`;
 
   const activeHolidays = useMemo(() => {
     const fromRow = activeStaffRow?.holidays || activeRoster?.rows?.[0]?.holidays;
@@ -676,7 +687,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
       member: staffProfile,
       config: activeConfig,
       rosterTitle: wardName,
-      footerText: `Done By ${wardName}`,
+      footerText: cardFooterText,
       colorMode: cardColorMode,
       appTheme: 'Professional',
       gridCells: gridCellsTemplate,
@@ -1324,7 +1335,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
             member={staffProfile}
             config={activeConfig}
             rosterTitle={wardName}
-            footerText={`Done By ${wardName}`}
+            footerText={cardFooterText}
             colorMode={cardColorMode}
             appTheme="Professional"
             gridCells={gridCellsTemplate}
@@ -1810,7 +1821,7 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
                   member={staffProfile}
                   config={activeConfig}
                   rosterTitle={wardName}
-                  footerText={`Done By ${wardName}`}
+                  footerText={cardFooterText}
                   colorMode={cardColorMode}
                   appTheme="Professional"
                   gridCells={gridCellsTemplate}

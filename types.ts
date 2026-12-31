@@ -150,6 +150,7 @@ export interface RosterConfig {
   isNextMonthDeployed?: boolean; // explicit deploy flag by Ward Supervisor
   wardName?: string;
   wardId?: string;
+  cardFooterText?: string;
   minMorning: number;
   minEvening: number;
   minNight: number;

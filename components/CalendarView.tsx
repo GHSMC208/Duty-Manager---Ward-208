@@ -53,6 +53,7 @@ interface Props {
   publishedMonths?: Record<string, string>;
   onReleaseMonth?: (year: number, monthName: string) => Promise<{ ok: boolean; error?: string }>;
   onUnreleaseMonth?: (year: number, monthName: string) => Promise<{ ok: boolean; error?: string }>;
+  onSaveCardFooterText?: (text: string) => Promise<{ ok: boolean; error?: string }> | void;
 }
 
 const CalendarView: React.FC<Props> = ({ 
@@ -76,7 +77,8 @@ const CalendarView: React.FC<Props> = ({
   currentUser,
   publishedMonths = {},
   onReleaseMonth,
-  onUnreleaseMonth
+  onUnreleaseMonth,
+  onSaveCardFooterText
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -1113,6 +1115,8 @@ const CalendarView: React.FC<Props> = ({
               onBack={() => setViewMode('table')}
               appTheme={theme}
               showBackButton={false}
+              canSaveFooterText={isAdmin}
+              onSaveFooterText={onSaveCardFooterText}
             />
           )}
 

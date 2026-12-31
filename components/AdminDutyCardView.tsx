@@ -516,7 +516,7 @@ export const AdminDutyCardView: React.FC<AdminDutyCardViewProps> = ({
       member: selectedMember,
       config: displayConfig,
       rosterTitle: config.wardName || 'Ward 208',
-      footerText: `Done By ${config.wardName || 'Ward 208'}`,
+      footerText: config.cardFooterText?.trim() || `Done By ${config.wardName || 'Ward 208'}`,
       colorMode: cardColorMode,
       appTheme,
       gridCells,
@@ -889,7 +889,7 @@ export const AdminDutyCardView: React.FC<AdminDutyCardViewProps> = ({
                   member={selectedMember}
                   config={displayConfig}
                   rosterTitle={config.wardName || 'Ward 208'}
-                  footerText={`Done By ${config.wardName || 'Ward 208'}`}
+                  footerText={config.cardFooterText?.trim() || `Done By ${config.wardName || 'Ward 208'}`}
                   colorMode={cardColorMode}
                   appTheme={appTheme}
                   gridCells={gridCells}

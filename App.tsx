@@ -68,17 +68,21 @@ import {
 import {
   DUTY_SWAP_INBOX_KEY,
   HISTORY_PURGE_STATE_KEY,
+  STAFF_CARD_SETTINGS_KEY,
   buildSharedSwapInboxItems,
   filterOutPurgedRequests,
   filterOutPurgedSwapLogs,
   formatSwapResponseText,
   isDutySwapRequestText,
   isSwapResponseRow,
+  loadLocalStaffCardDoneBy,
   namesMatch,
   parseDutySwapRequest,
   parseHistoryPurgeState,
+  parseStaffCardSettings,
   resolvePeerStatusForSwap,
   sanitizeUserSwapNote,
+  saveLocalStaffCardDoneBy,
   toShiftTypeOrNone,
   type RawDutyRequestRow,
   type SharedSwapInboxItem
@@ -149,16 +153,21 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
 
   const [staff, setStaff] = useState<StaffMember[]>(initial?.data?.staff ?? []);
   const activeStaff = useMemo(() => staff.filter(s => !s.isInactive), [staff]);
-  const [config, setConfig] = useState<RosterConfig>(
-    () =>
+  const [config, setConfig] = useState<RosterConfig>(() => {
+    const base: RosterConfig =
       initial?.data?.config ?? {
         ...INITIAL_CONFIG,
         month: MONTHS[new Date().getMonth()],
         year: new Date().getFullYear(),
         holidays: [],
         nextMonthDeployDate: ''
-      }
-  );
+      };
+    const localDoneBy = loadLocalStaffCardDoneBy();
+    if (!base.cardFooterText && localDoneBy) {
+      return { ...base, cardFooterText: localDoneBy };
+    }
+    return base;
+  });
   const [assignments, setAssignments] = useState<Assignment[]>(initial?.data?.assignments ?? []);
   const [theme, setTheme] = useState<ThemeType>('Professional');
   const [loggedInStaffId, setLoggedInStaffId] = useState<string | null>(() => currentUser?.staffMemberId || null);
@@ -326,6 +335,76 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasFullWardAuthority]);
+
+  // Sync Admin's last saved Staff Card "Done By" text from Supabase w208_rosters on load
+  useEffect(() => {
+    let active = true;
+    const syncStaffCardSettings = async () => {
+      try {
+        const client = requireDb();
+        const rows = await run(
+          client.from('w208_rosters').select('month,rows').eq('month', STAFF_CARD_SETTINGS_KEY)
+        );
+        if (!active) return;
+        const settings = parseStaffCardSettings(rows);
+        if (settings) {
+          saveLocalStaffCardDoneBy(settings.doneBy);
+          setConfig(prev =>
+            prev.cardFooterText === settings.doneBy
+              ? prev
+              : { ...prev, cardFooterText: settings.doneBy }
+          );
+        }
+      } catch {
+        // Ignore offline/unconfigured cloud read errors
+      }
+    };
+    void syncStaffCardSettings();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSaveStaffCardDoneBy = async (
+    nextDoneBy: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!isCurrentUserAdmin) {
+      return { ok: false, error: 'Only Admin can save the default Done By footer text.' };
+    }
+    const cleanText = (nextDoneBy || '').slice(0, 60);
+    saveLocalStaffCardDoneBy(cleanText);
+    setConfig(prev =>
+      prev.cardFooterText === cleanText ? prev : { ...prev, cardFooterText: cleanText }
+    );
+    setTimeout(() => {
+      void flushDraftSaveRef.current?.();
+    }, 150);
+
+    try {
+      const client = requireDb();
+      await run(
+        client
+          .from('w208_rosters')
+          .upsert(
+            {
+              month: STAFF_CARD_SETTINGS_KEY,
+              rows: [
+                {
+                  doneBy: cleanText,
+                  updatedAt: new Date().toISOString(),
+                  updatedBy: currentUser?.name || 'Admin'
+                }
+              ],
+              published_at: new Date().toISOString()
+            },
+            { onConflict: 'month' }
+          )
+      );
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Saved locally, but could not sync to cloud.' };
+    }
+  };
 
   const handleUpdateAnnualLeavePlan = (updater: (prev: AnnualLeavePlanData) => AnnualLeavePlanData) => {
     if (!hasFullWardAuthority) return;
@@ -1986,6 +2065,7 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
             publishedMonths={publishedMonths}
             onReleaseMonth={hasFullWardAuthority ? handleReleaseRotaMonth : undefined}
             onUnreleaseMonth={isCurrentUserAdmin ? handleUnreleaseRotaMonth : undefined}
+            onSaveCardFooterText={isCurrentUserAdmin ? handleSaveStaffCardDoneBy : undefined}
           />
         );
       case 'Generate':

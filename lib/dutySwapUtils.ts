@@ -3,7 +3,51 @@ import { ShiftType, type StaffMember } from '../types';
 export const DUTY_SWAP_INBOX_KEY = 'DUTY_SWAP_INBOX';
 export const HISTORY_PURGE_STATE_KEY = 'HISTORY_PURGE_STATE';
 export const DUTY_REQUEST_DEADLINES_KEY = 'DUTY_REQUEST_DEADLINES';
+export const STAFF_CARD_SETTINGS_KEY = 'STAFF_CARD_SETTINGS';
 export const LOCAL_PENDING_SWAPS_KEY = 'w208_pending_swaps_local_v1';
+export const LOCAL_STAFF_CARD_DONE_BY_KEY = 'w208_staff_card_done_by_v1';
+
+export interface StaffCardSettings {
+  doneBy: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export function parseStaffCardSettings(rosterRows: unknown): StaffCardSettings | null {
+  if (!Array.isArray(rosterRows)) return null;
+  const row = rosterRows.find(
+    (r: any) => r?.month === STAFF_CARD_SETTINGS_KEY && Array.isArray(r?.rows) && r.rows.length > 0
+  ) as { rows?: unknown[] } | undefined;
+  const raw = row?.rows?.[0] as Partial<StaffCardSettings> | undefined;
+  if (!raw || typeof raw !== 'object') return null;
+  if (typeof raw.doneBy !== 'string') return null;
+  return {
+    doneBy: raw.doneBy.slice(0, 60),
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
+    updatedBy: typeof raw.updatedBy === 'string' ? raw.updatedBy : undefined
+  };
+}
+
+export function loadLocalStaffCardDoneBy(): string {
+  try {
+    return (localStorage.getItem(LOCAL_STAFF_CARD_DONE_BY_KEY) || '').slice(0, 60);
+  } catch {
+    return '';
+  }
+}
+
+export function saveLocalStaffCardDoneBy(value: string): void {
+  try {
+    const clean = (value || '').slice(0, 60);
+    if (clean.trim()) {
+      localStorage.setItem(LOCAL_STAFF_CARD_DONE_BY_KEY, clean);
+    } else {
+      localStorage.removeItem(LOCAL_STAFF_CARD_DONE_BY_KEY);
+    }
+  } catch {
+    // Ignore storage quota/restriction errors
+  }
+}
 
 export type PeerSwapStatus = 'pending' | 'accepted' | 'declined';
 

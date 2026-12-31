@@ -1,8 +1,9 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { motion } from 'motion/react';
-import { Phone, Share2, User } from 'lucide-react';
+import { Check, Phone, Save, Share2, User } from 'lucide-react';
 import { StaffMember, RosterConfig, Assignment, ShiftType, ThemeType } from '../types';
 import { ICONS, MONTHS, THEME_SHIFT_STYLES } from '../constants';
+import { loadLocalStaffCardDoneBy, saveLocalStaffCardDoneBy } from '../lib/dutySwapUtils';
 import { shareDutyCardAsImage } from '../utils/dutyCardImage';
 
 interface Props {
@@ -12,6 +13,8 @@ interface Props {
   onBack?: () => void;
   appTheme?: ThemeType;
   showBackButton?: boolean;
+  canSaveFooterText?: boolean;
+  onSaveFooterText?: (text: string) => Promise<{ ok: boolean; error?: string }> | void;
 }
 
 type CardColorMode = 'ClassicRetro' | 'AppTheme';
@@ -23,21 +26,92 @@ const StaffCardsView: React.FC<Props> = ({
   assignments, 
   onBack,
   appTheme = 'Professional',
-  showBackButton = false
+  showBackButton = false,
+  canSaveFooterText = false,
+  onSaveFooterText
 }) => {
+  const defaultFooterText = config.wardName ? `Done By ${config.wardName}` : 'Done By 208 CCU';
+
   // Customizable fields
   const [rosterTitle, setRosterTitle] = useState<string>(() => config.wardName || '208CCU');
-  const [footerText, setFooterText] = useState<string>(() => config.wardName ? `Done By ${config.wardName}` : 'Done By 208 CCU');
+  const [footerText, setFooterText] = useState<string>(() => {
+    const saved = (config.cardFooterText || '').trim() || loadLocalStaffCardDoneBy().trim();
+    return saved || defaultFooterText;
+  });
   const [colorMode, setColorMode] = useState<CardColorMode>('ClassicRetro');
   const [cardsPerPage, setCardsPerPage] = useState<CardsPerPage>('1');
+  const [footerSaveState, setFooterSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const isEditingFooterRef = useRef(false);
+  const saveTimerRef = useRef<number | null>(null);
+  const savedBadgeTimerRef = useRef<number | null>(null);
 
-  // Sync with central wardName when it changes
+  // Sync rosterTitle with central wardName when it changes (without overwriting custom Done By)
   useEffect(() => {
     if (config.wardName) {
       setRosterTitle(config.wardName);
-      setFooterText(`Done By ${config.wardName}`);
+      const hasSaved = Boolean((config.cardFooterText || '').trim() || loadLocalStaffCardDoneBy().trim());
+      if (!hasSaved && !isEditingFooterRef.current) {
+        setFooterText(`Done By ${config.wardName}`);
+      }
     }
-  }, [config.wardName]);
+  }, [config.wardName, config.cardFooterText]);
+
+  // Sync footerText when cloud-saved cardFooterText arrives from Supabase
+  useEffect(() => {
+    if (isEditingFooterRef.current) return;
+    const saved = (config.cardFooterText || '').trim();
+    if (saved) {
+      setFooterText(saved);
+    }
+  }, [config.cardFooterText]);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      if (savedBadgeTimerRef.current) window.clearTimeout(savedBadgeTimerRef.current);
+    };
+  }, []);
+
+  const commitFooterTextSave = async (valueToSave: string) => {
+    if (!canSaveFooterText) return;
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const cleanVal = valueToSave.slice(0, 60);
+    saveLocalStaffCardDoneBy(cleanVal);
+    if (!onSaveFooterText) {
+      setFooterSaveState('saved');
+      if (savedBadgeTimerRef.current) window.clearTimeout(savedBadgeTimerRef.current);
+      savedBadgeTimerRef.current = window.setTimeout(() => setFooterSaveState('idle'), 2500);
+      return;
+    }
+    setFooterSaveState('saving');
+    try {
+      const result = await onSaveFooterText(cleanVal);
+      if (result && result.ok === false) {
+        setFooterSaveState('error');
+      } else {
+        setFooterSaveState('saved');
+        if (savedBadgeTimerRef.current) window.clearTimeout(savedBadgeTimerRef.current);
+        savedBadgeTimerRef.current = window.setTimeout(() => setFooterSaveState('idle'), 2500);
+      }
+    } catch {
+      setFooterSaveState('error');
+    }
+  };
+
+  const handleFooterTextChange = (nextValue: string) => {
+    const cleanVal = nextValue.slice(0, 60);
+    setFooterText(cleanVal);
+    if (!canSaveFooterText) return;
+    saveLocalStaffCardDoneBy(cleanVal);
+    setFooterSaveState('saving');
+    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = window.setTimeout(() => {
+      void commitFooterTextSave(cleanVal);
+    }, 650);
+  };
   
   // Selection / Filter states
   const [selectedStaffIds, setSelectedStaffIds] = useState<string[]>(
@@ -280,15 +354,58 @@ const StaffCardsView: React.FC<Props> = ({
               </div>
 
               <div>
-                <label className="text-[9px] font-black text-gray-400 uppercase block mb-1">Footer Text</label>
-                <input 
-                  type="text"
-                  maxLength={40}
-                  value={footerText}
-                  onChange={(e) => setFooterText(e.target.value)}
-                  className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-xl font-bold text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                  placeholder="e.g. Done By 208 CCU"
-                />
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[9px] font-black text-gray-400 uppercase block">
+                    Footer Text (Done By)
+                  </label>
+                  {canSaveFooterText && footerSaveState === 'saving' && (
+                    <span className="text-[9px] font-bold text-blue-600">Saving…</span>
+                  )}
+                  {canSaveFooterText && footerSaveState === 'saved' && (
+                    <span className="inline-flex items-center gap-0.5 text-[9px] font-bold text-emerald-600">
+                      <Check size={10} />
+                      Saved
+                    </span>
+                  )}
+                  {canSaveFooterText && footerSaveState === 'error' && (
+                    <span className="text-[9px] font-bold text-amber-600">Saved locally</span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input 
+                    type="text"
+                    maxLength={60}
+                    value={footerText}
+                    onFocus={() => {
+                      isEditingFooterRef.current = true;
+                    }}
+                    onChange={(e) => handleFooterTextChange(e.target.value)}
+                    onBlur={() => {
+                      isEditingFooterRef.current = false;
+                      if (canSaveFooterText && saveTimerRef.current) {
+                        void commitFooterTextSave(footerText);
+                      }
+                    }}
+                    className="flex-1 min-w-0 p-2.5 bg-gray-50 border border-gray-200 rounded-xl font-bold text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                    placeholder="e.g. Done By 208 CCU"
+                  />
+                  {canSaveFooterText && (
+                    <button
+                      type="button"
+                      onClick={() => void commitFooterTextSave(footerText)}
+                      disabled={footerSaveState === 'saving'}
+                      title="Save Done By text for all staff cards"
+                      className="shrink-0 p-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl transition cursor-pointer disabled:opacity-60"
+                    >
+                      <Save size={15} />
+                    </button>
+                  )}
+                </div>
+                {canSaveFooterText && (
+                  <p className="text-[10px] text-gray-400 font-medium mt-1">
+                    Last change is automatically saved across all staff cards.
+                  </p>
+                )}
               </div>
 
               <div>
@@ -677,9 +794,9 @@ export const CardLayout: React.FC<CardLayoutProps> = ({
         </div>
 
         {/* Card Footer */}
-        <div className={`flex justify-between items-center text-[5.5px] uppercase font-black tracking-wider pt-1 border-t mt-1 ${isRetro ? 'text-slate-600 border-slate-400' : isDarkCard ? 'text-slate-400 border-slate-600 print:text-slate-600 print:border-slate-400' : 'text-slate-500 border-slate-300'}`}>
-          <span className="truncate max-w-[120px]">{footerText}</span>
-          <span>VALID FOR {shortMonthName} {config.year}</span>
+        <div className={`flex justify-between items-center gap-2 text-[5.5px] uppercase font-black tracking-wider pt-1 border-t mt-1 ${isRetro ? 'text-slate-600 border-slate-400' : isDarkCard ? 'text-slate-400 border-slate-600 print:text-slate-600 print:border-slate-400' : 'text-slate-500 border-slate-300'}`}>
+          <span className="truncate max-w-[175px]">{footerText}</span>
+          <span className="shrink-0">VALID FOR {shortMonthName} {config.year}</span>
         </div>
 
       </div>

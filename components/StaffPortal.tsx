@@ -547,7 +547,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
       member: currentStaff,
       config: activeConfig,
       rosterTitle: config.wardName || '208 CCU',
-      footerText: `Done By ${config.wardName || 'Ward'}`,
+      footerText: config.cardFooterText?.trim() || `Done By ${config.wardName || 'Ward'}`,
       colorMode: cardColorMode,
       appTheme,
       gridCells: gridCellsTemplate,
@@ -1288,7 +1288,7 @@ export const StaffPortal: React.FC<StaffPortalProps> = ({
                 member={currentStaff}
                 config={activeConfig}
                 rosterTitle={config.wardName || '208 CCU'}
-                footerText={`Done By ${config.wardName || 'Ward'}`}
+                footerText={config.cardFooterText?.trim() || `Done By ${config.wardName || 'Ward'}`}
                 colorMode={cardColorMode}
                 appTheme={appTheme}
                 gridCells={gridCellsTemplate}
