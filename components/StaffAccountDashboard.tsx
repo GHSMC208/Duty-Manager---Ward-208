@@ -23,7 +23,7 @@ import {
   ArrowLeftRight
 } from 'lucide-react';
 import { StaffMember, RosterConfig, Assignment, ShiftType, AnnualLeavePlanData } from '../types';
-import { MONTHS } from '../constants';
+import { MONTHS, ALL_SUMMARY_SHIFT_CODES, SHIFT_DETAILS } from '../constants';
 import { CardLayout } from './StaffCardsView';
 import { StaffLicenseCardModal } from './StaffLicenseCardModal';
 import { Password } from './CloudControls';
@@ -613,8 +613,19 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
     let leave = 0;
     let holiday = 0;
     let onCall = 0;
+    let assignedDays = 0;
+    const codeCounts = {} as Record<ShiftType, number>;
+    ALL_SUMMARY_SHIFT_CODES.forEach(code => {
+      codeCounts[code] = 0;
+    });
 
     staffAssignments.forEach(a => {
+      if (a.shift !== ShiftType.None) {
+        assignedDays++;
+        if (a.shift in codeCounts) {
+          codeCounts[a.shift] = (codeCounts[a.shift] || 0) + 1;
+        }
+      }
       if ([ShiftType.Morning, ShiftType.MorningSpecial, ShiftType.RequestedMorning].includes(a.shift)) {
         morning++;
       } else if ([ShiftType.Evening, ShiftType.RequestedEvening].includes(a.shift)) {
@@ -632,7 +643,18 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
       }
     });
 
-    return { morning, evening, night, off, leave, holiday, onCall, totalWorkShifts: morning + evening + night };
+    return {
+      morning,
+      evening,
+      night,
+      off,
+      leave,
+      holiday,
+      onCall,
+      assignedDays,
+      codeCounts,
+      totalWorkShifts: morning + evening + night
+    };
   }, [staffAssignments]);
 
   // Print My Duty Card (portrait)
@@ -1804,36 +1826,88 @@ export const StaffAccountDashboard: React.FC<{ account: StaffAccountMember }> = 
             {/* Right Column: Monthly Duty Summary & Staff Privilege Features */}
             <div className="space-y-6">
               <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-4">
-                <h3 className="font-bold text-xs uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                  <Clock size={14} className="text-indigo-600" />
-                  Monthly Duty Summary ({activePeriod.month})
-                </h3>
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-bold text-xs uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                    <Clock size={14} className="text-indigo-600" />
+                    Monthly Duty Summary ({activePeriod.month})
+                  </h3>
+                  <span className="text-[10px] font-bold text-slate-400 tabular-nums whitespace-nowrap">
+                    {stats.totalWorkShifts} Duty · {stats.assignedDays} Assigned
+                  </span>
+                </div>
 
                 <div className="grid grid-cols-2 gap-3 tabular-nums">
                   <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl">
-                    <span className="text-[10px] font-black uppercase text-slate-400 block">Morning Shifts</span>
+                    <span className="text-[10px] font-black uppercase text-slate-400 block">Morning (1)</span>
                     <span className="text-xl font-black text-slate-800 block mt-0.5">{stats.morning}</span>
                     <span className="text-[10px] text-slate-500 block mt-0.5">Max: {staffProfile.maxMorning}</span>
                   </div>
 
                   <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-2xl">
-                    <span className="text-[10px] font-black uppercase text-blue-600 block">Evening Shifts</span>
+                    <span className="text-[10px] font-black uppercase text-blue-600 block">Evening (2)</span>
                     <span className="text-xl font-black text-blue-900 block mt-0.5">{stats.evening}</span>
                     <span className="text-[10px] text-blue-600 block mt-0.5">Max: {staffProfile.maxEvening}</span>
                   </div>
 
                   <div className="p-3.5 bg-slate-100 border border-slate-300 rounded-2xl">
-                    <span className="text-[10px] font-black uppercase text-slate-600 block">Night Shifts</span>
+                    <span className="text-[10px] font-black uppercase text-slate-600 block">Night (3)</span>
                     <span className="text-xl font-black text-slate-900 block mt-0.5">{stats.night}</span>
                     <span className="text-[10px] text-slate-500 block mt-0.5">Max: {staffProfile.maxNight}</span>
                   </div>
 
                   <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-2xl">
-                    <span className="text-[10px] font-black uppercase text-emerald-700 block">Off Days</span>
+                    <span className="text-[10px] font-black uppercase text-emerald-700 block">Off Days (W)</span>
                     <span className="text-xl font-black text-emerald-900 block mt-0.5">{stats.off}</span>
                     <span className="text-[10px] text-emerald-600 block mt-0.5">
                       Target: {staffProfile.maxOff || 8}
                     </span>
+                  </div>
+                </div>
+
+                {/* All Shift Codes Breakdown */}
+                <div className="pt-3.5 border-t border-slate-100 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                      All Shift Codes
+                    </span>
+                    <span className="text-[10px] font-semibold text-slate-400 tabular-nums">
+                      {ALL_SUMMARY_SHIFT_CODES.length} codes
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5 tabular-nums">
+                    {ALL_SUMMARY_SHIFT_CODES.map(code => {
+                      const style = SHIFT_DETAILS[code];
+                      const count = stats.codeCounts[code] || 0;
+                      const isActive = count > 0;
+                      return (
+                        <div
+                          key={code}
+                          className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border transition-colors ${
+                            isActive
+                              ? 'bg-slate-50/90 border-slate-200'
+                              : 'bg-white border-slate-100 opacity-70'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`inline-flex items-center justify-center min-w-[26px] h-6 px-1 rounded-md text-[10px] font-black font-mono shrink-0 border border-slate-200/80 ${style.bg} ${style.color}`}
+                            >
+                              {code}
+                            </span>
+                            <span className="text-[11px] font-semibold text-slate-700 truncate">
+                              {style.label}
+                            </span>
+                          </div>
+                          <span
+                            className={`text-xs font-black shrink-0 ${
+                              isActive ? 'text-slate-900' : 'text-slate-300'
+                            }`}
+                          >
+                            {count}
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               </div>

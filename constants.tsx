@@ -136,6 +136,26 @@ export const THEME_SHIFT_STYLES: Record<ThemeType, Record<ShiftType, ShiftStyle>
 // Fallback for parts of the app that still use old logic or as a default
 export const SHIFT_DETAILS = THEME_SHIFT_STYLES.Professional;
 
+// Ordered list of all shift codes displayed in the Monthly Duty Summary
+export const ALL_SUMMARY_SHIFT_CODES: ShiftType[] = [
+  ShiftType.Morning,
+  ShiftType.Evening,
+  ShiftType.Night,
+  ShiftType.Off,
+  ShiftType.Leave,
+  ShiftType.OtherLeave,
+  ShiftType.PublicHoliday,
+  ShiftType.CompensationLeave,
+  ShiftType.MorningSpecial,
+  ShiftType.MorningOnCall,
+  ShiftType.EveningOnCall,
+  ShiftType.NightOnCall,
+  ShiftType.RequestedMorning,
+  ShiftType.RequestedEvening,
+  ShiftType.RequestedNight,
+  ShiftType.RequestedOff
+];
+
 export const ICONS = {
   Users,
   Settings,
