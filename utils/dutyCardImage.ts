@@ -1,5 +1,5 @@
 import { Assignment, RosterConfig, ShiftType, StaffMember, ThemeType } from '../types';
-import { ALL_SUMMARY_SHIFT_CODES, MONTHS, SHIFT_DETAILS } from '../constants';
+import { MONTHS } from '../constants';
 
 export interface DutyCardGridCell {
   isPadding: boolean;
@@ -172,19 +172,7 @@ export async function renderDutyCardToPngBlob(options: ShareDutyCardOptions): Pr
     }
   }
 
-  // Count active shift codes present in this calendar
-  const codeCounts = new Map<ShiftType, number>();
-  for (const cell of gridCells) {
-    if (cell.isPadding || !cell.dateStr) continue;
-    const shift = shiftByDate.get(cell.dateStr);
-    if (shift && shift !== ShiftType.None) {
-      codeCounts.set(shift, (codeCounts.get(shift) || 0) + 1);
-    }
-  }
-  const activeSummaryCodes = ALL_SUMMARY_SHIFT_CODES.filter(code => (codeCounts.get(code) || 0) > 0);
-
   const numRows = Math.max(4, Math.ceil(gridCells.length / 7));
-  const summaryRows = activeSummaryCodes.length > 0 ? Math.ceil(activeSummaryCodes.length / 4) : 0;
 
   // High-resolution crisp layout (1080px wide — ideal for WhatsApp, Messages, Photos)
   const W = 1080;
@@ -196,15 +184,11 @@ export async function renderDutyCardToPngBlob(options: ShareDutyCardOptions): Pr
 
   const headerH = 104;
   const weekdayH = 44;
-  const cellH = 82;
+  const cellH = 108;
   const gridH = numRows * cellH;
-  const summaryGap = summaryRows > 0 ? 22 : 0;
-  const summaryHeaderH = summaryRows > 0 ? 24 : 0;
-  const summaryRowH = 44;
-  const summaryH = summaryRows > 0 ? summaryGap + summaryHeaderH + summaryRows * summaryRowH : 0;
   const footerH = 48;
 
-  const cardH = innerPad * 2 + headerH + weekdayH + gridH + summaryH + footerH;
+  const cardH = innerPad * 2 + headerH + weekdayH + gridH + footerH;
   const H = cardH + outerPad * 2;
 
   const canvas = document.createElement('canvas');
@@ -402,20 +386,24 @@ export async function renderDutyCardToPngBlob(options: ShareDutyCardOptions): Pr
       // Day number (top-left)
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
-      ctx.font = '700 18px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+      ctx.font = '700 19px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
       ctx.fillStyle = dayColor;
       ctx.fillText(String(cell.dayNum), cx + 10, cy + 8);
 
-      // Shift code (prominent right/center-bottom)
+      // Shift code (large, bold, prominent in center-bottom of cell)
       if (shiftCode && shiftCode !== ShiftType.None) {
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.font =
-          shiftCode.length > 2
-            ? '900 26px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace'
-            : '900 32px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        let codeFontSize =
+          shiftCode.length <= 1 ? 56 : shiftCode.length === 2 ? 50 : shiftCode.length === 3 ? 42 : 34;
+        const maxCodeWidth = colW - 18;
+        ctx.font = `900 ${codeFontSize}px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`;
+        while (codeFontSize > 24 && ctx.measureText(shiftCode).width > maxCodeWidth) {
+          codeFontSize -= 2;
+          ctx.font = `900 ${codeFontSize}px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`;
+        }
         ctx.fillStyle = shiftColor;
-        ctx.fillText(shiftCode, cx + colW / 2 + 6, cy + cellH / 2 + 9);
+        ctx.fillText(shiftCode, cx + colW / 2, cy + cellH / 2 + 12);
       }
     }
 
@@ -445,68 +433,6 @@ export async function renderDutyCardToPngBlob(options: ShareDutyCardOptions): Pr
   ctx.stroke();
 
   curY += gridH;
-
-  // --- ACTIVE SHIFT CODES SUMMARY (only codes in this staff duty calendar) ---
-  if (activeSummaryCodes.length > 0) {
-    curY += summaryGap;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.font = '800 14px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    ctx.fillStyle = isDark ? '#94a3b8' : '#64748b';
-    ctx.fillText(`MONTHLY DUTY SUMMARY (${config.month.toUpperCase()})`, contentX, curY);
-    curY += summaryHeaderH;
-
-    const gapX = 12;
-    const cols = 4;
-    const chipW = (contentW - gapX * (cols - 1)) / cols;
-    const chipH = 36;
-
-    activeSummaryCodes.forEach((code, idx) => {
-      const col = idx % cols;
-      const row = Math.floor(idx / cols);
-      const sx = contentX + col * (chipW + gapX);
-      const sy = curY + row * summaryRowH;
-      const pal = paletteMap[code] || { bg: '#f8fafc', text: '#0f172a' };
-      const label = SHIFT_DETAILS[code]?.label || code;
-      const count = codeCounts.get(code) || 0;
-
-      // Summary tile
-      drawRoundedRect(ctx, sx, sy, chipW, chipH, 9);
-      ctx.fillStyle = isDark ? '#11161f' : '#f8fafc';
-      ctx.fill();
-      ctx.lineWidth = 1.5;
-      ctx.strokeStyle = isDark ? '#334155' : '#e2e8f0';
-      ctx.stroke();
-
-      // Code pill inside tile
-      drawRoundedRect(ctx, sx + 6, sy + 6, 42, chipH - 12, 6);
-      ctx.fillStyle = isRetro ? '#ffffff' : pal.bg;
-      ctx.fill();
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = isDark ? '#475569' : '#cbd5e1';
-      ctx.stroke();
-
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.font = '900 14px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
-      ctx.fillStyle = isRetro ? '#0f172a' : pal.text;
-      ctx.fillText(code, sx + 6 + 21, sy + chipH / 2 + 0.5);
-
-      // Label
-      ctx.textAlign = 'left';
-      ctx.font = '700 14px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-      ctx.fillStyle = isDark ? '#cbd5e1' : '#334155';
-      ctx.fillText(fitText(ctx, label, chipW - 92), sx + 56, sy + chipH / 2 + 0.5);
-
-      // Count (right-aligned)
-      ctx.textAlign = 'right';
-      ctx.font = '900 17px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-      ctx.fillStyle = isDark ? '#f8fafc' : '#0f172a';
-      ctx.fillText(String(count), sx + chipW - 10, sy + chipH / 2 + 0.5);
-    });
-
-    curY += summaryRows * summaryRowH;
-  }
 
   // --- FOOTER ---
   const footerLineY = curY + 12;

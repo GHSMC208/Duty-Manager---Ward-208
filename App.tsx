@@ -67,15 +67,18 @@ import {
 } from './utils/csvSchedule';
 import {
   DUTY_SWAP_INBOX_KEY,
+  HISTORY_PURGE_STATE_KEY,
   buildSharedSwapInboxItems,
   filterOutPurgedRequests,
   filterOutPurgedSwapLogs,
+  formatSwapResponseText,
   isDutySwapRequestText,
   isSwapResponseRow,
   namesMatch,
   parseDutySwapRequest,
   parseHistoryPurgeState,
   resolvePeerStatusForSwap,
+  sanitizeUserSwapNote,
   toShiftTypeOrNone,
   type RawDutyRequestRow,
   type SharedSwapInboxItem
@@ -928,7 +931,9 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
     const monthName = MONTHS[monthIdx];
     const monthKey = `${dateMatch[1]}-${dateMatch[2]}`;
 
-    const party1 = findStaffMemberForRequest(staff, req.ownerName, req.ownerEmail);
+    const party1 =
+      (parsed.fromStaffName ? findStaffMemberForRequest(staff, parsed.fromStaffName) : null) ||
+      findStaffMemberForRequest(staff, req.ownerName, req.ownerEmail);
     const party2 = findStaffMemberForRequest(staff, parsed.targetStaffName);
     if (!party1 || !party2 || party1.id === party2.id) {
       return { applied: false, reason: 'staff_not_found', year, monthName, monthKey };
@@ -979,6 +984,173 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
       monthKey,
       isReleasedMonth: Boolean(publishedMonths[monthKey])
     };
+  };
+
+  // Immediately refresh and republish DUTY_SWAP_INBOX after Admin creates or updates a Duty Exchange
+  const syncCloudSwapInboxNow = async () => {
+    const client = requireDb();
+    const [allReqsRaw, membersRaw, metaRowsRaw] = await Promise.all([
+      run(client.from('w208_requests').select('id,owner,duty_date,request,status,created_at').order('created_at', { ascending: false })),
+      run(client.from('w208_members').select('id,name')),
+      run(client.from('w208_rosters').select('month,rows').in('month', [HISTORY_PURGE_STATE_KEY]))
+    ]);
+    const allReqs: RawDutyRequestRow[] = Array.isArray(allReqsRaw) ? allReqsRaw : [];
+    const members: Array<{ id: string; name?: string }> = Array.isArray(membersRaw) ? membersRaw : [];
+    const memberNameById = new Map<string, string>();
+    for (const m of members) {
+      if (m?.id && m?.name) memberNameById.set(m.id, m.name);
+    }
+    for (const u of latestUsersRef.current) {
+      if (u?.id && u?.name && !memberNameById.has(u.id)) memberNameById.set(u.id, u.name);
+    }
+    const purgeState = parseHistoryPurgeState(metaRowsRaw);
+    const filteredReqs = filterOutPurgedRequests(allReqs, purgeState);
+    const memberEmailById: Record<string, string> = {};
+    for (const u of latestUsersRef.current) {
+      if (u?.id && u?.email) memberEmailById[u.id] = u.email;
+    }
+    const rawInbox = buildSharedSwapInboxItems(filteredReqs, memberNameById, memberEmailById, latestStaffRef.current);
+    const inboxItems = filterOutPurgedSwapLogs(rawInbox, purgeState);
+    setCloudSwapInbox(inboxItems);
+    if (isCurrentUserAdmin) {
+      await client
+        .from('w208_rosters')
+        .upsert(
+          { month: DUTY_SWAP_INBOX_KEY, rows: inboxItems, published_at: new Date().toISOString() },
+          { onConflict: 'month' }
+        );
+      lastSyncedSwapInboxJsonRef.current = JSON.stringify(inboxItems);
+    }
+  };
+
+  // Admin / Supervisor creates Duty Exchange / Shift Swap request(s) with another staff member
+  const handleSubmitAdminDutySwap = async (
+    items: Array<{
+      myDate: string;
+      targetDate: string;
+      targetStaffName: string;
+      myShift?: string;
+      targetShift?: string;
+      fromStaffName: string;
+      note?: string;
+    }>
+  ): Promise<{ ok: boolean; count?: number; error?: string }> => {
+    if (!hasFullWardAuthority) {
+      return { ok: false, error: 'Not authorized to submit admin duty exchanges.' };
+    }
+    if (!items.length) {
+      return { ok: false, error: 'Select at least one date and colleague to exchange with.' };
+    }
+    try {
+      const client = requireDb();
+      const payload = items.map(item => {
+        const safeNote = sanitizeUserSwapNote(item.note);
+        const myShiftPart = item.myShift && item.myShift !== ShiftType.None ? ` (Shift: ${item.myShift})` : '';
+        const targetShiftPart =
+          item.targetShift && item.targetShift !== ShiftType.None ? ` (Shift: ${item.targetShift})` : '';
+        const fromPrefix = item.fromStaffName ? `From: ${item.fromStaffName} | ` : '';
+        const baseText =
+          item.targetDate === item.myDate
+            ? `Duty Exchange / Shift Swap — ${fromPrefix}With: ${item.targetStaffName} on ${item.myDate}${myShiftPart}${
+                targetShiftPart ? ` ⇄ Colleague${targetShiftPart}` : ''
+              }`
+            : `Duty Exchange / Shift Swap — ${fromPrefix}With: ${item.targetStaffName} | My Date: ${item.myDate}${myShiftPart} ⇄ Swap Date: ${item.targetDate}${targetShiftPart}`;
+        return {
+          duty_date: item.myDate,
+          request: (safeNote ? `${baseText} — ${safeNote}` : baseText).slice(0, 400)
+        };
+      });
+
+      await run(client.from('w208_requests').insert(payload));
+      await syncCloudSwapInboxNow();
+      return { ok: true, count: payload.length };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Unable to submit duty exchange request.' };
+    }
+  };
+
+  // Admin responds to an incoming Duty Exchange request where a colleague requested to swap with Admin
+  const handleRespondIncomingAdminSwap = async (
+    swap: SharedSwapInboxItem,
+    decision: 'accept' | 'decline'
+  ): Promise<{ ok: boolean; message?: string; error?: string }> => {
+    try {
+      const client = requireDb();
+      // Record Party 2 response row for audit trail
+      await run(
+        client.from('w208_requests').insert({
+          duty_date: swap.dutyDate,
+          request: formatSwapResponseText(decision, swap)
+        })
+      );
+
+      if (decision === 'decline') {
+        if (isCurrentUserAdmin) {
+          await run(client.from('w208_requests').update({ status: 'Declined' }).eq('id', swap.id));
+        }
+        await syncCloudSwapInboxNow();
+        return { ok: true, message: `Declined duty exchange request from ${swap.ownerName}.` };
+      }
+
+      // Admin accepts: both parties now agree -> apply directly to Rota Schedule and mark Approved
+      const applied = handleApplyApprovedDutySwap({
+        ownerName: swap.ownerName,
+        dutyDate: swap.dutyDate,
+        requestText: swap.requestText
+      });
+
+      if (!applied.applied) {
+        await syncCloudSwapInboxNow();
+        return {
+          ok: false,
+          error: 'Recorded your acceptance, but could not match both staff rows in the rota grid automatically.'
+        };
+      }
+
+      if (isCurrentUserAdmin) {
+        await run(client.from('w208_requests').update({ status: 'Approved' }).eq('id', swap.id));
+      }
+      await syncCloudSwapInboxNow();
+      return {
+        ok: true,
+        message: `Accepted & applied shift swap between ${applied.party1Name} and ${applied.party2Name} in the Rota Schedule.`
+      };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Unable to process swap response.' };
+    }
+  };
+
+  // Finalize and apply an Admin-initiated Duty Exchange once the colleague (2nd party) has accepted
+  const handleFinalizeAcceptedAdminSwap = async (
+    swap: SharedSwapInboxItem
+  ): Promise<{ ok: boolean; message?: string; error?: string }> => {
+    if (swap.peerStatus !== 'accepted') {
+      return { ok: false, error: `Waiting for ${swap.targetStaffName} to accept this swap first.` };
+    }
+    try {
+      const client = requireDb();
+      const applied = handleApplyApprovedDutySwap({
+        ownerName: swap.ownerName,
+        dutyDate: swap.dutyDate,
+        requestText: swap.requestText
+      });
+      if (!applied.applied) {
+        return {
+          ok: false,
+          error: 'Could not match both staff rows in the Rota Schedule to apply this swap.'
+        };
+      }
+      if (isCurrentUserAdmin) {
+        await run(client.from('w208_requests').update({ status: 'Approved' }).eq('id', swap.id));
+      }
+      await syncCloudSwapInboxNow();
+      return {
+        ok: true,
+        message: `Approved & applied shift swap between ${applied.party1Name} and ${applied.party2Name} in the Rota Schedule.`
+      };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Unable to finalize duty exchange.' };
+    }
   };
 
   // Automatically enter next-month unreleased staff duty requests directly into the Rota Schedule grid (no admin approval needed)
@@ -1876,6 +2048,10 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
             assignments={resolvedAssignments}
             appTheme={theme}
             publishedMonths={publishedMonths}
+            cloudSwapInbox={cloudSwapInbox}
+            onSubmitAdminSwap={handleSubmitAdminDutySwap}
+            onRespondIncomingAdminSwap={handleRespondIncomingAdminSwap}
+            onFinalizeAcceptedSwap={handleFinalizeAcceptedAdminSwap}
           />
         );
       case 'AnnualLeave':

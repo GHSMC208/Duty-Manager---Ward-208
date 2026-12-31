@@ -124,6 +124,7 @@ export function filterOutPurgedSwapLogs(
 }
 
 export interface ParsedDutySwap {
+  fromStaffName?: string;
   targetStaffName: string;
   myDate: string;
   targetDate: string;
@@ -235,13 +236,17 @@ export function parseDutySwapRequest(text?: string, fallbackDate = ''): ParsedDu
   const raw = (text || '').trim();
   if (!isDutySwapRequestText(raw)) return null;
 
+  const fromMatch = /From:\s*([^|—\n]+?)(?:\s*\|\s*|\s+With:)/i.exec(raw);
+  const fromStaffName = fromMatch ? fromMatch[1].trim() || undefined : undefined;
+
   // Format 1 (Cross-date):
-  // Duty Exchange / Shift Swap — With: <Name> | My Date: YYYY-MM-DD (Shift: X) ⇄ Swap Date: YYYY-MM-DD (Shift: Y) — <note>
+  // Duty Exchange / Shift Swap — [From: <Sender> |] With: <Name> | My Date: YYYY-MM-DD (Shift: X) ⇄ Swap Date: YYYY-MM-DD (Shift: Y) — <note>
   const crossRe =
     /With:\s*([^|—\n]+?)\s*\|\s*My Date:\s*(\d{4}-\d{2}-\d{2})(?:\s*\(Shift:\s*([^)]+)\))?\s*⇄\s*Swap Date:\s*(\d{4}-\d{2}-\d{2})(?:\s*\(Shift:\s*([^)]+)\))?(?:\s*[—–-]\s*(.+))?$/i;
   const crossMatch = crossRe.exec(raw);
   if (crossMatch) {
     return {
+      fromStaffName,
       targetStaffName: crossMatch[1].trim(),
       myDate: crossMatch[2].trim(),
       myShift: crossMatch[3]?.trim() || undefined,
@@ -252,12 +257,13 @@ export function parseDutySwapRequest(text?: string, fallbackDate = ''): ParsedDu
   }
 
   // Format 2 (Same-date):
-  // Duty Exchange / Shift Swap — With: <Name> on YYYY-MM-DD (Shift: X) ⇄ Colleague (Shift: Y) — <note>
+  // Duty Exchange / Shift Swap — [From: <Sender> |] With: <Name> on YYYY-MM-DD (Shift: X) ⇄ Colleague (Shift: Y) — <note>
   const sameRe =
     /With:\s*(.+?)\s+on\s+(\d{4}-\d{2}-\d{2})(?:\s*\(Shift:\s*([^)]+)\))?(?:\s*⇄\s*Colleague\s*\(Shift:\s*([^)]+)\))?(?:\s*[—–-]\s*(.+))?$/i;
   const sameMatch = sameRe.exec(raw);
   if (sameMatch) {
     return {
+      fromStaffName,
       targetStaffName: sameMatch[1].trim(),
       myDate: sameMatch[2].trim(),
       targetDate: sameMatch[2].trim(),
@@ -270,6 +276,7 @@ export function parseDutySwapRequest(text?: string, fallbackDate = ''): ParsedDu
   // Loose fallback if request text starts with "Duty Exchange / Shift Swap" with a "With: <Name>" fragment
   const looseWith = /With:\s*([^|—–\n]+)/i.exec(raw);
   return {
+    fromStaffName,
     targetStaffName: looseWith ? looseWith[1].trim() : '',
     myDate: fallbackDate,
     targetDate: fallbackDate,
@@ -368,7 +375,7 @@ export function buildSharedSwapInboxItems(
     items.push({
       id: row.id,
       ownerId: row.owner,
-      ownerName: memberNameById.get(row.owner) || 'Staff Member',
+      ownerName: parsed.fromStaffName || memberNameById.get(row.owner) || 'Staff Member',
       dutyDate: parsed.myDate || row.duty_date,
       targetStaffName: parsed.targetStaffName,
       targetDate: parsed.targetDate || row.duty_date,
