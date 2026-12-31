@@ -25,6 +25,7 @@ import {
   Users
 } from 'lucide-react';
 import { isMsaMember } from '../utils/sequenceRules';
+import { escapeCsvCell, type CsvImportResult } from '../utils/csvSchedule';
 import ShiftGrid from './ShiftGrid';
 import StaffCardsView from './StaffCardsView';
 import DailyAssignmentsPrintView from './DailyAssignmentsPrintView';
@@ -43,7 +44,7 @@ interface Props {
   onResetPreviousMonthLast5Days?: () => void;
   onResetCurrentMonth?: () => void;
   onExportCSV?: () => void;
-  onImportCSV?: (csv: string) => void;
+  onImportCSV?: (csv: string, targetPeriod?: { year: number; month: string }) => CsvImportResult | void;
   theme?: ThemeType;
   onUpdateConfig?: (config: RosterConfig) => void;
   isTopAdmin?: boolean;
@@ -142,6 +143,7 @@ const CalendarView: React.FC<Props> = ({
   });
   const [confirmModal, setConfirmModal] = useState<'PREV_5' | 'CURRENT' | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
+  const [feedbackTone, setFeedbackTone] = useState<'success' | 'warning' | 'error'>('success');
   const [releaseError, setReleaseError] = useState<string | null>(null);
   const [isToolsOpen, setIsToolsOpen] = useState<boolean>(false);
   const [localPeriod, setLocalPeriod] = useState<{ year: number; month: string } | null>(null);
@@ -190,13 +192,28 @@ const CalendarView: React.FC<Props> = ({
     return config;
   }, [canEdit, localPeriod, config]);
 
-  const showFeedback = (msg: string) => {
+  const feedbackTimerRef = useRef<number | null>(null);
+
+  const showFeedback = (msg: string, tone: 'success' | 'warning' | 'error' = 'success') => {
     setReleaseError(null);
+    setFeedbackTone(tone);
     setFeedbackMsg(msg);
-    setTimeout(() => {
+    if (feedbackTimerRef.current) {
+      window.clearTimeout(feedbackTimerRef.current);
+    }
+    feedbackTimerRef.current = window.setTimeout(() => {
       setFeedbackMsg(null);
-    }, 4500);
+      feedbackTimerRef.current = null;
+    }, tone === 'error' ? 9000 : 6000);
   };
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current) {
+        window.clearTimeout(feedbackTimerRef.current);
+      }
+    };
+  }, []);
 
   const handlePrint = () => {
     window.print();
@@ -364,7 +381,7 @@ const CalendarView: React.FC<Props> = ({
     const totalDays = new Date(effectiveConfig.year, monthIdx + 1, 0).getDate();
     const headers = ['ID', 'Name', ...Array.from({ length: totalDays }, (_, i) => (i + 1).toString())];
     const rows = scopedStaff.map(member => {
-      const row = [member.id, member.name.replace(/,/g, '')];
+      const row = [member.id, member.name];
       for (let day = 1; day <= totalDays; day++) {
         const dateStr = `${effectiveConfig.year}-${(monthIdx + 1).toString().padStart(2, '0')}-${day.toString().padStart(2, '0')}`;
         const assignment = assignments.find(a => a.staffId === member.id && a.date === dateStr);
@@ -372,27 +389,59 @@ const CalendarView: React.FC<Props> = ({
       }
       return row;
     });
-    const csvContent = [headers, ...rows].map(e => e.join(',')).join('\n');
+    const csvContent = '\uFEFF' + [headers, ...rows].map(row => row.map(escapeCsvCell).join(',')).join('\r\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
+    link.href = url;
     const wardSlug = (effectiveConfig.wardName || 'ward').replace(/\s+/g, '_');
     const prefix = rotaScope === 'msa' ? 'msa_duty_rota' : 'nursing_duty_rota';
     link.setAttribute('download', `${prefix}_${wardSlug}_${effectiveConfig.month}_${effectiveConfig.year}.csv`);
+    document.body.appendChild(link);
     link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleImportFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file && onImportCSV) {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const text = event.target?.result as string;
-        onImportCSV(text);
-        e.target.value = '';
-      };
-      reader.readAsText(file);
-    }
+    const inputEl = e.currentTarget;
+    const file = inputEl.files?.[0];
+    // Reset input synchronously so re-selecting the same edited file always triggers onChange
+    inputEl.value = '';
+    if (!file || !onImportCSV) return;
+
+    const reader = new FileReader();
+    reader.onerror = () => {
+      showFeedback('Could not read the selected CSV file. Please try exporting it as UTF-8 CSV and uploading again.', 'error');
+    };
+    reader.onload = (event) => {
+      const text = typeof event.target?.result === 'string' ? event.target.result : '';
+      const result = onImportCSV(text, { year: effectiveConfig.year, month: effectiveConfig.month });
+      if (!result) {
+        showFeedback(`CSV schedule imported for ${effectiveConfig.month} ${effectiveConfig.year}.`, 'success');
+        return;
+      }
+      if (!result.ok) {
+        showFeedback(result.error || 'Failed to import CSV schedule.', 'error');
+        return;
+      }
+      const notes: string[] = [];
+      if (result.unmatchedRows.length > 0) {
+        const preview = result.unmatchedRows.slice(0, 3).join(', ');
+        notes.push(
+          `${result.unmatchedRows.length} unmatched row${result.unmatchedRows.length > 1 ? 's' : ''} skipped (${preview}${result.unmatchedRows.length > 3 ? '…' : ''})`
+        );
+      }
+      if (result.invalidCellCount > 0) {
+        notes.push(`${result.invalidCellCount} unrecognized shift cell${result.invalidCellCount > 1 ? 's' : ''} skipped`);
+      }
+      const baseSummary = `Imported ${result.importedShifts} shift${result.importedShifts === 1 ? '' : 's'} for ${result.matchedStaffCount} staff into ${effectiveConfig.month} ${effectiveConfig.year}.`;
+      showFeedback(
+        notes.length > 0 ? `${baseSummary} Note: ${notes.join(' · ')}.` : baseSummary,
+        notes.length > 0 ? 'warning' : 'success'
+      );
+    };
+    reader.readAsText(file);
   };
 
   const activeViewMode =
@@ -406,7 +455,13 @@ const CalendarView: React.FC<Props> = ({
 
   return (
     <div className="space-y-5" id="print-root">
-      <input type="file" ref={fileInputRef} onChange={handleImportFileChange} accept=".csv" className="hidden" />
+      <input
+        type="file"
+        ref={fileInputRef}
+        onChange={handleImportFileChange}
+        accept=".csv,text/csv,text/plain,.txt"
+        className="hidden"
+      />
 
       {/* 3 Operational Rotas Switcher: Previous Month, Current Ongoing Month (Released), Next Scheduling Month (Requires Release) */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3 no-print">
@@ -922,12 +977,38 @@ const CalendarView: React.FC<Props> = ({
 
       {/* Temporary Feedback Notification */}
       {feedbackMsg && (
-        <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-medium rounded-xl flex items-center justify-between shadow-2xs animate-in fade-in duration-200 no-print">
+        <div
+          role={feedbackTone === 'error' ? 'alert' : 'status'}
+          className={`p-3 border text-xs font-medium rounded-xl flex items-center justify-between shadow-2xs animate-in fade-in duration-200 no-print ${
+            feedbackTone === 'error'
+              ? 'bg-rose-50 border-rose-200 text-rose-900'
+              : feedbackTone === 'warning'
+              ? 'bg-amber-50 border-amber-200 text-amber-900'
+              : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+          }`}
+        >
           <div className="flex items-center gap-2">
-            <CheckCircle2 size={16} className="text-emerald-600 shrink-0" />
+            {feedbackTone === 'error' || feedbackTone === 'warning' ? (
+              <AlertTriangle
+                size={16}
+                className={feedbackTone === 'error' ? 'text-rose-600 shrink-0' : 'text-amber-600 shrink-0'}
+              />
+            ) : (
+              <CheckCircle2 size={16} className="text-emerald-600 shrink-0" />
+            )}
             <span>{feedbackMsg}</span>
           </div>
-          <button onClick={() => setFeedbackMsg(null)} className="text-emerald-700 hover:text-emerald-900 font-bold text-xs ml-4 cursor-pointer">
+          <button
+            type="button"
+            onClick={() => setFeedbackMsg(null)}
+            className={`font-bold text-xs ml-4 cursor-pointer shrink-0 ${
+              feedbackTone === 'error'
+                ? 'text-rose-700 hover:text-rose-900'
+                : feedbackTone === 'warning'
+                ? 'text-amber-700 hover:text-amber-900'
+                : 'text-emerald-700 hover:text-emerald-900'
+            }`}
+          >
             Dismiss
           </button>
         </div>

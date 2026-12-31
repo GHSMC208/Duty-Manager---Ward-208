@@ -59,6 +59,11 @@ import {
   getAnnualLeaveRosterKey
 } from './lib/initialAnnualLeavePlan';
 import {
+  escapeCsvCell,
+  parseRotaScheduleCsv,
+  type CsvImportResult
+} from './utils/csvSchedule';
+import {
   DUTY_SWAP_INBOX_KEY,
   buildSharedSwapInboxItems,
   filterOutPurgedRequests,
@@ -1534,7 +1539,7 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
     const daysInMonth = new Date(config.year, monthIdx + 1, 0).getDate();
     const headers = ['ID', 'Name', ...Array.from({ length: daysInMonth }, (_, i) => (i + 1).toString())];
     const rows = staff.map(member => {
-      const row = [member.id, member.name.replace(/,/g, '')];
+      const row = [member.id, member.name];
       for (let day = 1; day <= daysInMonth; day++) {
         const dateStr = `${config.year}-${(monthIdx + 1).toString().padStart(2, '0')}-${day.toString().padStart(2, '0')}`;
         const assignment = resolvedAssignments.find(a => a.staffId === member.id && a.date === dateStr);
@@ -1542,39 +1547,88 @@ const App: React.FC<{ initial: any; account: UserAccount }> = ({ initial, accoun
       }
       return row;
     });
-    const csvContent = [headers, ...rows].map(e => e.join(',')).join('\n');
+    const csvContent = '\uFEFF' + [headers, ...rows].map(row => row.map(escapeCsvCell).join(',')).join('\r\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
+    link.href = url;
     link.setAttribute('download', `duty_rota_${ward.code.replace(/\s+/g, '_')}_${config.month}_${config.year}.csv`);
+    document.body.appendChild(link);
     link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const handleImportAssignments = (csvData: string) => {
-    if (!hasFullWardAuthority) return;
-    const lines = csvData.split(/\r?\n/).filter(line => line.trim().length > 0);
-    if (lines.length < 2) return;
-    const header = lines[0].split(',');
-    const imported: Assignment[] = [];
-    const monthIdx = MONTHS.indexOf(config.month);
-    for (let i = 1; i < lines.length; i++) {
-      const parts = lines[i].split(',');
-      const staffId = parts[0].trim();
-      if (!staffId) continue;
-      for (let colIdx = 2; colIdx < header.length; colIdx++) {
-        const dayNum = parseInt(header[colIdx]);
-        if (isNaN(dayNum)) continue;
-        const shift = parts[colIdx]?.trim() as ShiftType;
-        if (shift && shift !== ShiftType.None) {
-          const dateStr = `${config.year}-${(monthIdx + 1).toString().padStart(2, '0')}-${dayNum.toString().padStart(2, '0')}`;
-          imported.push({ staffId, date: dateStr, shift, wardId: ward.id });
-        }
-      }
+  const handleImportAssignments = (
+    csvData: string,
+    targetPeriod?: { year: number; month: string }
+  ): CsvImportResult => {
+    if (!hasFullWardAuthority) {
+      return {
+        ok: false,
+        importedShifts: 0,
+        clearedShifts: 0,
+        matchedStaffCount: 0,
+        matchedStaffIds: [],
+        coveredDates: [],
+        assignments: [],
+        unmatchedRows: [],
+        invalidCellCount: 0,
+        error: 'Only System Admin or Nurse Supervisor can import CSV schedules.'
+      };
     }
-    if (imported.length > 0) {
-      const prefix=config.year+'-'+String(monthIdx+1).padStart(2,'0')+'-'
-      setAssignments(prev=>[...prev.filter(a=>!a.date.startsWith(prefix)),...imported]);
+
+    const targetYear = targetPeriod?.year ?? config.year;
+    const targetMonthName = targetPeriod?.month ?? config.month;
+    const monthIdx = MONTHS.indexOf(targetMonthName);
+    if (monthIdx < 0) {
+      return {
+        ok: false,
+        importedShifts: 0,
+        clearedShifts: 0,
+        matchedStaffCount: 0,
+        matchedStaffIds: [],
+        coveredDates: [],
+        assignments: [],
+        unmatchedRows: [],
+        invalidCellCount: 0,
+        error: `Invalid target month "${targetMonthName}".`
+      };
     }
+
+    const result = parseRotaScheduleCsv({
+      csvData,
+      year: targetYear,
+      monthIdx,
+      staffList: staff,
+      wardId: ward.id
+    });
+
+    if (!result.ok) {
+      return result;
+    }
+
+    // Deduplicate imported assignments by staffId + date (keep latest row if duplicated in CSV)
+    const dedupedMap = new Map<string, Assignment>();
+    for (const item of result.assignments) {
+      dedupedMap.set(`${item.staffId}__${item.date}`, item);
+    }
+    const dedupedImported = Array.from(dedupedMap.values());
+
+    // Replace only the matched staff + covered dates so importing Nursing CSV preserves MSA shifts (and vice versa)
+    const matchedStaffIdSet = new Set(result.matchedStaffIds);
+    const coveredDateSet = new Set(result.coveredDates);
+
+    setAssignments(prev => [
+      ...prev.filter(a => !(matchedStaffIdSet.has(a.staffId) && coveredDateSet.has(a.date))),
+      ...dedupedImported
+    ]);
+
+    return {
+      ...result,
+      importedShifts: dedupedImported.length,
+      assignments: dedupedImported
+    };
   };
 
   const handleGenerateRoster = (newAssignments: Assignment[]) => {
